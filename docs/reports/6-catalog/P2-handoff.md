@@ -24,6 +24,16 @@
   - Test trên Postgres thật, gồm test song song và chứng minh bỏ khóa thì test đỏ.
 - **Dữ liệu:** F1 tạo 10 bảng danh mục. Bảng `appointment` của F3 đã phác thảo và F1 chừa sẵn khóa: `UNIQUE(id, location_id)` ở `barber` để F3 dùng khóa ngoại kép. "Từng có lịch hẹn" (D8) dựa vào `RESTRICT` cộng ánh xạ lỗi chung, nên F3 không phải sửa code xóa của F1.
 
+## Sửa theo yêu cầu chủ dự án (trước G2)
+- **GA-5 "người lưu sau thắng" được thay bằng kiểm phiên bản, ghi thành QĐ-G2-1.**
+  - Các bảng được sửa có cột `version`. Lưu với version cũ thì trả 409 `VERSION_CONFLICT` và không ghi gì; thiếu version thì trả 400.
+  - Đơn vị phiên bản: `location.version`, `location.schedule_version`, `service.version`, `barber.version`, `barber.services_version`, `barber.schedule_version`.
+  - Thứ tự kiểm: quyền → khóa → version → quy tắc nghiệp vụ.
+  - Đã cập nhật plan (trục so sánh 4, ca kiểm thử VC-1..VC-9), ADR-0002 (mục Q5), threat model (TM-30), architecture.
+- **Ảnh hưởng spec:** đây là hành vi mới ("Dữ liệu đã bị người khác thay đổi, vui lòng tải lại") nhưng không mâu thuẫn FR/NFR nào. Chủ dự án chọn một trong hai:
+  - (a) chấp nhận như quyết định thiết kế ở G2 (architect đề xuất cách này);
+  - (b) thêm NFR mới vào spec, khi đó phải qua lại G1.
+
 ## Kiểm tra tiêu chí ra G2
 | Tiêu chí | Trạng thái |
 | --- | --- |

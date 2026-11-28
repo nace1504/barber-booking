@@ -1,5 +1,5 @@
-# ADR-0002: Nhất quán khi ghi đồng thời: ràng buộc khai báo ở DB + khóa hàng cơ sở trong giao dịch READ COMMITTED
-Trạng thái: Đề xuất · Ngày: 2026-11-28
+# ADR-0002: Nhất quán khi ghi đồng thời: ràng buộc khai báo ở DB + khóa hàng cơ sở trong giao dịch READ COMMITTED + kiểm phiên bản
+Trạng thái: Đề xuất · Ngày: 2026-11-28 (bổ sung Q5 cùng ngày theo yêu cầu của chủ dự án)
 
 Liên quan: ADR-0001 (PostgreSQL). Spec F1: NFR-007, NFR-002, FR-004, FR-005, FR-007, FR-008, FR-010, D19, D20. Dùng lại cho F3: chống đặt trùng lịch, F3-6 (đặt lịch song song với thay đổi danh mục).
 
@@ -101,17 +101,66 @@ Extension `btree_gist` do migration đầu tiên của F1 tạo.
   4. `INSERT appointment`. Ràng buộc `EXCLUDE` chặn hai khách cùng giờ cùng thợ.
 - **Thay đổi danh mục có thể chặn (F3-2):** đã giữ `location FOR UPDATE` (hoặc `service FOR UPDATE` khi ngừng dịch vụ), nên truy vấn "lịch bị ảnh hưởng" và lệnh ghi không tách rời.
 
+### Q5. Chặn "mất cập nhật" bằng kiểm phiên bản (bổ sung 2026-11-28 theo yêu cầu của chủ dự án trước G2)
+**Vấn đề.** Khóa ở Q2 chỉ tuần tự hóa các lần ghi. Nó không biết người dùng đã đọc bản nào. Ví dụ: quản lý và chủ thương hiệu cùng mở mẫu ca Thứ Hai của thợ T. Người thứ nhất thêm ca 13:00-15:00 và lưu. Người thứ hai, vẫn thấy bản cũ, sửa ca 09:00-12:00 thành 09:00-11:00 và lưu toàn bộ thứ đó. Ca 13:00-15:00 biến mất trong im lặng. Không ràng buộc nào bị vi phạm, nên Q1-Q2 không chặn.
+
+**Phương án:**
+1. **Người lưu sau thắng (last-write-wins).** Đơn giản, không thêm lỗi. Nhưng mất thay đổi trong im lặng, đặc biệt với các form "thay toàn bộ" (ca một thứ, ngoại lệ, tập dịch vụ của thợ). Đây là GA-5 cũ, bị chủ dự án loại.
+2. **Kiểm phiên bản (optimistic concurrency) với cột `version` (chọn).** Client gửi version đã đọc; máy chủ ghi kèm điều kiện version; lệch thì từ chối. Rẻ, phù hợp khi xung đột hiếm (vài người dùng). Đổi lại, người dùng phải tải lại khi bị từ chối.
+3. **Khóa bi quan theo phiên chỉnh sửa (check-out/lock khi mở form).** Chặn hẳn người thứ hai mở form. Phải có cơ chế hết hạn và mở khóa khi bỏ dở form, phức tạp, dễ kẹt khóa. Không chọn.
+4. **Tự gộp thay đổi (merge theo trường/theo ca).** Ít làm phiền người dùng nhất, nhưng quy tắc gộp phức tạp (ca chồng nhau, xóa so với sửa) và khó test. Không chọn ở MVP.
+
+**Quyết định:**
+- Mỗi "đơn vị phiên bản" là một cột `integer NOT NULL DEFAULT 1` trên hàng cha, tăng 1 mỗi lần ghi thành công vào đơn vị:
+
+  | Cột | Bao phủ |
+  | --- | --- |
+  | `location.version` | Thông tin, trạng thái, xóa cơ sở |
+  | `location.schedule_version` | `opening_hours`, `location_closure` |
+  | `service.version` | Sửa, trạng thái, xóa dịch vụ |
+  | `barber.version` | Tên, trạng thái, xóa thợ |
+  | `barber.services_version` | `barber_service` (lưu cả tập) |
+  | `barber.schedule_version` | `shift_template`, `shift_exception`, `barber_time_off` |
+
+  Lý do đặt ở hàng cha và gộp: các bảng con được sửa theo kiểu "thay toàn bộ" hoặc là tập hàng thêm/xóa. "Thứ đóng cửa" hay "tập dịch vụ rỗng" không có hàng nào để mang version. Người dùng quyết định dựa trên cả màn hình (lịch của thợ, giờ của cơ sở), nên bất kỳ thay đổi nào trên màn hình đó đều làm bản đọc cũ đi. Chi tiết từng bảng ở `docs/features/6-catalog/plan.md`, mục "Kiểm phiên bản".
+- Tạo mới cơ sở/dịch vụ/thợ không cần version. Mọi thao tác khác đều kiểm: sửa, **ngừng, kích hoạt lại, xóa**, thêm/sửa/xóa dữ liệu con.
+- Ghi bằng `UPDATE <cha> SET <cột> = <cột> + 1 ... WHERE id = $id AND <cột> = $expected` (xóa thì `DELETE ... WHERE id AND version`). 0 hàng (sau khi đã biết thực thể tồn tại) thì ROLLBACK và trả 409 `VERSION_CONFLICT` "Dữ liệu đã bị người khác thay đổi, vui lòng tải lại". Không ghi gì, kể cả nhật ký.
+- Thiếu hoặc sai kiểu version thì 400 `VERSION_REQUIRED`. Thành công thì trả `newVersion`.
+- **Thứ tự kiểm:**
+  1. Xác thực (401).
+  2. Validate gồm có version (400/422).
+  3. Tìm thực thể và `location_id` (404).
+  4. Kiểm quyền (403).
+  5. Lấy khóa Q2.
+  6. Kiểm và tăng version (409 `VERSION_CONFLICT`).
+  7. Quy tắc nghiệp vụ (409 `RULE_VIOLATION`/422; rollback nên version không tăng).
+  8. Ghi, commit.
+
+  Kiểm quyền trước version để người không có quyền không dò được trạng thái dữ liệu. Version sau khóa để so trên dữ liệu đã khóa, và để báo "tải lại" trước khi báo lỗi nghiệp vụ dựa trên bản cũ.
+
+**Quan hệ với khóa (Q2):** hai cơ chế bổ sung nhau, không thay thế nhau.
+- **Khóa hàng cơ sở** giữ **ràng buộc nhiều bảng** khi hai thao tác ghi vào **hai đơn vị khác nhau**. Ví dụ đổi giờ mở cửa (`location.schedule_version`) song song thêm ca (`barber.schedule_version`): version của mỗi bên đều đúng, nên chỉ khóa mới tuần tự hóa được để D5/D19 đúng.
+- **Version** chặn **mất cập nhật** khi hai thao tác dựa trên **cùng một bản đọc** của **cùng một đơn vị**.
+- Điều kiện `WHERE version = ?` tự nó là nguyên tử (không cần khóa). Nhưng trong F1 nó luôn chạy sau khóa Q2, để mọi đường ghi theo một khuôn chung.
+- Version **không** là kiểm soát bảo mật. Client có thể gửi version mới nhất để ghi đè có chủ đích; quyền vẫn do `authorize` quyết định.
+
+**Dùng cho F3/F4:** F3 khách tạo lịch hẹn mới (không có version). F4 sửa/hủy/dời lịch hẹn nên dùng `appointment.version` theo cùng quy tắc. Thay đổi danh mục ở F3-2 vẫn theo Q2 + Q5.
+
 ## Hệ quả
 - **Dễ hơn:**
   - Ràng buộc trong bảng an toàn tuyệt đối, kể cả khi có lỗi code.
+  - Không mất thay đổi trong im lặng khi hai người sửa cùng dữ liệu (Q5).
   - Ràng buộc giữa bảng có một quy tắc duy nhất ("khóa cơ sở trước"), dễ review.
   - F3 thêm ràng buộc `EXCLUDE` và theo cùng giao thức.
 - **Khó hơn:**
   - Mọi đường ghi mới phải đi qua helper. Một đường ghi quên khóa chỉ làm hỏng được bất biến giữa bảng (ca ngoài giờ mở cửa), không hỏng được bất biến trong bảng.
   - Có truy vấn kiểm bất biến (mục "Kiểm thử") chạy trong test và có thể chạy định kỳ ở production để phát hiện.
+  - Q5: mọi form và hàm ghi phải mang `expectedVersion`. Có thêm một loại lỗi người dùng phải xử lý (tải lại). Đơn vị thô (`barber.schedule_version`) có thể gây xung đột giả hiếm gặp. Hàm ghi mới quên tăng version thì mất tác dụng Q5; test VC-3/VC-4 tham số hóa trên mọi hàm để phát hiện.
+  - Q5 tạo hành vi ngoài spec F1. Chủ dự án quyết định chấp nhận như quyết định G2 hay bổ sung NFR vào spec (xem plan, mục "Ảnh hưởng tới spec F1").
 - **Kiểm thử bắt buộc** (chi tiết ở `docs/features/6-catalog/plan.md`, mục Chiến lược kiểm thử):
   - (a) Test ràng buộc DB trực tiếp, bỏ qua lớp dịch vụ.
   - (b) Test tuần tự hóa xác định bằng hai kết nối: T1 giữ khóa, T2 bị chặn, T1 commit, T2 thấy dữ liệu mới và bị từ chối.
   - (c) Test dồn dập: 50 lần gửi song song từng cặp thao tác xung đột, rồi kiểm bất biến sau mỗi lần.
   - (d) Test có chèn độ trễ giữa "kiểm" và "ghi" (móc chỉ bật trong môi trường test) để mở rộng cửa sổ race. Chứng minh được một lần (thủ công) rằng bỏ khóa thì test (c)/(d) đỏ.
+  - (e) Q5: ca VC-1..VC-9 trong plan: hai người cùng version; version cũ; thiếu version; song song 50 lần; ngừng/xóa có kiểm; đơn vị tách biệt; thứ tự kiểm; khóa và version cùng hoạt động.
 - **Cần test Postgres thật** (không dùng mock hay SQLite), cả local lẫn CI.

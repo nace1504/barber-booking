@@ -28,10 +28,18 @@ Threat model: `docs/reports/6-catalog/threat-model.md`
 | Ưu | Unit test bằng đúng ví dụ số của spec (R1); F3 dùng lại; không phụ thuộc DB khi test | Ít dữ liệu truyền |
 | Nhược | Truyền nhiều dòng hơn (vẫn chỉ vài trăm dòng ở quy mô A1) | SQL khó đọc, khó test theo ví dụ, khó bảo trì |
 
-**Khuyến nghị:** chọn A ở cả ba mục. Lý do:
+### 4. Xung đột "mất cập nhật" khi hai người sửa cùng dữ liệu (quyết định của chủ dự án trước G2; chi tiết ở ADR-0002 Q5)
+| | A: Kiểm phiên bản (optimistic concurrency, cột `version`) | B: Người lưu sau thắng (last-write-wins) |
+| --- | --- | --- |
+| Mô tả | Client gửi `version` đã đọc; máy chủ ghi kèm `WHERE id = ? AND version = ?` và tăng `version`; 0 hàng bị ảnh hưởng thì từ chối với lỗi xung đột, không ghi gì | Lần lưu sau ghi đè lần trước, không báo |
+| Ưu | Không ai vô tình ghi đè thay đổi của người khác; người dùng biết phải tải lại; rẻ (một cột, một điều kiện) | Đơn giản nhất; không có lỗi mới cho người dùng |
+| Nhược | Thêm một loại lỗi người dùng phải xử lý (tải lại rồi làm lại); mọi form phải mang `version`; đơn vị phiên bản thô thì có xung đột "giả" | Mất thay đổi trong im lặng (ví dụ quản lý và chủ thương hiệu cùng sửa ca của một thợ) |
+
+**Khuyến nghị:** chọn A ở cả bốn mục. Lý do:
 - Stack A cho ràng buộc DB mạnh nhất với chi phí thấp nhất trong các phương án phù hợp template.
 - Cơ chế A đáp ứng NFR-007 một cách xác định và dùng lại được cho F3.
 - Cách tính A giảm rủi ro R1 nhờ test theo ví dụ.
+- Kiểm phiên bản A do chủ dự án yêu cầu: tránh mất cập nhật trong im lặng.
 
 ADR: `docs/adr/0001-tech-stack.md`, `docs/adr/0002-concurrent-write-consistency.md`.
 
@@ -66,13 +74,15 @@ authorize(actor, action, targetLocationId | null): void  // ném lỗi Forbidden
 ```text
 Trình duyệt nhân viên --(Server Action, cookie session)--> Next.js
   -> getActor() (F2) ; null => 401
-  -> parse + validate input (zod; NFC, trim; độ dài; định dạng)
+  -> parse + validate input (zod; NFC, trim; độ dài; định dạng; có expectedVersion)   -> 400 VERSION_REQUIRED / 422
   -> catalogService.<op>(actor, input)
        BEGIN (READ COMMITTED); SET LOCAL lock_timeout, statement_timeout
-       resolve targetLocationId từ DB (không tin client)
+       resolve targetLocationId từ DB (không tin client)   -> 404 nếu không tồn tại
        authorize(actor, op, targetLocationId)            -> 403
        SELECT location FOR UPDATE   [service FOR SHARE/UPDATE nếu cần]
-       kiểm quy tắc nghiệp vụ (dữ liệu mới nhất)          -> 409/422 + thông báo tiếng Việt
+       UPDATE <đơn vị phiên bản> SET version = version + 1 WHERE id = ? AND version = ?
+         0 hàng -> ROLLBACK, 409 VERSION_CONFLICT      (xem "Kiểm phiên bản")
+       kiểm quy tắc nghiệp vụ (dữ liệu mới nhất)          -> 409 RULE_VIOLATION / 422 + thông báo tiếng Việt
        INSERT/UPDATE/DELETE ; [INSERT service_audit cho dịch vụ]
        COMMIT ; lỗi ràng buộc DB -> ánh xạ thông báo ; 40P01/55P03 -> thử lại tối đa 2 lần
   -> revalidate trang liên quan (NFR-004: không cache dữ liệu danh mục)
@@ -92,36 +102,83 @@ eligibleBarbers(locationId, serviceId) -> barberId[]             (FR-015)
 ```
 
 ### Các luồng chính
-1. **Thêm/sửa ca mẫu tuần (FR-009, FR-010, NFR-007):**
-   - Khóa cơ sở của thợ.
+1. **Lưu ca mẫu tuần của một thứ (FR-009, FR-010, NFR-007):**
+   - Input là toàn bộ danh sách ca của (thợ, thứ X), có thể rỗng (thứ đó không có ca), kèm `barber.schedule_version` đã đọc.
+   - Khóa cơ sở của thợ, rồi kiểm và tăng `schedule_version` (sai thì 409).
    - Kiểm định dạng.
-   - Kiểm ca nằm trong `opening_hours` của thứ đó (D5). Thứ đóng cửa thì từ chối, thông báo nêu giờ mở cửa.
-   - Kiểm chồng lấn với ca khác cùng thứ để có thông báo rõ.
-   - `INSERT`/`UPDATE`. `EXCLUDE` là tuyến cuối.
+   - Kiểm từng ca nằm trong `opening_hours` của thứ đó (D5). Thứ đóng cửa thì từ chối, thông báo nêu giờ mở cửa.
+   - Kiểm các ca trong danh sách không chồng nhau để có thông báo rõ.
+   - `DELETE` các ca mẫu của (thợ, X) rồi `INSERT` danh sách mới, trong cùng giao dịch. `EXCLUDE` là tuyến cuối.
+   - Kiểu "thay toàn bộ một thứ" khớp với form chỉnh mẫu tuần và cùng kiểu với ngoại lệ.
 2. **Lưu ngoại lệ ngày D (FR-009, D21):**
-   - Input là danh sách ca, không được rỗng.
+   - Input là danh sách ca, không được rỗng, kèm `barber.schedule_version`.
    - D ≥ hôm nay (giờ VN, tính ở DB).
-   - Khóa cơ sở, kiểm từng ca theo giờ mở cửa của thứ ứng với D, kiểm các ca trong danh sách không chồng nhau.
+   - Khóa cơ sở, kiểm và tăng `schedule_version`.
+   - Kiểm từng ca theo giờ mở cửa của thứ ứng với D, kiểm các ca trong danh sách không chồng nhau.
    - `DELETE` mọi ca ngoại lệ của (thợ, D) rồi `INSERT` danh sách mới, trong cùng giao dịch.
-   - Xóa ngoại lệ = `DELETE` các dòng của (thợ, D).
+   - Xóa ngoại lệ = `DELETE` các dòng của (thợ, D), cũng kiểm và tăng `schedule_version`.
 3. **Đổi giờ mở cửa thứ X (FR-008, D19, G-6):**
-   - Khóa cơ sở.
+   - Khóa cơ sở, kiểm và tăng `location.schedule_version`.
    - Truy vấn mọi ca mẫu tuần thứ X của thợ thuộc cơ sở, cùng mọi ca ngoại lệ có `work_date ≥ hôm nay` và `isodow(work_date) = X`, nằm ngoài khoảng mới. Đổi sang "đóng cửa" thì mọi ca đó đều vướng.
    - Có ca vướng thì rollback, trả một thông báo liệt kê tất cả, sắp theo tên thợ rồi theo ngày/giờ.
    - Không có ca vướng thì upsert/xóa dòng `opening_hours`.
 4. **Ngày nghỉ (FR-011):**
    - Khoảng ngày có `start ≥ hôm nay`.
-   - Khóa cơ sở, `INSERT` (khoảng `daterange` đóng hai đầu). `EXCLUDE` chặn chồng nhau.
+   - Khóa cơ sở, kiểm và tăng `location.schedule_version` (ngày nghỉ cơ sở) hoặc `barber.schedule_version` (ngày nghỉ thợ).
+   - `INSERT` (khoảng `daterange` đóng hai đầu). `EXCLUDE` chặn chồng nhau.
    - Xóa/sửa theo giả định GA-6.
 5. **Xóa cơ sở (FR-007, D20):**
    - Chỉ chủ thương hiệu.
-   - Khóa cơ sở, đếm thợ. Còn thợ thì từ chối "phải xóa thợ trước".
+   - Khóa cơ sở, kiểm `location.version` (sai thì 409), đếm thợ. Còn thợ thì từ chối "phải xóa thợ trước".
    - `DELETE`: giờ mở cửa và ngày nghỉ bị xóa theo nhờ `CASCADE`. FK `RESTRICT` từ `barber` là tuyến cuối khi có người thêm thợ song song.
-6. **Xóa thợ / dịch vụ (FR-007):** `DELETE`, `CASCADE` xóa phần gán, ca, ngoại lệ, ngày nghỉ. Từ F3, FK `RESTRICT` từ `appointment` làm lệnh xóa thất bại, và lỗi được ánh xạ thành "chỉ có thể ngừng hoạt động" (D8, F3-5).
+6. **Xóa thợ / dịch vụ (FR-007):** kiểm `barber.version` / `service.version` (sai thì 409), rồi `DELETE ... WHERE id = ? AND version = ?`; `CASCADE` xóa phần gán, ca, ngoại lệ, ngày nghỉ. Từ F3, FK `RESTRICT` từ `appointment` làm lệnh xóa thất bại, và lỗi được ánh xạ thành "chỉ có thể ngừng hoạt động" (D8, F3-5).
 7. **Sửa dịch vụ (FR-002, FR-003):**
-   - Khóa `service FOR UPDATE`, đọc giá trị cũ.
-   - `UPDATE`.
-   - `INSERT service_audit` gồm các trường thực sự đổi, trong cùng giao dịch. Không đổi gì thì không ghi mục nào.
+   - Khóa `service FOR UPDATE`, đọc giá trị cũ và `version`.
+   - `version` khác giá trị client gửi thì rollback, 409.
+   - `UPDATE ... SET ..., version = version + 1 WHERE id = ? AND version = ?`.
+   - `INSERT service_audit` gồm các trường thực sự đổi, trong cùng giao dịch. Không đổi gì thì không ghi mục nào và không tăng `version`.
+
+### Kiểm phiên bản (optimistic concurrency; thay GA-5 cũ, quyết định của chủ dự án)
+**Đơn vị phiên bản.** Mỗi đơn vị là một cột `integer NOT NULL DEFAULT 1` trên một hàng. Cột tăng 1 ở mỗi lần ghi thành công vào đơn vị đó.
+
+| Đơn vị (cột) | Bao phủ bảng/thao tác | Lý do chọn |
+| --- | --- | --- |
+| `location.version` | Sửa tên/địa chỉ/SĐT, ngừng, kích hoạt lại, xóa cơ sở | Hàng tự sửa trực tiếp |
+| `location.schedule_version` | `opening_hours` (đặt giờ từng thứ), `location_closure` (thêm, sửa, xóa ngày nghỉ cơ sở) | `opening_hours` không có hàng cho thứ đóng cửa, nên không đặt version ở hàng con được. Ngày nghỉ là tập hàng thêm/xóa. Cả hai hiện trên cùng màn hình "giờ mở cửa và ngày nghỉ" của cơ sở. Tách khỏi `location.version` để sửa địa chỉ không làm hỏng form giờ mở cửa |
+| `service.version` | Sửa (gồm giá, thời lượng), ngừng, kích hoạt lại, xóa dịch vụ | Hàng tự sửa trực tiếp; nhật ký ghi trong cùng giao dịch |
+| `barber.version` | Đổi tên, ngừng, kích hoạt lại, xóa thợ | Hàng tự sửa trực tiếp |
+| `barber.services_version` | `barber_service` (lưu toàn bộ tập dịch vụ của thợ: `setBarberServices(barberId, serviceIds[])`) | Form gán dịch vụ là danh sách ô chọn, lưu theo kiểu thay toàn bộ; không có hàng nào đại diện cho "tập rỗng" |
+| `barber.schedule_version` | `shift_template` (lưu một thứ), `shift_exception` (lưu, xóa ngoại lệ một ngày), `barber_time_off` (thêm, sửa, xóa ngày nghỉ thợ) | Ba bảng cùng quyết định thời gian khả dụng của thợ và cùng hiện ở màn hình lịch của thợ. Người dùng quyết định dựa trên toàn bộ lịch đang thấy, nên đổi bất kỳ phần nào thì phần đang xem đã cũ. Dùng một đơn vị thì không cần thêm bảng cha cho ngoại lệ/ngày nghỉ. Xung đột "giả" (hai người sửa hai ngày khác nhau của cùng thợ) hiếm, vì mỗi cơ sở chỉ có một quản lý và chủ thương hiệu; cách xử lý chỉ là tải lại |
+
+Không có version:
+- **Tạo mới** cơ sở, dịch vụ, thợ: chưa có gì để ghi đè. Trùng tên do `UNIQUE` chặn.
+- **`service_audit`**: chỉ thêm.
+
+Thêm hàng con (ca, ngày nghỉ, gán dịch vụ) vẫn kiểm version của đơn vị cha, để mọi thao tác ghi vào một đơn vị theo cùng một quy tắc.
+
+**Thao tác ngừng/kích hoạt lại và xóa có kiểm version không: có, mọi thao tác.**
+- Người dùng ngừng hay xóa dựa trên trạng thái đang thấy. Nếu thực thể vừa bị đổi (ví dụ đổi tên, hoặc người khác vừa kích hoạt lại), phải tải lại trước.
+- Xóa thợ chỉ kiểm `barber.version`, không kiểm `schedule_version`/`services_version`: xóa thợ là bỏ cả dữ liệu con, nên thay đổi lịch vừa xảy ra không đổi quyết định xóa.
+- Xóa cơ sở chỉ kiểm `location.version`.
+
+**Giao thức trên máy chủ (thứ tự kiểm cố định):**
+1. Chưa đăng nhập → 401 `UNAUTHENTICATED`.
+2. Validate input. Thiếu `expectedVersion`, hoặc không phải số nguyên dương → 400 `VERSION_REQUIRED` ("Thiếu thông tin phiên bản dữ liệu, vui lòng tải lại trang"). Input sai khác → 422 `VALIDATION_ERROR`.
+3. Mở giao dịch; tìm thực thể và `location_id` đích. Không có → 404 `NOT_FOUND` ("Dữ liệu không còn tồn tại, vui lòng tải lại").
+4. `authorize` → 403 `FORBIDDEN`. Kiểm quyền đứng trước kiểm phiên bản, để người không có quyền không dò được thực thể có đổi hay chưa.
+5. Khóa `location FOR UPDATE` (và `service` nếu cần), theo ADR-0002 Q2.
+6. `UPDATE <bảng đơn vị> SET <cột> = <cột> + 1 [, các trường sửa] WHERE id = $id AND <cột> = $expectedVersion`. 0 hàng → ROLLBACK, 409 `VERSION_CONFLICT` ("Dữ liệu đã bị người khác thay đổi, vui lòng tải lại"). Không ghi gì, kể cả nhật ký.
+7. Kiểm quy tắc nghiệp vụ (D5, D19, D20...) → 409 `RULE_VIOLATION` hoặc 422 kèm danh sách/thông báo. ROLLBACK, nên version vừa tăng ở bước 6 cũng không còn.
+8. Ghi dữ liệu con (nếu có), commit, trả `newVersion` để client dùng cho lần sửa sau mà không cần tải lại.
+
+Mã lỗi đề xuất:
+- Server Actions trả đối tượng `{ ok: false, code, status, message }`, dùng chung bảng mã với route handler (nếu có) để test và giao diện xử lý thống nhất.
+- 409 `VERSION_CONFLICT` khác 409 `RULE_VIOLATION` ở `code`. Giao diện hiện nút "Tải lại" cho `VERSION_CONFLICT`.
+
+Quan hệ với `withLocationLock` (chi tiết ở ADR-0002 Q5):
+- **Khóa** bảo đảm **ràng buộc nhiều bảng** đúng khi ghi đồng thời, ví dụ đổi giờ mở cửa (đơn vị `location.schedule_version`) song song thêm ca (đơn vị `barber.schedule_version`). Đây là hai đơn vị khác nhau nên version không bảo vệ được ràng buộc này; khóa thì có.
+- **Version** chặn **mất cập nhật**: lần ghi dựa trên bản đọc đã cũ, dù không vi phạm ràng buộc nào. Ví dụ hai người cùng sửa ca Thứ Hai của thợ T, ca không chồng nhau, người sau vô tình xóa ca người trước vừa thêm.
+- Hai cơ chế độc lập, cùng chạy trong một giao dịch. Kiểm version đứng sau khi lấy khóa: so sánh version trên dữ liệu đã khóa, và nếu xung đột thì trả 409 trước khi tốn công kiểm quy tắc.
 
 ### Thay đổi dữ liệu: mô hình dữ liệu
 Quy ước:
@@ -142,6 +199,8 @@ location
   address varchar(200) NOT NULL
   phone varchar(11) NOT NULL  CHECK (phone ~ '^0[0-9]{9,10}$')          -- đã chuẩn hóa, xem GA-1
   active boolean NOT NULL DEFAULT true
+  version integer NOT NULL DEFAULT 1 CHECK (version > 0)                 -- thông tin, trạng thái, xóa
+  schedule_version integer NOT NULL DEFAULT 1 CHECK (schedule_version > 0)   -- opening_hours + location_closure
 
 service
   id uuid PK
@@ -150,6 +209,7 @@ service
   duration_min smallint NOT NULL CHECK (duration_min BETWEEN 30 AND 240 AND duration_min % 30 = 0)   -- D3
   price_vnd integer NOT NULL CHECK (price_vnd > 0)                       -- D14
   active boolean NOT NULL DEFAULT true
+  version integer NOT NULL DEFAULT 1 CHECK (version > 0)
 
 service_audit                                -- FR-003, D12; append-only
   id bigint GENERATED ALWAYS AS IDENTITY PK
@@ -167,6 +227,9 @@ barber
   location_id uuid NOT NULL REFERENCES location ON DELETE RESTRICT       -- D20
   display_name varchar(50) NOT NULL, name_key ...                        -- D11: không trường cá nhân nào khác (NFR-006)
   active boolean NOT NULL DEFAULT true
+  version integer NOT NULL DEFAULT 1 CHECK (version > 0)                 -- tên, trạng thái, xóa
+  services_version integer NOT NULL DEFAULT 1 CHECK (services_version > 0)   -- barber_service
+  schedule_version integer NOT NULL DEFAULT 1 CHECK (schedule_version > 0)   -- shift_template + shift_exception + barber_time_off
   UNIQUE (location_id, name_key)                                         -- FR-004 (4)-(5)
   UNIQUE (id, location_id)                                               -- CHỪA CHO F3: FK kép appointment(barber_id, location_id)
   + trigger chặn UPDATE location_id                                      -- A5, FR-004 (3)
@@ -205,6 +268,8 @@ barber_time_off
   days daterange NOT NULL  + CHECK như trên
   EXCLUDE USING gist (barber_id WITH =, days WITH &&)
 ```
+
+Các bảng con (`opening_hours`, `shift_template`, `shift_exception`, `location_closure`, `barber_time_off`, `barber_service`) không có cột version riêng. Phiên bản nằm ở hàng cha, xem bảng "Đơn vị phiên bản" ở mục Kiểm phiên bản.
 
 Role DB:
 - `app_migrator` sở hữu schema, chỉ dùng khi chạy migration.
@@ -250,21 +315,27 @@ Vì sao đủ cho FR-007/D8 và F3-2 mà không đổi schema F1:
 ### Giao diện (API mức lớp dịch vụ)
 Server Actions gọi đúng các hàm sau. Mọi hàm nhận `actor` làm tham số đầu, kiểm quyền bên trong, chạy trong giao dịch có khóa theo ADR-0002.
 
-| Hàm | Quyền (D1) | Khóa | FR |
-| --- | --- | --- | --- |
-| `createLocation`, `updateLocation`, `setLocationActive`, `deleteLocation` | owner | location (trừ tạo) | FR-001, 006, 007 |
-| `createService`, `updateService`, `setServiceActive`, `deleteService` (+ ghi nhật ký) | owner | service | FR-002, 003, 006, 007 |
-| `listServiceAudit(serviceId)` | owner | - | FR-003 |
-| `listServices()` (toàn chuỗi) | owner, manager | - | G-11 |
-| `createBarber`, `renameBarber`, `setBarberActive`, `deleteBarber` | owner; manager (cơ sở mình) | location | FR-004, 006, 007 |
-| `assignService`, `unassignService` | owner; manager (cơ sở mình) | location + service FOR SHARE | FR-005 |
-| `setOpeningHours(locationId, weekday, closed \| {open, close})` | owner; manager (cơ sở mình) | location | FR-008 |
-| `addTemplateShift`, `updateTemplateShift`, `deleteTemplateShift` | owner; manager (cơ sở mình) | location | FR-009, 010 |
-| `saveException(barberId, date, shifts[])`, `deleteException` | owner; manager (cơ sở mình) | location | FR-009, 010, 011 |
-| `addLocationClosure`, `deleteLocationClosure`, `addBarberTimeOff`, `deleteBarberTimeOff` | owner; manager (cơ sở mình) | location | FR-011 |
-| `getWeekSchedule(locationId \| barberId, weekStart)` | owner; manager (cơ sở mình) | - | FR-012 |
-| `computeAvailability`, `possibleStarts`, `eligibleBarbers` | nội bộ (F3/F4) | - | FR-014, 015 |
-| `publicCatalog(locationId?)` | công khai | - | FR-015, 016 (5) |
+Cột "Version" là đơn vị phiên bản client phải gửi (`expectedVersion`). Hàm ghi thành công trả `newVersion`. Hàm đọc trả kèm các version để giao diện giữ lại.
+
+| Hàm | Quyền (D1) | Khóa | Version | FR |
+| --- | --- | --- | --- | --- |
+| `createLocation` | owner | - | - | FR-001 |
+| `updateLocation`, `setLocationActive`, `deleteLocation` | owner | location | `location.version` | FR-001, 006, 007 |
+| `createService` | owner | - | - | FR-002, 003 |
+| `updateService`, `setServiceActive`, `deleteService` (+ ghi nhật ký) | owner | service | `service.version` | FR-002, 003, 006, 007 |
+| `listServiceAudit(serviceId)` | owner | - | - | FR-003 |
+| `listServices()` (toàn chuỗi) | owner, manager | - | - | G-11 |
+| `createBarber` | owner; manager (cơ sở mình) | location | - | FR-004 |
+| `renameBarber`, `setBarberActive`, `deleteBarber` | owner; manager (cơ sở mình) | location | `barber.version` | FR-004, 006, 007 |
+| `setBarberServices(barberId, serviceIds[])` (thay toàn bộ tập) | owner; manager (cơ sở mình) | location + service FOR SHARE (các dịch vụ mới thêm, tăng dần theo id) | `barber.services_version` | FR-005 |
+| `setOpeningHours(locationId, weekday, closed \| {open, close})` | owner; manager (cơ sở mình) | location | `location.schedule_version` | FR-008 |
+| `saveTemplateDay(barberId, weekday, shifts[])` (thay toàn bộ ca của thứ đó) | owner; manager (cơ sở mình) | location | `barber.schedule_version` | FR-009, 010 |
+| `saveException(barberId, date, shifts[])`, `deleteException` | owner; manager (cơ sở mình) | location | `barber.schedule_version` | FR-009, 010, 011 |
+| `addLocationClosure`, `deleteLocationClosure` | owner; manager (cơ sở mình) | location | `location.schedule_version` | FR-011 |
+| `addBarberTimeOff`, `deleteBarberTimeOff` | owner; manager (cơ sở mình) | location | `barber.schedule_version` | FR-011 |
+| `getWeekSchedule(locationId \| barberId, weekStart)` | owner; manager (cơ sở mình) | - | trả version | FR-012 |
+| `computeAvailability`, `possibleStarts`, `eligibleBarbers` | nội bộ (F3/F4) | - | - | FR-014, 015 |
+| `publicCatalog(locationId?)` | công khai | - | không trả version | FR-015, 016 (5) |
 
 Giao diện màn hình (Ghi chú P2):
 - Lịch tuần đánh dấu ngày có ngoại lệ bằng nhãn "Ngoại lệ" và kiểu hiển thị khác.
@@ -323,8 +394,23 @@ Tầng test:
 | NFR-004 | integration: ghi rồi đọc ngay qua cả đường quản trị và công khai; không dùng cache dữ liệu |
 | NFR-005 | script đo trên staging với dữ liệu mẫu A1, 100 lần mỗi loại yêu cầu, báo p95; ghi kết quả ở `docs/reports/6-catalog/` |
 | NFR-006 | Rà schema ở G2 (mục mô hình dữ liệu: `barber` chỉ có `display_name`; F1 không có bảng dữ liệu khách); rà dữ liệu thật ở G4 |
-| NFR-007 (1) | integration (ADR-0002): (a) DB trực tiếp: hai `INSERT` chồng lấn, cái thứ hai lỗi `23P01`; (b) tuần tự hóa xác định với hai kết nối; (c) 50 lần `Promise.all` thêm 09:00-12:00 và 11:00-14:00, kiểm không lần nào cả hai thành công; tương tự cho tên thợ trùng, đổi giờ mở cửa ↔ thêm ca, xóa cơ sở ↔ thêm thợ, gán dịch vụ ↔ ngừng dịch vụ, hai lần lưu ngoại lệ cùng ngày; (d) móc chèn độ trễ (chỉ trong test). Sau mỗi test chạy truy vấn kiểm bất biến: không ca nào ngoài giờ mở cửa, không có thợ thuộc cơ sở đã xóa, không có gán dịch vụ đang ngừng được tạo sau khi ngừng |
+| NFR-007 (1) | integration (ADR-0002): (a) DB trực tiếp: hai `INSERT` chồng lấn, cái thứ hai lỗi `23P01`; (b) tuần tự hóa xác định với hai kết nối; (c) 50 lần `Promise.all` thêm 09:00-12:00 và 11:00-14:00 (qua `saveTemplateDay`, chạy hai biến thể: cùng `expectedVersion`, nên version chặn; và bỏ qua kiểm version bằng móc chỉ có trong test, để chứng minh riêng khóa + `EXCLUDE` vẫn chặn), kiểm không lần nào cả hai thành công; tương tự cho tên thợ trùng, đổi giờ mở cửa ↔ thêm ca, xóa cơ sở ↔ thêm thợ, gán dịch vụ ↔ ngừng dịch vụ, hai lần lưu ngoại lệ cùng ngày; (d) móc chèn độ trễ (chỉ trong test). Sau mỗi test chạy truy vấn kiểm bất biến: không ca nào ngoài giờ mở cửa, không có thợ thuộc cơ sở đã xóa, không có gán dịch vụ đang ngừng được tạo sau khi ngừng |
 | NFR-008 | Kiểm ở G5: kế hoạch phát hành gộp F2; test khởi động thất bại khi bật `AUTH_DEV_STUB` ở production |
+| QĐ-G2-1 (kiểm phiên bản; truy vết tới NFR-007) | integration, ca VC-1..VC-9 ở bảng dưới |
+
+**Ca kiểm thử kiểm phiên bản.** Chạy integration trên Postgres thật. Mỗi ca kiểm cả phản hồi lẫn trạng thái DB sau đó.
+
+| ID | Ca kiểm thử | Kết quả mong đợi |
+| --- | --- | --- |
+| VC-1 | **Hai người đọc cùng version.** Chủ thương hiệu U1 và quản lý U2 cùng đọc thợ T (`version = 3`). U1 đổi tên thành "Minh A" với `expectedVersion = 3`. Sau đó U2 đổi tên thành "Minh B" với `expectedVersion = 3` | U1: thành công, `newVersion = 4`. U2: 409 `VERSION_CONFLICT`, thông báo "Dữ liệu đã bị người khác thay đổi, vui lòng tải lại". DB: tên "Minh A", `version = 4` (bản của U1) |
+| VC-2 | Như VC-1 cho `updateService` (đổi giá 100000 → 120000 rồi 100000 → 150000) | Người thứ hai 409. Giá 120000. Nhật ký có **đúng một** mục mới (của người thứ nhất), không có mục nào cho lần bị từ chối |
+| VC-3 | **Gửi version cũ.** Gửi `expectedVersion = 1` khi DB có `version = 5`, cho từng hàm có version ở bảng API (tham số hóa) | Mọi hàm 409 `VERSION_CONFLICT`. Dữ liệu và version không đổi. Với hàm thay toàn bộ (`saveTemplateDay`, `saveException`, `setBarberServices`) thì các hàng con không đổi |
+| VC-4 | **Gửi thiếu version**, hoặc `null`, `0`, `-1`, `"abc"`, `1.5`, cho từng hàm có version (tham số hóa, gọi thẳng lớp dịch vụ, bỏ qua giao diện) | 400 `VERSION_REQUIRED`. Dữ liệu không đổi |
+| VC-5 | **Song song.** 50 lần: hai yêu cầu cùng `expectedVersion` gửi bằng `Promise.all` trên hai kết nối, cho `renameBarber`, `setOpeningHours`, `saveTemplateDay` (ca 09:00-12:00 và 13:00-15:00, không chồng nhau, để cô lập riêng tác dụng của version) | Mỗi lần đúng một thành công, một 409. Version tăng đúng 1. Dữ liệu cuối bằng đúng bản của yêu cầu thành công (không trộn) |
+| VC-6 | **Ngừng / kích hoạt lại / xóa có kiểm version.** U1 đổi tên dịch vụ S (version 1 → 2). U2 (đọc version 1) ngừng S. Tương tự xóa thợ, xóa cơ sở với version cũ | 409. S vẫn đang hoạt động; thợ/cơ sở vẫn còn |
+| VC-7 | **Đơn vị phiên bản tách biệt.** Đổi địa chỉ cơ sở B (`location.version` tăng). Sau đó lưu giờ mở cửa với `schedule_version` đã đọc trước đó | Lưu giờ mở cửa thành công (không xung đột giả giữa hai đơn vị khác nhau) |
+| VC-8 | **Thứ tự kiểm.** Quản lý cơ sở B2 gửi version cũ cho thợ của B1; gửi version cho thực thể không tồn tại; gửi version đúng nhưng vi phạm quy tắc (ca ngoài giờ mở cửa) | Lần lượt: 403 (không phải 409); 404; 409 `RULE_VIOLATION` và version không tăng |
+| VC-9 | **Khóa và version cùng hoạt động.** Đổi giờ mở cửa (`location.schedule_version`) song song với lưu ca vướng giờ mới (`barber.schedule_version`), cả hai version đều đúng, 50 lần | Không có lần nào cả hai cùng thành công (do khóa, không do version); truy vấn kiểm bất biến sạch |
 
 ## Giả định (chủ dự án duyệt cùng G2)
 Phương án đơn giản nhất cho các điểm ít ảnh hưởng thiết kế.
@@ -335,7 +421,7 @@ Phương án đơn giản nhất cho các điểm ít ảnh hưởng thiết k�
 | GA-2 | Độ dài tối đa: tên cơ sở 100, địa chỉ 200, tên dịch vụ 100, mô tả 500, tên thợ 50, lý do nghỉ 200 ký tự. Tên được chuẩn hóa Unicode NFC và bỏ khoảng trắng đầu cuối trước khi lưu và so trùng |
 | GA-3 | Giờ nhập dạng HH:mm từ 00:00 đến 23:30; vì không qua nửa đêm (D4), giờ kết thúc muộn nhất là 23:30 (không có "24:00") |
 | GA-4 | Giá tối đa theo kiểu `integer` (2.147.483.647 đ); lớn hơn thì từ chối |
-| GA-5 | Sửa thông tin thường (tên, địa chỉ...) theo kiểu "người lưu sau thắng" khi hai người sửa cùng lúc, vì không vi phạm ràng buộc nào. Nhật ký dịch vụ vẫn ghi đúng giá trị trước/sau nhờ khóa dòng |
+| GA-5 | **Thay bằng quyết định QĐ-G2-1 (chủ dự án yêu cầu, 2026-11-28):** mọi thao tác sửa, ngừng, kích hoạt lại, xóa và mọi thao tác ghi vào dữ liệu con đều kiểm phiên bản (optimistic concurrency) theo đơn vị ở mục "Kiểm phiên bản". Bản đọc cũ thì lưu thất bại với 409 `VERSION_CONFLICT` "Dữ liệu đã bị người khác thay đổi, vui lòng tải lại", không ghi gì. Còn lại là giả định (chờ duyệt cùng G2): (a) đơn vị phiên bản như bảng đã nêu; (b) thiếu version thì 400 `VERSION_REQUIRED`; (c) tạo mới không cần version; (d) không tự gộp thay đổi, người dùng tải lại rồi làm lại |
 | GA-6 | Ngày nghỉ lưu theo khoảng. Khai khoảng chồng lên khoảng đã có thì bị từ chối, thông báo nêu khoảng trùng. Xóa khoảng chưa bắt đầu thì xóa cả khoảng. Xóa khoảng đang diễn ra thì chỉ bỏ phần từ hôm nay trở đi (phần đã qua giữ nguyên). Khoảng đã kết thúc thì không xóa được. "Sửa" = xóa + thêm trong một giao dịch, cùng quy tắc |
 | GA-7 | Ngoại lệ: "sửa ngoại lệ" là lưu lại toàn bộ danh sách ca của ngày đó (thay thế) |
 | GA-8 | Nhật ký dịch vụ giữ vô thời hạn trong MVP. Nhật ký không chứa dữ liệu khách, chỉ có id và tên nhân viên thao tác (G-3) |
@@ -368,7 +454,16 @@ Ngoài Q1, không còn câu hỏi mở chặn F1.
 | RP-6 | Next.js thay đổi nhanh / lỗ hổng framework | TB | Ghim phiên bản; kiểm quyền ở lớp dịch vụ; Dependabot + `dependency-update` |
 | RP-7 | Bản giả đăng nhập lọt lên production | Cao (nếu xảy ra) | Chặn khởi động ở production; NFR-008; review bảo mật ở G4 |
 | RP-8 | CI chưa có Postgres nên test integration không chạy, hoặc bị tắt để "cho qua" (vi phạm P5) | TB | Xin chủ dự án cho phép sửa `ci.yml` ở P4 trước khi viết test integration |
+| RP-10 | Kiểm phiên bản: đơn vị thô (`barber.schedule_version`) gây xung đột "giả" khi hai người sửa hai ngày khác nhau của cùng thợ; một hàm ghi mới quên tăng version thì mất tác dụng chặn mất cập nhật | Thấp | Ít người sửa cùng lúc (một quản lý/cơ sở + chủ thương hiệu); hàm trả `newVersion` để không phải tải lại sau mỗi lần lưu của chính mình; helper ghi nhận `expectedVersion` bắt buộc; test VC-3/VC-4 tham số hóa trên mọi hàm |
 | RP-9 | Spec G-8 cho phép khoảng nghỉ không giới hạn. Dùng `daterange` nên không phát sinh nhiều dòng; không có rủi ro dữ liệu | Thấp | - |
+
+## Ảnh hưởng tới spec F1 (đã duyệt G1, không sửa)
+Kiểm phiên bản (QĐ-G2-1) tạo hành vi người dùng thấy được mà spec F1 chưa có: một lần lưu có thể bị từ chối với "Dữ liệu đã bị người khác thay đổi, vui lòng tải lại", dù dữ liệu gửi lên hợp lệ.
+- Hành vi này không mâu thuẫn FR/NFR nào. Mọi tiêu chí chấp nhận của spec giả định một người thao tác trên dữ liệu mới nhất, nên vẫn đạt.
+- NFR-007 chỉ nói về vi phạm ràng buộc, không nói về mất cập nhật. Vì vậy ca VC-1..VC-9 không có ID yêu cầu gốc; plan truy vết tạm về NFR-007 như phần mở rộng và về QĐ-G2-1.
+- Chủ dự án chọn một trong hai:
+  - (a) Chấp nhận như quyết định thiết kế duyệt ở G2, truy vết tới QĐ-G2-1. Không quay về G1. Đây là đề xuất của kiến trúc sư, vì không đổi phạm vi.
+  - (b) Bổ sung một NFR mới vào spec F1 (ví dụ NFR-009 "Chặn mất cập nhật"). Đây là sửa spec, phải qua lại G1 theo WORKFLOW quy tắc 4.
 
 ## Việc cần chủ dự án cho phép (ngoài G2)
 - Sửa `.github/workflows/ci.yml` để thêm service Postgres cho test integration (P4).
@@ -382,7 +477,7 @@ Ngoài Q1, không còn câu hỏi mở chặn F1.
 | FR-002 | `service`; luồng 7 |
 | FR-003 | `service_audit`; luồng 7; TM-10 |
 | FR-004 | `barber` (UNIQUE, trigger); hàm `createBarber`/`renameBarber` |
-| FR-005 | `barber_service`; khóa `service FOR SHARE` |
+| FR-005 | `barber_service`; `setBarberServices`; khóa `service FOR SHARE`; `barber.services_version` |
 | FR-006 | cột `active`; `publicCatalog`, `eligibleBarbers` |
 | FR-007 | FK `RESTRICT`/`CASCADE`; luồng 5, 6; phần F3 |
 | FR-008 | `opening_hours`; luồng 3 |
@@ -400,5 +495,6 @@ Ngoài Q1, không còn câu hỏi mở chặn F1.
 | NFR-004 | Không cache; revalidate sau ghi |
 | NFR-005 | Một lần nạp dữ liệu + hàm thuần; app/DB cùng vùng; RP-4 |
 | NFR-006 | `barber` chỉ `display_name`; `appointment` để F3 |
-| NFR-007 | ADR-0002 |
+| NFR-007 | ADR-0002 Q1-Q4 (ràng buộc + khóa) |
+| (Quyết định G2, ngoài spec) Chặn mất cập nhật | ADR-0002 Q5; mục "Kiểm phiên bản"; QĐ-G2-1. Gắn với NFR-007 như phần mở rộng: hai thao tác ghi đồng thời dựa trên cùng một bản đọc thì nhiều nhất một thành công |
 | NFR-008 | GA-11; TM-06 |

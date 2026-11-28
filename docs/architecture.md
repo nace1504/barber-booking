@@ -50,7 +50,7 @@ Chi tiết ở `docs/features/6-catalog/plan.md`, mục "Mô hình dữ liệu".
    1. Nhân viên gửi Server Action.
    2. `getActor()`.
    3. Validate (zod).
-   4. Lớp dịch vụ mở giao dịch, lấy `location_id` đích từ DB, `authorize`, khóa `location FOR UPDATE`.
+   4. Lớp dịch vụ mở giao dịch, lấy `location_id` đích từ DB, `authorize`, khóa `location FOR UPDATE`, kiểm và tăng version của đơn vị (409 nếu bản đọc đã cũ).
    5. Kiểm quy tắc (ví dụ D19 liệt kê ca vướng), ghi (kèm `service_audit` nếu là dịch vụ), commit.
    6. Ràng buộc DB là tuyến chặn cuối (ADR-0002).
 2. **Đọc công khai (F1 → F3):** `publicCatalog()` trả cơ sở/dịch vụ/thợ đang hoạt động, chỉ các cột công khai.
@@ -68,6 +68,11 @@ Chi tiết ở `docs/features/6-catalog/plan.md`, mục "Mô hình dữ liệu".
 - **Kiểm quyền chỉ ở lớp dịch vụ (`src/server/*`)**, không ở middleware hay giao diện. `location_id` đích luôn lấy từ DB, không tin client.
 - **Mọi giao dịch ghi đi qua `withLocationLock` / `withServiceLock`**. Thứ tự khóa: `location` → `service` → hàng con (ADR-0002).
 - Ràng buộc dữ liệu khai báo ở DB (`UNIQUE`, `CHECK`, `EXCLUDE`, FK); ứng dụng kiểm trước chỉ để có thông báo rõ.
+- **Kiểm phiên bản (ADR-0002 Q5):**
+  - Mọi thao tác ghi trừ tạo mới gửi `expectedVersion` của đơn vị phiên bản: `location.version`, `location.schedule_version`, `service.version`, `barber.version`, `barber.services_version`, `barber.schedule_version`.
+  - Máy chủ ghi kèm `WHERE id = ? AND version = ?`. Lệch thì 409 `VERSION_CONFLICT` "Dữ liệu đã bị người khác thay đổi, vui lòng tải lại"; thiếu thì 400 `VERSION_REQUIRED`.
+  - Thứ tự kiểm: xác thực → validate → tồn tại → quyền → khóa → version → quy tắc nghiệp vụ → ghi.
+  - Khóa giữ ràng buộc nhiều bảng; version chặn mất cập nhật.
 - Giờ trong ngày lưu bằng số phút (`smallint`, bội số 30); ngày lưu bằng `date`; thứ theo ISO 1-7. "Hôm nay" tính ở DB theo `Asia/Ho_Chi_Minh`. Hiển thị luôn đặt `timeZone: 'Asia/Ho_Chi_Minh'`.
 - Dữ liệu công khai đi qua DTO allowlist; không trả nguyên hàng DB ra ngoài.
 - Không cache dữ liệu danh mục (NFR-004).
@@ -79,6 +84,6 @@ Chi tiết ở `docs/features/6-catalog/plan.md`, mục "Mô hình dữ liệu".
 ## Quyết định thiết kế
 Xem `docs/adr/`:
 - ADR-0001: stack (Next.js + PostgreSQL, Render + Neon), Đề xuất.
-- ADR-0002: nhất quán khi ghi đồng thời (ràng buộc DB + khóa hàng cơ sở), Đề xuất.
+- ADR-0002: nhất quán khi ghi đồng thời (ràng buộc DB + khóa hàng cơ sở + kiểm phiên bản), Đề xuất.
 
 Threat model: `docs/reports/6-catalog/threat-model.md`.

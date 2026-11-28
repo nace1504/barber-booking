@@ -58,6 +58,7 @@ Mức độ = khả năng × tác động (Thấp/TB/Cao). "Feature" là nơi ch
 | ID | STRIDE | Mối đe dọa | Khả năng | Tác động | Mức | Kiểm soát đề xuất | Tồn dư | Feature |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
 | TM-07 | T | Ghi đồng thời làm hỏng ràng buộc (ca chồng lấn, ca ngoài giờ, đặt trùng lịch) | TB | Cao | **Cao** | ADR-0002: `UNIQUE`/`CHECK`/`EXCLUDE`/FK + khóa hàng cơ sở; test đồng thời 50 lần + truy vấn kiểm bất biến | Đường ghi quên khóa (RP-2) | F1, F3 |
+| TM-30 | T | Mất cập nhật: hai nhân viên sửa cùng dữ liệu, người sau vô tình xóa thay đổi của người trước (ví dụ ca vừa thêm) | TB | TB | TB | ADR-0002 Q5: kiểm phiên bản, 409 `VERSION_CONFLICT`, không ghi gì; test VC-1..VC-9. Đây là kiểm soát toàn vẹn chống lỗi vô ý, **không phải kiểm soát bảo mật**: người có quyền có thể gửi version mới nhất để ghi đè có chủ đích. Quyền vẫn do `authorize` quyết định và kiểm trước version (người không có quyền nhận 403, không dò được version) | Hàm ghi mới quên tăng version (RP-10) | F1 (danh mục), F4 (`appointment.version`) |
 | TM-08 | T/I | SQL injection; XSS lưu trữ qua tên, mô tả, lý do nghỉ, tên khách | TB | Cao | TB | Truy vấn tham số hóa (Drizzle); không nối chuỗi SQL; React escape mặc định, cấm `dangerouslySetInnerHTML` (luật lint); CSP `script-src 'self'`; validate độ dài/định dạng bằng zod (GA-2) | - | F1 (khung chung), F3 (tên khách) |
 | TM-10 | R | Nhân viên chối việc đã đổi giá/dịch vụ; sửa nhật ký để che | TB | TB | TB | `service_audit` chỉ thêm: role runtime chỉ có `INSERT, SELECT`, trigger chặn `UPDATE/DELETE/TRUNCATE`; người thao tác lấy từ session, không từ client; ghi trong cùng giao dịch với thay đổi | Thay đổi danh mục khác (ca, ngày nghỉ) không có nhật ký (D12 cho phép). Role `app_migrator` vẫn sửa được; chỉ chủ dự án giữ | F1 |
 | TM-24 | E/T | App bị chiếm thì có toàn quyền DB (DROP, sửa nhật ký) | Thấp | Cao | TB | Tách role `app_migrator` (DDL, chỉ dùng khi migrate) và `app_runtime` (DML tối thiểu); chuỗi kết nối migrator không có trong môi trường chạy app | - | F1 (thiết lập), F3 (quyền trên `appointment`) |
@@ -101,6 +102,7 @@ Biện pháp cần code được đề xuất thành yêu cầu. Plan không s�
 | TM-10 nhật ký không sửa được | Có: FR-003 (4) | Không cần thêm |
 | TM-06 chặn bản giả đăng nhập | Một phần: NFR-008 | Thực hiện trong plan, test ở bảng kiểm thử (NFR-008). Không cần sửa spec |
 | TM-07 đồng thời | Có: NFR-007 | Không cần thêm |
+| TM-30 mất cập nhật | Không có ID riêng (NFR-007 chỉ nói về ràng buộc) | Quyết định QĐ-G2-1 trong plan. Chủ dự án chọn chấp nhận ở G2, hoặc thêm NFR vào spec F1 (phải qua lại G1) |
 | TM-08, TM-14, TM-24 (escape/CSP, log che dữ liệu, tách role DB) | Không, là kỹ thuật chung | Đưa vào DoD/review bảo mật; nếu chủ dự án muốn đo kiểm được thì thêm NFR ở spec F2 (áp toàn dự án) |
 | TM-01, TM-02, TM-09, TM-19, TM-22 | Không (thuộc F2) | NFR đề xuất cho spec F2: SEC-F2-1 giới hạn số lần đăng nhập; SEC-F2-2 thuộc tính cookie/hết hạn session; SEC-F2-3 argon2id + độ dài mật khẩu; SEC-F2-4 chỉ owner quản lý tài khoản |
 | TM-12, TM-13, TM-16, TM-18, TM-25, TM-26 | Không (thuộc F3) | NFR đề xuất cho spec F3: SEC-F3-1 giới hạn lịch tương lai theo SĐT; SEC-F3-2 giới hạn tốc độ theo IP; SEC-F3-3 honeypot/thời gian điền; SEC-F3-4 token ngẫu nhiên cho trang xác nhận; SEC-F3-5 thông báo + đồng ý không tích sẵn; SEC-F3-6 ẩn danh sau 12 tháng; SEC-F3-7 SĐT không có trong log/URL |
@@ -118,6 +120,6 @@ Agent không được sửa `docs/process/`. Điều phối/chủ dự án quy�
 | R-005 | Nhân viên có quyền chép dữ liệu khách ra ngoài | Thấp | TB | Quyền theo cơ sở; không xuất file trong MVP | Chấp nhận; quy định nội bộ của chủ thương hiệu |
 
 ## 7. Kết luận cho G2 của F1
-- F1 có xác thực (qua F2) và mạng, chưa có dữ liệu khách. Các mối đe dọa F1 phải xử lý: TM-03, TM-04, TM-05, TM-06, TM-07, TM-08, TM-10, TM-11, TM-14, TM-24. Tất cả đã có kiểm soát trong plan và test tương ứng.
+- F1 có xác thực (qua F2) và mạng, chưa có dữ liệu khách. Các mối đe dọa F1 phải xử lý: TM-03, TM-04, TM-05, TM-06, TM-07, TM-08, TM-10, TM-11, TM-14, TM-24, TM-30. Tất cả đã có kiểm soát trong plan và test tương ứng.
 - Các mối đe dọa của F2, F3, F4 đã có kiểm soát đề xuất và feature chịu trách nhiệm. Spec của từng feature phải đưa các NFR đề xuất ở mục 5 vào.
 - Việc chặn trước khi F3 lên production: Q1/R-002 (pháp lý hosting), TM-25 (đồng ý), TM-26 (ẩn danh 12 tháng), TM-16 (chống đặt ảo).
