@@ -26,6 +26,7 @@ Nguồn: spec F1 `docs/features/6-catalog/spec.md` (mục "Định nghĩa dùng 
 | Cửa sổ đặt trước | Giới hạn thời gian khách được đặt: sớm nhất 2 giờ trước giờ bắt đầu, xa nhất 30 ngày tới (A4). Áp ở F3. F1 chỉ bảo đảm lịch làm việc xem được tới hết ngày thứ 30 (FR-012). | Thời gian khả dụng (F1 không áp cửa sổ đặt). |
 | Lịch hẹn | Một lượt đặt một dịch vụ với một thợ cụ thể tại một cơ sở (A3, D18), do F3 (khách đặt) hoặc F4 (quản lý nhập) tạo. Lịch đã đặt giữ giá và thời lượng lúc đặt (D9). F1 không tạo lịch hẹn, chỉ dùng khái niệm này ở quy tắc xóa (D8). | Khung giờ trống; lịch làm việc (ca của thợ). |
 | Từng có lịch hẹn | Thực thể có ít nhất một lịch hẹn ở bất kỳ trạng thái nào (kể cả đã hủy hay đã qua). Trong F1 luôn là "chưa". | Lịch hẹn tương lai (định nghĩa ở F3). |
+| Actor | Người dùng đang đăng nhập mà lớp dịch vụ nhận vào: `userId`, tên hiển thị, vai trò (`owner` = chủ thương hiệu, `manager` = quản lý cơ sở) và `locationId` (bắt buộc với quản lý, `null` với chủ thương hiệu). `getActor()` trả `null` khi chưa đăng nhập; F2 cài đặt từ session, trước đó là bản giả chỉ bật ở development/test với `AUTH_DEV_STUB=1` (`src/server/auth/actor.ts`). | Khách (không đăng nhập, không có Actor); thợ (không đăng nhập). |
 
 ## Câu hỏi mở
 - Cửa sổ đặt trước: "2 giờ" tính từ lúc khách bấm đặt đến giờ bắt đầu? "30 ngày" tính theo ngày lịch (hết ngày thứ 30) hay 30 x 24 giờ? Spec F1 chỉ nêu A4, chốt ở spec F3.
