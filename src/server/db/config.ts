@@ -56,7 +56,11 @@ function allowsLocalDefaults(env: Env): boolean {
   return !isProductionBuild() && (env.NODE_ENV === 'test' || env.NODE_ENV === 'development');
 }
 
-/** Resolves a connection string; throws without echoing any value when it is missing or malformed. */
+/**
+ * Resolves a connection string; throws without echoing any value when it is missing or malformed.
+ * `env` is not the only input: the local-default fallback also depends on isProductionBuild(),
+ * which reads the global `process.env.NODE_ENV` (a build-time constant in `next build` output).
+ */
 export function resolveDatabaseUrl(name: DatabaseUrlName, env: Env = process.env): string {
   const value = env[name]?.trim();
   if (value) {
