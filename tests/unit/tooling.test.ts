@@ -21,6 +21,36 @@ function runCheckSh(args: string[], env: NodeJS.ProcessEnv = process.env) {
   return spawnSync('bash', ['scripts/check.sh', ...args], { cwd: root, env, encoding: 'utf8' });
 }
 
+/**
+ * Environment for a nested Vitest process: VITEST* variables of the current run are not
+ * inherited, and DATABASE_ADMIN_URL points to a closed port so that anything needing the
+ * database (the integration globalSetup) fails loudly instead of silently using it.
+ */
+function nestedVitestEnv(): NodeJS.ProcessEnv {
+  const env: NodeJS.ProcessEnv = {};
+  for (const [key, value] of Object.entries(process.env)) {
+    if (!key.startsWith('VITEST')) env[key] = value;
+  }
+  env.DATABASE_ADMIN_URL = 'postgres://nobody:none@127.0.0.1:1/postgres';
+  return env;
+}
+
+const VITEST_BIN = path.join(root, 'node_modules', 'vitest', 'vitest.mjs');
+
+// Resolves the projects exactly as `vitest run` (no --project filter, i.e. `npm test`) would,
+// without running any test or globalSetup.
+const RESOLVE_PROJECTS_SCRIPT = `
+import { createVitest } from 'vitest/node';
+const vitest = await createVitest('test', { watch: false, run: true });
+const projects = vitest.projects.map((p) => ({
+  name: p.name,
+  groupOrder: p.config.sequence.groupOrder,
+  maxWorkers: p.config.maxWorkers,
+}));
+await vitest.close();
+console.log(JSON.stringify(projects));
+`;
+
 describe('tooling', () => {
   it('TM-08 ESLint rejects dangerouslySetInnerHTML', { timeout: 60_000 }, async () => {
     const eslint = new ESLint({ cwd: root });
@@ -102,6 +132,71 @@ describe('tooling', () => {
     };
     expect(pkg.scripts['test:integration']).toBe('vitest run --project integration');
   });
+
+  it(
+    'P5 npm test runs both projects in one Vitest run: vitest list exits 0 and lists unit and integration tests without the database',
+    { timeout: 60_000 },
+    () => {
+      // `vitest list` with the same configuration as `npm test` (all projects). It only collects
+      // test files: no test body runs (so this file does not recurse) and no globalSetup runs
+      // (DATABASE_ADMIN_URL points to a closed port and the listing still succeeds).
+      const run = spawnSync(process.execPath, [VITEST_BIN, 'list', '--json'], {
+        cwd: root,
+        env: nestedVitestEnv(),
+        encoding: 'utf8',
+        timeout: 50_000,
+      });
+      expect(run.status, run.stderr).toBe(0);
+      const tests = JSON.parse(run.stdout) as { name: string; file: string; projectName: string }[];
+      const byProject = (name: string) => tests.filter((t) => t.projectName === name);
+      expect(byProject('unit').length).toBeGreaterThan(0);
+      expect(byProject('integration').length).toBeGreaterThan(0);
+      expect(new Set(tests.map((t) => t.projectName))).toEqual(new Set(['unit', 'integration']));
+      expect(byProject('unit').some((t) => t.file.endsWith('tests/unit/tooling.test.ts'))).toBe(
+        true,
+      );
+      expect(
+        byProject('integration').some((t) => t.file.endsWith('tests/integration/db-setup.test.ts')),
+      ).toBe(true);
+    },
+  );
+
+  it(
+    'P5 npm test: projects with different maxWorkers have distinct sequence.groupOrder, unit before integration',
+    { timeout: 60_000 },
+    () => {
+      // Vitest only checks this rule when it schedules a run ("Projects ... have different
+      // 'maxWorkers' but same 'sequence.groupOrder'"), which `vitest list` never does. So the rule
+      // is checked here on the configuration resolved by Vitest itself, in a child process.
+      const run = spawnSync(
+        process.execPath,
+        ['--input-type=module', '-e', RESOLVE_PROJECTS_SCRIPT],
+        {
+          cwd: root,
+          env: nestedVitestEnv(),
+          encoding: 'utf8',
+          timeout: 50_000,
+        },
+      );
+      expect(run.status, run.stderr).toBe(0);
+      const projects = JSON.parse(run.stdout.trim().split('\n').at(-1) ?? '[]') as {
+        name: string;
+        groupOrder: number;
+        maxWorkers: number;
+      }[];
+      expect(projects.map((p) => p.name).sort()).toEqual(['integration', 'unit']);
+      const unit = projects.find((p) => p.name === 'unit')!;
+      const integration = projects.find((p) => p.name === 'integration')!;
+      expect(unit.groupOrder).toBeLessThan(integration.groupOrder);
+      // Same rule as Vitest's scheduler: one maxWorkers per group order.
+      for (const a of projects) {
+        for (const b of projects) {
+          if (a.groupOrder === b.groupOrder)
+            expect(a.maxWorkers, `${a.name}/${b.name}`).toBe(b.maxWorkers);
+        }
+      }
+    },
+  );
 
   it('QT-3 check.sh sets CONCURRENCY_RUNS=5 by default and 50 with --full; unknown argument exits non-zero', () => {
     // An inherited value must not leak through: check.sh always decides.
