@@ -49,7 +49,13 @@ export async function shiftsOutsideOpeningHours(
 
 export type OrphanBarber = { barber_id: string; location_id: string };
 
-/** FR-007 / D20: no barber belongs to a deleted (missing) location. */
+/**
+ * FR-007 / D20: no barber belongs to a deleted (missing) location.
+ *
+ * Limitation (review G1): the FK `barber_location_id_fkey` (ON DELETE RESTRICT) already makes this
+ * impossible, so the query can only go red if that FK is dropped (as invariants.test.ts does). It
+ * is a safety net for schema regressions, not evidence about the locking of deleteLocation.
+ */
 export async function barbersOfDeletedLocation(sql: Sql): Promise<OrphanBarber[]> {
   return sql<OrphanBarber[]>`
     SELECT b.id AS barber_id, b.location_id
@@ -62,9 +68,16 @@ export type LateAssignment = { barber_id: string; service_id: string };
 
 /**
  * FR-005: no assignment to an inactive service created after the service was deactivated.
- * The deactivation time is approximated by `service.updated_at` (the last write to an inactive
- * service is its deactivation unless it was edited while inactive, which can only hide, never
- * invent, a violation).
+ * The schema has no `deactivated_at` column, so the deactivation time is approximated by
+ * `service.updated_at` (the last write to an inactive service is its deactivation unless it was
+ * edited while inactive, which can only hide, never invent, a violation).
+ *
+ * Limitation (review N2): `created_at` and `updated_at` are `now()`, i.e. the START time of their
+ * transactions, not the commit time. When the assigning transaction starts before the
+ * deactivating one but commits after it (the race FR-005 is about), `bs.created_at` is earlier
+ * than `s.updated_at` and the violation is missed. This query therefore misses roughly half of
+ * the violating interleavings; the FR-005 concurrency test (T021) must check the loser's result
+ * directly (error code, assignment absent), not rely on this invariant.
  */
 export async function assignmentsToInactiveServiceCreatedAfterDeactivation(
   sql: Sql,
@@ -82,6 +95,11 @@ export type EmptyException = { barber_id: string; work_date: string };
 /**
  * D21: an exception day always has at least one real shift (start < end). A (barber, date) has an
  * exception when it has at least one row, so the violation is a day whose rows are all empty.
+ *
+ * Limitation (review G1): the CHECK `shift_exception_time_check` (start < end) already rejects an
+ * empty row, so this query can only go red if that CHECK is dropped (as invariants.test.ts
+ * does). It guards against schema regressions; "deleting the last shift of an exception day" is a
+ * service-layer rule that T026 must test directly.
  */
 export async function exceptionsWithoutShift(sql: Sql): Promise<EmptyException[]> {
   return sql<EmptyException[]>`

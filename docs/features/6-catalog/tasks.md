@@ -408,6 +408,7 @@ Mỗi task trong nhóm này: hàm ở `src/server/catalog/<area>.ts`, khai báo 
     - `NFR-007 deterministic (i): setBarberServices(add S) paused at betweenCheckAndWrite (giữ service FOR SHARE); setServiceActive(S,false) observed waiting on lock (waitForLockWait); release → assign ok first, then deactivate ok`. Bỏ `FOR SHARE` thì phía ngừng không chờ, test đỏ.
     - `NFR-007 deterministic (ii): setServiceActive(S,false) paused at betweenCheckAndWrite (giữ service FOR UPDATE); setBarberServices(add S) observed waiting; release → assign gets RULE_VIOLATION (dịch vụ đang ngừng), no assignment row`.
     - `NFR-007 50x setBarberServices(add S) vs setServiceActive(S,false)` (theo quy ước test đồng thời) › mỗi lần: không lỗi DB thô/deadlock lọt ra (thứ tự khóa `location` → `service`, ADR-0002 Q2); nếu cả hai ok thì phía gán phải hoàn tất trước (ghi thứ tự hoàn tất qua nhật ký sự kiện của móc); nếu gán bị từ chối thì không có hàng gán.
+  - **Ghi chú review N2 (2026-11-29):** truy vấn bất biến `assignmentsToInactiveServiceCreatedAfterDeactivation` (`invariants.ts`) so `created_at`/`updated_at` là `now()` = giờ **bắt đầu** giao dịch, nên bỏ sót vi phạm khi giao dịch gán bắt đầu trước giao dịch ngừng; test đồng thời FR-005 của task này phải kiểm **trực tiếp kết quả phía thua** (mã lỗi, không có hàng gán), không dựa vào bất biến đó.
 - **Tiêu chí xong:** DoD-T; docs: không cần.
 - **Phụ thuộc:** T018, T020 · **Độ lớn/rủi ro:** M / TB (thứ tự khóa, deadlock).
 
