@@ -1,6 +1,6 @@
 # Barber Booking
 
-<Mô tả 1-2 câu: dự án làm gì, cho ai.>
+Website đặt lịch cắt tóc cho một thương hiệu có nhiều cơ sở: khách chọn cơ sở, dịch vụ, thợ, giờ; quản lý theo dõi lịch từng cơ sở.
 
 ## Hiến chương vận hành
 Dự án vận hành như một tổ chức nhỏ. **Chủ dự án (người dùng) là người duy nhất có quyền duyệt.**
@@ -50,7 +50,7 @@ Việc nhỏ (sửa lỗi, đổi tên) không cần spec đầy đủ nhưng v�
 ## Lệnh
 - Kiểm tra toàn bộ (lint + test): `bash scripts/check.sh`. CI và hook Stop đều gọi file này.
 - Format: `bash scripts/format.sh` (tự chạy sau mỗi lần sửa file).
-- Cài đặt / chạy dự án: <điền>
+- Cài đặt / chạy dự án: <điền sau khi P2 chốt stack>
 
 ## Quy ước
 - Code và comment tiếng Anh, tài liệu tiếng Việt.
