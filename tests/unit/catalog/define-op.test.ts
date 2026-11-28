@@ -213,8 +213,11 @@ describe('defineWriteOp', () => {
     expect(writeOpMeta(sample)).toBeUndefined();
   });
 
-  it('VC-14 barrel: READ_OPS starts empty, CREATE_OPS lists the three creations', () => {
-    expect(READ_OPS).toEqual([]);
+  it('VC-14 barrel: READ_OPS has no duplicate and no write op, CREATE_OPS lists the three creations', () => {
+    // READ_OPS grows with each functional task (T015: listLocations, getLocation); its rows are
+    // checked against the barrel by vc14-registry.test.ts.
+    expect(new Set(READ_OPS).size).toBe(READ_OPS.length);
+    expect(READ_OPS.filter((name) => listWriteOps().some((m) => m.name === name))).toEqual([]);
     expect([...CREATE_OPS]).toEqual(['createLocation', 'createService', 'createBarber']);
   });
 });

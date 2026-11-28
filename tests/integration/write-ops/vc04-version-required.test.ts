@@ -8,17 +8,46 @@
 // onTxAttempt ≥ 1 (the counters are not empty unconditionally). A second control shows why
 // layer (1) is needed: an op that looks the target up before validating, outside runWriteTx,
 // leaves onTxAttempt at 0 but is caught by query-spy.
+// R2-G6 (deferred to the first real functions, T015): getDbClient() is replaced in this file by a
+// stub that counts calls and throws, so a function that ignores ctx.db and uses the default
+// client (where query-spy would see nothing, a false green of layer (1)) is reported. Control:
+// fakeUsesDefaultClient.
 // Not used on purpose: pg_stat_database.xact_* or xid counters (delayed / cluster-wide, flaky
 // with parallel files). When F2 replaces getActor with a session lookup, change (1) to "no BEGIN
 // and no statement touching a catalog table".
-import { afterEach, beforeAll, describe, expect, it } from 'vitest';
+import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import type { DbClient } from '../../../src/server/db/client';
 import { testHooks } from '../../../src/server/test-hooks';
 import { useFreshDb } from '../helpers/db';
 import { querySpy, type QuerySpy } from '../helpers/query-spy';
 import { TEST_OWNER, WRITE_CASES, writeCase, type WriteCase } from './cases';
-import { FAKE_WRITE_CASES, fakeLooksUpBeforeValidating, locationAddressRow } from './fake-ops';
+import {
+  FAKE_WRITE_CASES,
+  fakeLooksUpBeforeValidating,
+  fakeUsesDefaultClient,
+  locationAddressRow,
+} from './fake-ops';
 import { MISSING, outcomeOf, withVersion } from './helpers';
+
+const defaultClient = vi.hoisted(() => ({ calls: 0 }));
+
+vi.mock('../../../src/server/db/client', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../../../src/server/db/client')>();
+  return {
+    ...actual,
+    getDbClient: () => {
+      defaultClient.calls += 1;
+      throw new Error('getDbClient() called although the test passed ctx.db (R2-G6)');
+    },
+  };
+});
+
+/** Fails when the call used the default client instead of ctx.db (R2-G6). */
+function expectNoDefaultClient(callsBefore: number, what: string): void {
+  if (defaultClient.calls > callsBefore) {
+    throw new Error(`VC-4: ${what} called getDbClient() (ignoring ctx.db)`);
+  }
+}
 
 const db = useFreshDb();
 let other: DbClient;
@@ -54,6 +83,7 @@ async function expectVersionRequired(row: WriteCase): Promise<void> {
   for (const [label, value] of INVALID) {
     const callTag = `vc04-${++callSeq}`;
     spy.clear();
+    const callsBefore = defaultClient.calls;
     const result = await outcomeOf(
       row.call(
         { db: spy.client, callTag },
@@ -61,6 +91,7 @@ async function expectVersionRequired(row: WriteCase): Promise<void> {
         withVersion(row.validInput(fixture), value),
       ),
     );
+    expectNoDefaultClient(callsBefore, `${name} with expectedVersion ${label}`);
     if (result.code !== 'VERSION_REQUIRED') {
       throw new Error(
         `VC-4: ${name} with expectedVersion ${label} gave ${result.code}, expected VERSION_REQUIRED`,
@@ -85,9 +116,11 @@ async function expectValidCallCounted(row: WriteCase): Promise<void> {
   const fixture = await row.setup(other);
   const callTag = `vc04-valid-${++callSeq}`;
   spy.clear();
+  const callsBefore = defaultClient.calls;
   const result = await outcomeOf(
     row.call({ db: spy.client, callTag }, TEST_OWNER, withVersion(row.validInput(fixture), 1)),
   );
+  expectNoDefaultClient(callsBefore, `${name} with validInput`);
   expect(result.code, name).toBe('ok');
   expect(spy.begins(), `${name} BEGIN seen by query-spy`).toBeGreaterThanOrEqual(1);
   expect(
@@ -148,5 +181,14 @@ describe('VC-4 control cases (fake ops)', () => {
     expect(testHooks.attemptCount({ op: 'fakeLooksUpBeforeValidating', callTag })).toBe(0);
     expect(spy.begins()).toBe(0);
     expect(spy.statements.some((s) => /FROM location WHERE id/.test(s))).toBe(true);
+  });
+
+  it('control (R2-G6): an op that queries the default client instead of ctx.db is reported', async () => {
+    const row = writeCase(locationAddressRow(fakeUsesDefaultClient));
+    await expect(expectVersionRequired(row)).rejects.toThrow(
+      'VC-4: fakeUsesDefaultClient with expectedVersion missing called getDbClient() (ignoring ctx.db)',
+    );
+    // query-spy alone would not have seen it: nothing was sent on the call's client.
+    expect(spy.statements).toEqual([]);
   });
 });

@@ -1,8 +1,15 @@
 // Shared parameter table of write functions (tasks.md "Quy ước chung", T013). Every functional
 // task (T015-T028) adds one row per write op it defines; rp02-lock-required (T013) and the
 // VC-3 / VC-4 / VC-13 / FR-016 / VC-14 tests (T013b) run for every row automatically.
+import { randomUUID } from 'node:crypto';
 import type { Actor } from '../../../src/server/auth/actor';
 import type { WriteOp } from '../../../src/server/catalog/define-op';
+import {
+  createLocation,
+  updateLocation,
+  type CreateLocationInput,
+  type UpdateLocationInput,
+} from '../../../src/server/catalog/index';
 import type { DbClient } from '../../../src/server/db/client';
 import type { WriteContext } from '../../../src/server/db/tx';
 
@@ -87,5 +94,133 @@ export const TEST_OWNER: Actor = {
   locationId: null,
 };
 
-/** Rows of every write op; empty until T015 adds the first functions. */
-export const WRITE_CASES: readonly WriteCase[] = [];
+/** An id that never exists (missingInput of every row). */
+export const MISSING_ROW_ID = '9e9e9e9e-9e9e-4e9e-8e9e-9e9e9e9e9e9e';
+
+let seq = 0;
+/** A name unique in the file's database, with Vietnamese diacritics (NFC ≠ NFD). */
+export const uniqueName = (label: string) => `${label} ${++seq} ${randomUUID().slice(0, 8)}`;
+
+/** `updated_at` of a row as an ISO string with microseconds; null when the row is gone. */
+export async function updatedAtOf(
+  db: DbClient,
+  table: 'location' | 'service' | 'barber',
+  id: string,
+): Promise<string | null> {
+  const [row] = await db.sql<{ at: string }[]>`
+    SELECT to_char(updated_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS at
+    FROM ${db.sql(table)} WHERE id = ${id}`;
+  return row?.at ?? null;
+}
+
+// --- Locations (T015, T016). -------------------------------------------------------------------
+
+/** Stored values of a location fixture (NFC name with diacritics, normalized phone). */
+export const LOCATION_FIXTURE = { address: 'Số 1 Đường Lê Lợi', phone: '0281234567' } as const;
+
+/** No-break space (U+00A0): White_Space, stripped at either end by normalizeName. */
+const NBSP = String.fromCharCode(0xa0);
+
+export type LocationFixture = { locationId: string; name: string };
+
+export async function insertLocationFixture(
+  db: DbClient,
+  label = 'Cơ sở',
+): Promise<LocationFixture> {
+  const name = uniqueName(label);
+  const [row] = await db.sql<{ id: string }[]>`
+    INSERT INTO location (name, address, phone)
+    VALUES (${name}, ${LOCATION_FIXTURE.address}, ${LOCATION_FIXTURE.phone}) RETURNING id`;
+  return { locationId: row!.id, name };
+}
+
+/** Location row, versions and children kept by deactivation (barbers, hours, closures). */
+export async function locationSnapshot(db: DbClient, locationId: string): Promise<CaseSnapshot> {
+  const [row] = await db.sql<
+    {
+      name: string;
+      address: string;
+      phone: string;
+      active: boolean;
+      version: number;
+      schedule_version: number;
+    }[]
+  >`
+    SELECT name, address, phone, active, version, schedule_version
+    FROM location WHERE id = ${locationId}`;
+  const barbers = await db.sql<{ display_name: string; active: boolean }[]>`
+    SELECT display_name, active FROM barber WHERE location_id = ${locationId} ORDER BY id`;
+  const hours = await db.sql<{ weekday: number; open_min: number; close_min: number }[]>`
+    SELECT weekday, open_min, close_min FROM opening_hours
+    WHERE location_id = ${locationId} ORDER BY weekday`;
+  const closures = await db.sql<{ days: string }[]>`
+    SELECT days::text AS days FROM location_closure WHERE location_id = ${locationId} ORDER BY days`;
+  return {
+    versions: row
+      ? { 'location.version': row.version, 'location.schedule_version': row.schedule_version }
+      : {},
+    children: {
+      location: row
+        ? { name: row.name, address: row.address, phone: row.phone, active: row.active }
+        : null,
+      barbers: barbers.map((b) => ({ displayName: b.display_name, active: b.active })),
+      hours: hours.map((h) => ({ weekday: h.weekday, open: h.open_min, close: h.close_min })),
+      closures: closures.map((c) => c.days),
+    },
+    auditEntries: 0,
+    updatedAt: await updatedAtOf(db, 'location', locationId),
+  };
+}
+
+const createLocationRow = writeCase<{ name: string }, CreateLocationInput>({
+  op: createLocation,
+  // Nothing to insert: the fixture is the name the call will create.
+  setup: async () => ({ name: uniqueName('Cơ sở mới') }),
+  call: (ctx, actor, input) => createLocation(actor, input, ctx),
+  validInput: (f) => ({ name: f.name, address: LOCATION_FIXTURE.address, phone: '0901234567' }),
+  // No lockTarget (LOCK_EXEMPT_OPS), no missingInput (TARGETLESS_CREATE_OPS), no versionUnit.
+  async snapshot(db, f) {
+    const rows = await db.sql<{ name: string }[]>`
+      SELECT name FROM location WHERE name_key = lower(${f.name})`;
+    return {
+      versions: {},
+      children: rows.map((r) => r.name),
+      auditEntries: 0,
+      updatedAt: null,
+    };
+  },
+});
+
+const updateLocationRow = writeCase<LocationFixture, UpdateLocationInput>({
+  op: updateLocation,
+  setup: (db) => insertLocationFixture(db),
+  call: (ctx, actor, input) => updateLocation(actor, input, ctx),
+  validInput: (f) => ({
+    locationId: f.locationId,
+    name: `${f.name} mới`,
+    address: 'Số 2 Đường Nguyễn Huệ',
+    phone: '0901234567',
+    expectedVersion: 1,
+  }),
+  // Equal to the stored state after normalization: NFD, edge spaces, phone with separators.
+  noOpInput: (f) => ({
+    locationId: f.locationId,
+    name: `  ${f.name.normalize('NFD')}${NBSP}`,
+    address: ` ${LOCATION_FIXTURE.address.normalize('NFD')} `,
+    phone: '028.1234.567',
+    expectedVersion: 1,
+  }),
+  missingInput: () => ({
+    locationId: MISSING_ROW_ID,
+    name: uniqueName('Cơ sở'),
+    address: LOCATION_FIXTURE.address,
+    phone: LOCATION_FIXTURE.phone,
+    expectedVersion: 1,
+  }),
+  lockTarget: (f) => ({ table: 'location', id: f.locationId }),
+  unitId: (f) => f.locationId,
+  snapshot: (db, f) => locationSnapshot(db, f.locationId),
+});
+
+/** Rows of every write op (T015: createLocation, updateLocation). */
+export const WRITE_CASES: readonly WriteCase[] = [createLocationRow, updateLocationRow];

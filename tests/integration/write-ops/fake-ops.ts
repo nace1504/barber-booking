@@ -201,6 +201,25 @@ export const fakeLooksUpBeforeValidating = fakeOps.define(
   },
 );
 
+/**
+ * VC-4 control (R2-G6): looks the target up on the default client (getDbClient(), ignoring
+ * ctx.db) before validating. query-spy on ctx.db sees nothing; only the getDbClient stub of
+ * vc04-version-required.test.ts catches it.
+ */
+export const fakeUsesDefaultClient = fakeOps.define(
+  {
+    name: 'fakeUsesDefaultClient',
+    action: 'updateLocation',
+    versionUnit: 'location.version',
+    kind: 'update',
+  },
+  async (ctx: WriteContext, actor: Actor | null, input: LocationInput): Promise<WriteResult> => {
+    const who = requireActor(actor);
+    await getDbClient().sql`SELECT id FROM location WHERE id = ${input.locationId}`; // wrong client
+    return fakeUpdateLocationAddress(ctx, who, input);
+  },
+);
+
 /** VC-13 control: writes and bumps the version even when nothing changes. */
 export const fakeAlwaysWrites = fakeOps.define(
   {

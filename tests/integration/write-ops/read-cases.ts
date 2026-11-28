@@ -2,8 +2,10 @@
 // functional task that exports a read function (listed in READ_OPS of the catalog barrel) adds one
 // row; fr016-permissions and vc14-registry run for every row automatically.
 import type { Actor } from '../../../src/server/auth/actor';
+import { getLocation, listLocations } from '../../../src/server/catalog/index';
 import type { DbClient } from '../../../src/server/db/client';
 import type { WriteContext } from '../../../src/server/db/tx';
+import { insertLocationFixture, MISSING_ROW_ID, type LocationFixture } from './cases';
 
 /**
  * - `target`: reads one entity (getLocation, getBarber, listServiceAudit of a service...): the
@@ -37,5 +39,25 @@ export function readCase<F, I>(row: ReadCase<F, I>): ReadCase {
   return row as ReadCase;
 }
 
-/** Rows of every read op in READ_OPS; empty until T015 adds the first functions. */
-export const READ_CASES: readonly ReadCase[] = [];
+/** Rows of every read op in READ_OPS (T015: listLocations, getLocation). */
+export const READ_CASES: readonly ReadCase[] = [
+  readCase<LocationFixture, Record<string, never>>({
+    name: 'listLocations',
+    action: 'listLocations',
+    scope: 'list',
+    setup: (db) => insertLocationFixture(db),
+    call: (ctx, actor) => listLocations(actor, ctx),
+    validInput: () => ({}),
+    locationOf: (f) => f.locationId,
+  }),
+  readCase<LocationFixture, { locationId: string }>({
+    name: 'getLocation',
+    action: 'getLocation',
+    scope: 'target',
+    setup: (db) => insertLocationFixture(db),
+    call: (ctx, actor, input) => getLocation(actor, input, ctx),
+    validInput: (f) => ({ locationId: f.locationId }),
+    missingInput: () => ({ locationId: MISSING_ROW_ID }),
+    locationOf: (f) => f.locationId,
+  }),
+];

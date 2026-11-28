@@ -13,6 +13,12 @@
 // FOR SHARE): a write that forgets the lock but updates the target row itself would also wait,
 // on its UPDATE, and must still be reported (review N4). A call that ends early with another
 // error is reported as "failed early" with the original error as cause (review N3).
+//
+// It must also be the lock statement of the helper itself (withLocationLock / withServiceLock /
+// lockServicesShared), not another locking SELECT on the same row (T015): for the location.version
+// ops the version row IS the location row, so lockVersionRow alone (withLocationLock forgotten)
+// would also wait on a FOR UPDATE of that row. withLocationLock is still required: it runs the
+// afterResolveBeforeLock hook (barrier of the race tests) and enforces the lock order.
 import { afterEach, beforeAll, describe, expect, it } from 'vitest';
 import type { Actor } from '../../../src/server/auth/actor';
 import { resolveAndAuthorize } from '../../../src/server/auth/resolve';
@@ -24,6 +30,7 @@ import {
   type Tx,
   type WriteContext,
 } from '../../../src/server/db/tx';
+import { lockVersionRow } from '../../../src/server/db/version';
 import { AppError } from '../../../src/server/errors';
 import { testHooks } from '../../../src/server/test-hooks';
 import { useFreshDb } from '../helpers/db';
@@ -81,6 +88,16 @@ const WAIT_MS = 2000;
 
 /** The lock statements of withLocationLock / withServiceLock / lockServicesShared / lockVersionRow. */
 const LOCKING_SELECT_RE = /^\s*SELECT\b[\s\S]*\bFOR\s+(?:NO\s+KEY\s+UPDATE|UPDATE|SHARE)\b/i;
+
+/** The statement of the lock helper itself, per target table (src/server/db/tx.ts). */
+const HELPER_LOCK_RE: Record<LockTarget['table'], RegExp> = {
+  location: /^SELECT id FROM location WHERE id = \$1 FOR UPDATE$/,
+  service: /^SELECT id(?:, active)? FROM service WHERE id = \$1 FOR (?:UPDATE|SHARE)$/,
+};
+const LOCK_HELPER: Record<LockTarget['table'], string> = {
+  location: 'withLocationLock',
+  service: 'withServiceLock / lockServicesShared',
+};
 
 function errorCode(error: unknown): string {
   if (typeof error === 'object' && error !== null) {
@@ -141,6 +158,13 @@ async function expectCallWaitsForLock(
       throw new Error(
         `RP-2: ${name} waited on a non-locking statement, not on the ${target.table} lock ` +
           `(missing withLocationLock / withServiceLock?): ${query.replace(/\s+/g, ' ').trim()}`,
+      );
+    }
+    const statement = query.replace(/\s+/g, ' ').trim();
+    if (!HELPER_LOCK_RE[target.table].test(statement)) {
+      throw new Error(
+        `RP-2: ${name} waited on another locking statement, not on the lock of ` +
+          `${LOCK_HELPER[target.table]} (missing ${LOCK_HELPER[target.table]}?): ${statement}`,
       );
     }
   } finally {
@@ -252,6 +276,30 @@ const fakeForgotUpdates = fakes.define(
     }),
 );
 
+const fakeVersionRowOnly = fakes.define(
+  {
+    name: 'rp02FakeVersionRowOnly',
+    action: 'setOpeningHours',
+    versionUnit: 'location.schedule_version',
+    kind: 'replace',
+  },
+  (ctx: WriteContext, actor: Actor | null, input: Input) =>
+    runWriteTx(ctx, 'rp02FakeVersionRowOnly', async (tx) => {
+      const target = await resolveAndAuthorize(
+        tx,
+        actor,
+        'setOpeningHours',
+        'location',
+        input.locationId,
+      );
+      // Bug on purpose: no withLocationLock; lockVersionRow takes FOR UPDATE on the same
+      // location row, a locking statement that is not the helper's (T015).
+      await lockVersionRow(tx, 'location', target.id, 'schedule_version', 1);
+      await writeHours(tx, target.id);
+      return 'ok';
+    }),
+);
+
 const fakeFailsEarly = fakes.define(
   {
     name: 'rp02FakeFailsEarly',
@@ -312,6 +360,12 @@ describe('RP-2 control cases (fake ops)', () => {
   it('control (N4): a fake op that forgets the lock but updates the location row is reported, not taken for the lock wait', async () => {
     await expect(expectCallWaitsForLock(fakeRow(fakeForgotUpdates))).rejects.toThrow(
       /^RP-2: rp02FakeForgotLockUpdatesRow waited on a non-locking statement, not on the location lock .*: UPDATE location SET schedule_version/,
+    );
+  });
+
+  it('control (T015): a fake op that forgets withLocationLock but locks the location row through lockVersionRow is reported', async () => {
+    await expect(expectCallWaitsForLock(fakeRow(fakeVersionRowOnly))).rejects.toThrow(
+      /^RP-2: rp02FakeVersionRowOnly waited on another locking statement, not on the lock of withLocationLock \(missing withLocationLock\?\): SELECT "schedule_version" AS v FROM "location"/,
     );
   });
 

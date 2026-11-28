@@ -1,0 +1,73 @@
+// Input schemas of the location functions (FR-001, FR-006, FR-007; GA-1, GA-2; RP-3).
+// Strict objects: an unknown key (for example `active` sent to createLocation) is rejected
+// (NFR-002). Names go through nameSchema (T008, the one normalization of names); phones through
+// src/lib/phone.ts (GA-1). Values come out normalized, exactly as they are stored and compared.
+import { z } from 'zod';
+import {
+  charLength,
+  NAME_MAX_LENGTH,
+  nameSchema,
+  normalizeOptionalText,
+} from '../../../lib/normalize';
+import { isValidVnPhone, normalizePhone } from '../../../lib/phone';
+import { expectedVersionSchema } from '../version';
+
+/** GA-2: maximum length of a location address, in characters. */
+export const ADDRESS_MAX_LENGTH = 200;
+
+export const LOCATION_MESSAGES = {
+  idRequired: 'Thiếu mã cơ sở',
+  addressRequired: 'Địa chỉ không được để trống',
+  addressTooLong: `Địa chỉ dài tối đa ${ADDRESS_MAX_LENGTH} ký tự`,
+  phoneRequired: 'Số điện thoại không được để trống',
+  phoneInvalid: 'Số điện thoại không hợp lệ',
+  activeRequired: 'Trạng thái hoạt động không hợp lệ',
+} as const;
+
+const locationId = z.string({ error: LOCATION_MESSAGES.idRequired });
+
+/** NFC, leading/trailing White_Space stripped (as normalizeOptionalText); required, ≤ 200. */
+const address = z.string({ error: LOCATION_MESSAGES.addressRequired }).transform((raw, ctx) => {
+  const value = normalizeOptionalText(raw);
+  if (value === null) {
+    ctx.addIssue({ code: 'custom', message: LOCATION_MESSAGES.addressRequired });
+    return z.NEVER;
+  }
+  if (charLength(value) > ADDRESS_MAX_LENGTH) {
+    ctx.addIssue({ code: 'custom', message: LOCATION_MESSAGES.addressTooLong });
+    return z.NEVER;
+  }
+  return value;
+});
+
+/** GA-1: spaces, dots, hyphens removed, +84/84 → 0; stored in that normalized form. */
+const phone = z.string({ error: LOCATION_MESSAGES.phoneRequired }).transform((raw, ctx) => {
+  if (raw.trim() === '') {
+    ctx.addIssue({ code: 'custom', message: LOCATION_MESSAGES.phoneRequired });
+    return z.NEVER;
+  }
+  const value = normalizePhone(raw.trim());
+  if (!isValidVnPhone(value)) {
+    ctx.addIssue({ code: 'custom', message: LOCATION_MESSAGES.phoneInvalid });
+    return z.NEVER;
+  }
+  return value;
+});
+
+const name = nameSchema(NAME_MAX_LENGTH.location);
+
+export const createLocationSchema = z.strictObject({ name, address, phone });
+
+export const updateLocationSchema = z.strictObject({
+  locationId,
+  name,
+  address,
+  phone,
+  expectedVersion: expectedVersionSchema,
+});
+
+export const getLocationSchema = z.strictObject({ locationId });
+
+export type CreateLocationInput = z.input<typeof createLocationSchema>;
+export type UpdateLocationInput = z.input<typeof updateLocationSchema>;
+export type GetLocationInput = z.input<typeof getLocationSchema>;
