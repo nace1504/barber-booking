@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { LOCAL_MIGRATOR_URL, listMigrations, resolveMigratorUrl } from '../../scripts/migrate.mjs';
 import {
   DEFAULT_LOCK_TIMEOUT_MS,
@@ -10,6 +10,22 @@ import {
   resolveDatabaseUrl,
   type DatabaseUrlName,
 } from '../../src/server/db/config';
+
+// R3-1: a production build is simulated by mocking build-mode.ts; by default the real function runs
+// (Vitest does not replace process.env.NODE_ENV, so it reads "test" and the old behaviour applies).
+const buildMode = vi.hoisted(() => ({ production: false, useReal: true }));
+
+vi.mock('../../src/server/build-mode', async (importOriginal) => {
+  const real = await importOriginal<typeof import('../../src/server/build-mode')>();
+  return {
+    isProductionBuild: () => (buildMode.useReal ? real.isProductionBuild() : buildMode.production),
+  };
+});
+
+afterEach(() => {
+  buildMode.production = false;
+  buildMode.useReal = true;
+});
 
 const NAMES = Object.keys(LOCAL_DEFAULT_URLS) as DatabaseUrlName[];
 const SECRET = 's3cr3t-value-never-printed';
@@ -37,6 +53,53 @@ describe('db config', () => {
     }
     expect(new URL(LOCAL_DEFAULT_URLS.DATABASE_URL).username).toBe('app_runtime');
     expect(new URL(LOCAL_DEFAULT_URLS.DATABASE_MIGRATOR_URL).username).toBe('app_migrator');
+  });
+
+  it('R3-1 production build: a missing variable always throws, whatever NODE_ENV is at run time', () => {
+    buildMode.useReal = false;
+    buildMode.production = true;
+    const SENTINEL = 'nodeenv-sentinel-r3-1';
+    const nodeEnvs = ['development', 'test', 'production', '', undefined, SENTINEL];
+    for (const nodeEnv of nodeEnvs) {
+      const env = nodeEnv === undefined ? {} : { NODE_ENV: nodeEnv };
+      for (const name of NAMES) {
+        const where = `NODE_ENV=${String(nodeEnv)}, ${name}`;
+        let result: unknown;
+        try {
+          result = resolveDatabaseUrl(name, env);
+        } catch (error) {
+          result = error;
+        }
+        expect(result, where).toBeInstanceOf(DbConfigError);
+        expect(Object.values(LOCAL_DEFAULT_URLS), where).not.toContain(result);
+        const message = (result as Error).message;
+        expect(message, where).toContain(`${name} is not set`);
+        expect(message, where).not.toContain(SENTINEL);
+        expect(message, where).not.toContain('local-dev-only');
+      }
+      expect(() => readDbConfig(env)).toThrow(DbConfigError);
+    }
+  });
+
+  it('R3-1 outside a production build the NODE_ENV allowlist decides, as before', () => {
+    buildMode.useReal = false;
+    buildMode.production = false;
+    for (const nodeEnv of ['test', 'development']) {
+      for (const name of NAMES) {
+        expect(resolveDatabaseUrl(name, { NODE_ENV: nodeEnv })).toBe(LOCAL_DEFAULT_URLS[name]);
+      }
+    }
+    const SENTINEL = 'nodeenv-sentinel-r3-1';
+    for (const env of [{ NODE_ENV: 'production' }, { NODE_ENV: SENTINEL }, { NODE_ENV: '' }, {}]) {
+      for (const name of NAMES) {
+        expect(() => resolveDatabaseUrl(name, env)).toThrow(DbConfigError);
+        try {
+          resolveDatabaseUrl(name, env);
+        } catch (error) {
+          expect((error as Error).message).not.toContain(SENTINEL);
+        }
+      }
+    }
   });
 
   it('TM-15 a set variable always wins over the defaults', () => {
