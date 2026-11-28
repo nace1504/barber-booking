@@ -168,8 +168,17 @@ function stopChild(child) {
   child.kill();
 }
 
+// `process.on` with a `stopping` flag, not `once` (R4-1): with `once`, a second Ctrl+C during the
+// cleanup would hit Node's default handler and exit before the temp directory and its
+// node_modules junction are removed. A repeated signal is only logged and ignored.
+let stopping = false;
 for (const signal of ['SIGINT', 'SIGTERM']) {
-  process.once(signal, () => {
+  process.on(signal, () => {
+    if (stopping) {
+      console.error(`# ${signal}: cleanup already in progress, ignoring`);
+      return;
+    }
+    stopping = true;
     console.error(`# ${signal}: stopping next start and removing the temp app dir`);
     let done = false;
     const finish = () => {
