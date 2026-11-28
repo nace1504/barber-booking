@@ -84,6 +84,14 @@ function validate(meta: WriteOpMeta): void {
   }
 }
 
+export type WriteOpRegistryOptions = {
+  /**
+   * Accept a second definition of a name with identical metadata (`next dev` HMR re-evaluates a
+   * module and so calls define() again for the same op). Default false: any duplicate throws.
+   */
+  allowIdenticalRedefinition?: boolean;
+};
+
 export type WriteOpRegistry = {
   define<F extends AnyFn>(meta: WriteOpMeta, fn: F): WriteOp<F>;
   /** Metadata of every defined op, in definition order. */
@@ -93,16 +101,33 @@ export type WriteOpRegistry = {
 
 const META_FIELDS = ['action', 'versionUnit', 'kind'] as const;
 
+/** Attaches the metadata as a read-only, non-configurable property (review R2-4). */
+function attach<F extends AnyFn>(fn: F, meta: Readonly<WriteOpMeta>): WriteOp<F> {
+  if (Object.hasOwn(fn, 'writeOp')) {
+    throw new WriteOpDefinitionError(
+      `defineWriteOp(${JSON.stringify(meta.name)}): the function is already a defined write op`,
+    );
+  }
+  Object.defineProperty(fn, 'writeOp', {
+    value: meta,
+    writable: false,
+    configurable: false,
+    enumerable: true,
+  });
+  return fn as WriteOp<F>;
+}
+
 /**
  * A separate registry (unit tests); the application uses the default one via defineWriteOp.
  *
- * Defining a name again with identical metadata is allowed: `next dev` (HMR) re-evaluates a
- * module and so calls define() again for the same op. The new function is returned (so the
+ * A second definition of a name throws, naming the op (and the fields that differ, if any).
+ * Only with `allowIdenticalRedefinition` (the application registry in development, for HMR) is a
+ * second definition with identical metadata accepted: the new function is returned (so the
  * reloaded code runs) carrying the metadata object already registered, so writeOpMeta() and
- * list() are unchanged. A second definition with different metadata is a real duplicate and
- * throws, naming the op and the fields that differ.
+ * list() are unchanged. Different metadata always throws.
  */
-export function createWriteOpRegistry(): WriteOpRegistry {
+export function createWriteOpRegistry(options: WriteOpRegistryOptions = {}): WriteOpRegistry {
+  const allowIdentical = options.allowIdenticalRedefinition === true;
   const byName = new Map<string, Readonly<WriteOpMeta>>();
   return {
     define(meta, fn) {
@@ -116,22 +141,35 @@ export function createWriteOpRegistry(): WriteOpRegistry {
               `metadata (${differing.join(', ')})`,
           );
         }
-        return Object.assign(fn, { writeOp: existing }) as WriteOp<typeof fn>;
+        if (!allowIdentical) {
+          throw new WriteOpDefinitionError(
+            `defineWriteOp(${JSON.stringify(meta.name)}): duplicate write op name`,
+          );
+        }
+        return attach(fn, existing);
       }
       const frozen = Object.freeze({ ...meta });
       byName.set(meta.name, frozen);
-      return Object.assign(fn, { writeOp: frozen }) as WriteOp<typeof fn>;
+      return attach(fn, frozen);
     },
     list: () => [...byName.values()],
     get: (name) => byName.get(name),
   };
 }
 
-const registry = createWriteOpRegistry();
+/**
+ * The application registry. Identical redefinition is accepted only when NODE_ENV is exactly
+ * "development" (`next dev` HMR); in test and production any duplicate name throws (R2-4).
+ * `process.env.NODE_ENV` is written literally so that `next build` replaces it with
+ * "production" (see src/server/build-mode.ts).
+ */
+const registry = createWriteOpRegistry({
+  allowIdenticalRedefinition: process.env.NODE_ENV === 'development',
+});
 
 /**
  * Declares a write function of the service layer; rejects invalid metadata and a duplicate name
- * with different metadata (identical redefinition is allowed for HMR, see createWriteOpRegistry).
+ * (identical redefinition is accepted only in development, for HMR; see the registry above).
  */
 export function defineWriteOp<F extends AnyFn>(meta: WriteOpMeta, fn: F): WriteOp<F> {
   return registry.define(meta, fn);
