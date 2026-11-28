@@ -117,7 +117,33 @@ Không có.
 | R4-G5 | code | `resolveDatabaseUrl` giờ đọc thêm `process.env.NODE_ENV` toàn cục qua `isProductionBuild()`. | Đề xuất một dòng JSDoc. |
 | R4-G6 | code | `define-op.ts:169`: `!isProductionBuild() &&` không đổi hành vi lúc chạy, chỉ là lớp ghim bằng test. | Không cần sửa. |
 | R4-G7 | code | Comment ngắt dòng lệch ở `instrumentation.ts:10`; test R3-1 thứ hai gần trùng hành vi mặc định. | Thẩm mỹ, làm khi tiện. |
-| R4-G8 | code | Thông báo `DbConfigError` tiếng Anh: dành cho người vận hành, không phải lỗi người dùng thấy, không vi phạm C3. | Chờ chủ dự án xác nhận (giữ tiếng Anh). |
+| R4-G8 | code | Thông báo `DbConfigError` tiếng Anh: dành cho người vận hành, không phải lỗi người dùng thấy, không vi phạm C3. | Đã quyết: giữ tiếng Anh (chủ dự án, sau báo cáo đợt 4). |
+
+### Bất đồng
+Không có.
+
+## Đợt 5: sửa sau review đợt 4 (phần code, 2026-11-29)
+Phạm vi: `ab861a0` (R4-1), `9c194ff` (R4-3), `bfd1c96` (R4-G1), `ecbe0b6` (R4-G3), `40f4df8` (R4-G5), `4bf8f2e` (R4-G7), `e0692f9` (R4-2, R4-G4). Commit docs `477e0df` (ADR-0002 dòng 184, TĐ-1, chủ dự án cho phép) và `42b717b` (tasks, báo cáo) chỉ đối chiếu. Security-reviewer chạy gitleaks 8.30.1 trên `main..HEAD` (83 commit): không có rò rỉ; `DATABASE_URL` giả của smoke không bị nhận là secret.
+
+### Phải sửa
+Không có.
+
+### Nên sửa
+| # | Nguồn | Vấn đề | Xử lý |
+| --- | --- | --- | --- |
+| R5-1 | code | Báo cáo T013b-T014 và bảng R4-G8 vẫn hỏi lại quyết định đã chốt (giữ `DbConfigError` tiếng Anh). | Đã sửa trong commit biên bản này. |
+
+### Gợi ý
+| # | Nguồn | Vấn đề | Xử lý |
+| --- | --- | --- | --- |
+| R5-G1 | security | `migrate.mjs`: có `--local` mà `DATABASE_MIGRATOR_URL` đã đặt thì vẫn dùng URL đó; tên `--local` dễ gây hiểu nhầm (ví dụ `db:migrate:down` trỏ nhầm production). | Đề xuất: báo lỗi hoặc cảnh báo (chỉ tên biến) khi cả hai cùng có. Chờ chủ dự án. |
+| R5-G2 | security | Đuôi output smoke có thể chứa đường dẫn có tên user Windows trên máy dev. | Đề xuất chấp nhận. |
+| R5-G3 | code | Comment smoke nói env được cách ly, nhưng `next build` chạy với `cwd` là repo nên vẫn nạp `.env*` của repo (chỉ `next start` được cách ly). | Đề xuất sửa comment. |
+| R5-G4 | code | `outputTail()` chỉ giữ dòng `startup.unsafe_runtime_config`, không giữ `startup.invalid_db_config`. | Đề xuất nhận cả hai. |
+| R5-G5 | code | `--node-env` không có `--local` bị bỏ qua lặng lẽ. | Đề xuất báo lỗi cú pháp (mã 2). |
+| R5-G6 | code | `npm run db:migrate` trên máy không đặt `NODE_ENV` vẫn nhận `--local`; hậu quả thấp (chỉ rơi về `localhost:5432`). | Ghi nhận, kèm câu hỏi R4-G1 cho chủ dự án. |
+| R5-G7 | code | Chưa có ca unit ghim `register()` chặn khi `DB_LOCK_TIMEOUT_MS` sai. | Đề xuất thêm một ca. |
+| R5-G8 | code | Ca R4-G2 ở T035 dùng `DATABASE_URL` trỏ cổng 1 nên nhánh rơi về chuỗi local không thể xảy ra; phép chứng minh yếu. | Xem lại khi làm T035. |
 
 ### Bất đồng
 Không có.
