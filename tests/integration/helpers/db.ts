@@ -2,7 +2,8 @@
 // freshDb() clones the migrated template created by global-setup.ts; clients connect as the
 // application roles, never as the admin.
 import { randomBytes } from 'node:crypto';
-import type { Sql } from 'postgres';
+import { drizzle } from 'drizzle-orm/postgres-js';
+import postgres, { type Options, type Sql } from 'postgres';
 import { afterAll, beforeAll, inject } from 'vitest';
 import { createDbClient, type DbClient } from '../../../src/server/db/client';
 import {
@@ -87,13 +88,29 @@ export async function withAdmin<T>(fn: (admin: Sql) => Promise<T>): Promise<T> {
 export type RoleName = 'runtime' | 'migrator';
 const ROLE: Record<RoleName, AppRole> = { runtime: 'app_runtime', migrator: 'app_migrator' };
 
+/** Called for every statement a client sends (postgres.js `debug`, used by query-spy.ts). */
+export type QueryListener = NonNullable<Exclude<Options<never>['debug'], boolean>>;
+
+export type ClientOptions = { max?: number; debug?: QueryListener };
+
 export type FreshDb = {
   name: string;
   /** Opens a new client (default pool size 1, i.e. one backend) as the given role. */
-  client(role: RoleName, options?: { max?: number }): DbClient;
+  client(role: RoleName, options?: ClientOptions): DbClient;
   /** Closes every client of this database and drops it (`WITH (FORCE)`). */
   drop(): Promise<void>;
 };
+
+/** Same settings as createDbClient, plus a listener that sees every statement sent. */
+function debugClient(url: string, max: number, debug: QueryListener): DbClient {
+  const sql = postgres(url, {
+    max,
+    onnotice: () => {},
+    connection: { application_name: 'bb-test' },
+    debug,
+  });
+  return { sql, db: drizzle(sql) };
+}
 
 /** Creates a database cloned from the migrated template. Call drop() when done. */
 export async function freshDb(): Promise<FreshDb> {
@@ -127,10 +144,10 @@ export async function freshDb(): Promise<FreshDb> {
       if (dropped) throw new Error(`Database ${name} was already dropped`);
       const max = options.max ?? 1;
       reserveConnections(max);
-      const client = createDbClient(roleUrl(base, ROLE[role], name), {
-        max,
-        applicationName: 'bb-test',
-      });
+      const url = roleUrl(base, ROLE[role], name);
+      const client = options.debug
+        ? debugClient(url, max, options.debug)
+        : createDbClient(url, { max, applicationName: 'bb-test' });
       clients.push({ client, max });
       return client;
     },
