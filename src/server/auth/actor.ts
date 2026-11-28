@@ -1,8 +1,9 @@
 // Who is calling (plan F1 "Giao diện với F2", G-1). F2 replaces the development stub below with
 // a session lookup; until then getActor() is a stub enabled only in development/test (GT-6, TM-06,
-// NFR-008; owner review of T010: exact allowlist, never "!== production").
+// NFR-008; owner review of T010: exact allowlist, never "!== production") and never in a
+// `next build` output (R2-1: `next start` keeps an existing NODE_ENV, see build-mode.ts).
 import { z } from 'zod';
-import { isDevOrTestNodeEnv } from '../runtime-config';
+import { devFlagsAllowed } from '../runtime-config';
 
 export type Role = 'owner' | 'manager';
 
@@ -42,10 +43,14 @@ const devActorSchema = z.discriminatedUnion('role', [
   }),
 ]);
 
-/** True only when NODE_ENV is exactly "development" or "test" AND AUTH_DEV_STUB is exactly "1". */
+/**
+ * True only when the code is not a `next build` output, NODE_ENV is exactly "development" or
+ * "test", AND AUTH_DEV_STUB is exactly "1". In a production build this is always false.
+ */
 export function devStubEnabled(env: Env = process.env): boolean {
-  // Order: the NODE_ENV allowlist first, then the flag. The cookie is read only after both pass.
-  if (!isDevOrTestNodeEnv(env)) return false;
+  // Order: build mode and the NODE_ENV allowlist first, then the flag. The cookie is read only
+  // after all pass.
+  if (!devFlagsAllowed(env)) return false;
   return env.AUTH_DEV_STUB === '1';
 }
 
@@ -80,12 +85,13 @@ async function readRequestCookie(name: string): Promise<string | undefined> {
 }
 
 /**
- * The current actor, or null when not signed in. Development stub: null unless NODE_ENV is exactly
- * "development" or "test" and AUTH_DEV_STUB is exactly "1"; then the `dev_actor` cookie decides.
- * Startup check (TH-1): src/instrumentation.ts register() runs assertSafeRuntimeConfig in the
- * nodejs runtime and exits the process when AUTH_DEV_STUB is declared outside development/test.
- * With `next start` the port opens just before register() runs, but no request is answered
- * before the process exits (tests/smoke/th1-prod-start.mjs). This check here is the second layer.
+ * The current actor, or null when not signed in. Development stub: null in a `next build` output
+ * and unless NODE_ENV is exactly "development" or "test" and AUTH_DEV_STUB is exactly "1"; then
+ * the `dev_actor` cookie decides. Startup check (TH-1): src/instrumentation.ts register() runs
+ * assertSafeRuntimeConfig (nodejs runtime) and exits the process when AUTH_DEV_STUB is
+ * declared in a production build (any NODE_ENV) or outside development/test. With `next start`
+ * the port opens just before register() runs, but no request is answered before the process
+ * exits (tests/smoke/th1-prod-start.mjs). This check here is the second layer.
  */
 export async function getActor(source: ActorSource = {}): Promise<Actor | null> {
   if (!devStubEnabled(source.env ?? process.env)) return null;

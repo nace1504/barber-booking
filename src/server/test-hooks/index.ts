@@ -1,6 +1,8 @@
 // Test-only hooks (plan F1 "Cờ chỉ dành cho dev/test", TM-06, RP-11). Every call site goes through
 // this module; everything is a no-op unless NODE_ENV === 'test' AND TEST_HOOKS === '1', checked
-// on every call. Production startup additionally refuses these flags (runtime-config.ts).
+// on every call, and always a no-op in a `next build` output whatever NODE_ENV is at run time
+// (R2-1, build-mode.ts). Production startup additionally refuses these flags (runtime-config.ts).
+import { isProductionBuild } from '../build-mode';
 
 /**
  * - afterResolveBeforeLock: entity found, lock not taken yet (VC-8 (4), barrier of race tests).
@@ -19,7 +21,9 @@ export type HookFilter = { op?: string; callTag?: string };
 
 type Env = Readonly<Record<string, string | undefined>>;
 
+/** Never true in a `next build` output; otherwise NODE_ENV exactly "test" and TEST_HOOKS "1". */
 export function testHooksEnabled(env: Env = process.env): boolean {
+  if (isProductionBuild()) return false;
   return env.NODE_ENV === 'test' && env.TEST_HOOKS === '1';
 }
 

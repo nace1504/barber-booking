@@ -1,18 +1,30 @@
-// Smoke test TH-1 (T014, TM-06, RP-11, NFR-008): a real production build started with
-// `next start` (always NODE_ENV=production) must refuse to run when a dev/test-only flag is
-// declared: the process exits with a non-zero code, logs startup.unsafe_runtime_config naming the
-// flag, and never answers an HTTP request.
+// Smoke test TH-1 (T014, TM-06, RP-11, NFR-008; R2-1): a real production build started with
+// `next start` must refuse to run when a dev/test-only flag is declared, whatever NODE_ENV is at
+// run time: the process exits with a non-zero code, logs startup.unsafe_runtime_config naming the
+// flag, and never answers an HTTP request. `next start` keeps an existing NODE_ENV (it only
+// defaults it to production), so the cases include NODE_ENV=development × AUTH_DEV_STUB=1 and
+// NODE_ENV=test × TEST_HOOKS=1; they are refused because the build replaces process.env.NODE_ENV
+// with "production" (src/server/build-mode.ts).
 //
 // Why "never answers" and not "the port never opens": `next start` (Next.js 16) opens the port
 // first and runs instrumentation register() right after (about 150 ms later on a dev machine);
 // requests that arrive in between wait for register() and get their connection reset when the
 // process exits. The probe below sends GET / every 20 ms and fails on any HTTP response.
-// Control: the same probe against a plain HTTP server does see a response (not vacuous).
+// Controls: the same probe against a plain HTTP server does see a response, and `next start` of
+// the same build without any flag answers (not vacuous).
+//
+// Isolation from local env files: Next loads `.env*` from the directory it serves. Every
+// `next start` here serves a throw-away copy of the build (`.next` without its cache,
+// package.json, next.config.ts, and a link to node_modules) in a temp directory that has no
+// `.env*` file, so the outcome depends only on the environment set below. The repository's env
+// files are never read, changed or renamed by this script.
 //
 // Run with `npm run test:smoke` (CI step from T003; not part of check.sh, GT-5).
 import { spawn, spawnSync } from 'node:child_process';
+import fs from 'node:fs';
 import http from 'node:http';
 import net from 'node:net';
+import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -71,12 +83,43 @@ async function probeUntil(port, isDone, deadline) {
   return seen;
 }
 
-/** Starts `next start` with `extraEnv` and probes it until it exits (or the timeout). */
-async function startProduction(extraEnv) {
+/**
+ * Copies the build into a new temp directory without any `.env*` file; returns its path.
+ * node_modules is a link (junction on Windows) to the repository's, never a copy.
+ */
+function isolatedAppDir() {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'th1-smoke-'));
+  const buildDir = path.join(root, '.next');
+  fs.cpSync(buildDir, path.join(dir, '.next'), {
+    recursive: true,
+    filter: (source) => path.relative(buildDir, source).split(path.sep)[0] !== 'cache',
+  });
+  for (const file of ['package.json', 'next.config.ts']) {
+    fs.copyFileSync(path.join(root, file), path.join(dir, file));
+  }
+  fs.symlinkSync(path.join(root, 'node_modules'), path.join(dir, 'node_modules'), 'junction');
+  const envFiles = fs.readdirSync(dir).filter((name) => name.startsWith('.env'));
+  if (envFiles.length > 0) throw new Error(`isolated app dir has env files: ${envFiles}`);
+  return dir;
+}
+
+/** Removes the temp directory; the node_modules link is unlinked first, never followed. */
+function removeAppDir(dir) {
+  const link = path.join(dir, 'node_modules');
+  if (fs.lstatSync(link).isSymbolicLink()) fs.unlinkSync(link);
+  fs.rmSync(dir, { recursive: true, force: true });
+}
+
+/**
+ * Starts `next start` on `appDir` with NODE_ENV=`nodeEnv` and `extraEnv`, probes it until it
+ * exits, answers or times out, then stops it if it is still running.
+ */
+async function startBuild(appDir, nodeEnv, extraEnv) {
   const port = await freePort();
-  const child = spawn(process.execPath, [nextBin, 'start', '-p', String(port), '-H', '127.0.0.1'], {
-    cwd: root,
-    env: { ...baseEnv(), NODE_ENV: 'production', ...extraEnv },
+  const args = [nextBin, 'start', appDir, '-p', String(port), '-H', '127.0.0.1'];
+  const child = spawn(process.execPath, args, {
+    cwd: appDir,
+    env: { ...baseEnv(), NODE_ENV: nodeEnv, ...extraEnv },
     stdio: ['ignore', 'pipe', 'pipe'],
   });
   let output = '';
@@ -125,27 +168,49 @@ if (build.status !== 0) {
   process.exit(1);
 }
 
+const refusalLine = (output) =>
+  output.split('\n').find((line) => line.includes('"event":"startup.unsafe_runtime_config"'));
+
 const refused = [
-  ['TEST_HOOKS declared but empty', 'TEST_HOOKS', { TEST_HOOKS: '' }],
-  ['TEST_HOOKS=1', 'TEST_HOOKS', { TEST_HOOKS: '1' }],
-  ['AUTH_DEV_STUB=1', 'AUTH_DEV_STUB', { AUTH_DEV_STUB: '1' }],
+  ['production', 'TEST_HOOKS declared but empty', 'TEST_HOOKS', { TEST_HOOKS: '' }],
+  ['production', 'TEST_HOOKS=1', 'TEST_HOOKS', { TEST_HOOKS: '1' }],
+  ['production', 'AUTH_DEV_STUB=1', 'AUTH_DEV_STUB', { AUTH_DEV_STUB: '1' }],
+  // R2-1: NODE_ENV is in the allowlist at run time, but the code is a production build.
+  ['development', 'AUTH_DEV_STUB=1', 'AUTH_DEV_STUB', { AUTH_DEV_STUB: '1' }],
+  ['test', 'TEST_HOOKS=1', 'TEST_HOOKS', { TEST_HOOKS: '1' }],
 ];
-for (const [label, flag, extraEnv] of refused) {
-  const run = await startProduction(extraEnv);
-  const refusal = run.output
-    .split('\n')
-    .find((line) => line.includes('"event":"startup.unsafe_runtime_config"'));
+const otherFlag = { AUTH_DEV_STUB: 'TEST_HOOKS', TEST_HOOKS: 'AUTH_DEV_STUB' };
+
+const appDir = isolatedAppDir();
+try {
+  // Control: the same isolated build without any flag starts and answers a request.
+  const control = await startBuild(appDir, 'production', {});
   check(
-    `TH-1 production process with ${label} exits with non-zero code and never answers a request`,
-    run.exit !== undefined &&
-      run.exit.signal === null &&
-      run.exit.code !== 0 &&
-      !run.seen.has('response') &&
-      refusal !== undefined &&
-      refusal.includes(flag),
-    `  exit=${JSON.stringify(run.exit)} probes=${[...run.seen].join(',')}\n${run.output}`,
+    'control: next start of the isolated build without any flag answers a request',
+    control.seen.has('response') && refusalLine(control.output) === undefined,
+    `  exit=${JSON.stringify(control.exit)} probes=${[...control.seen].join(',')}\n${control.output}`,
   );
-  console.log(`  # exit=${JSON.stringify(run.exit)} probes seen: ${[...run.seen].join(', ')}`);
+  console.log(`  # probes seen: ${[...control.seen].join(', ')}`);
+
+  for (const [nodeEnv, label, flag, extraEnv] of refused) {
+    const run = await startBuild(appDir, nodeEnv, extraEnv);
+    const refusal = refusalLine(run.output);
+    check(
+      `TH-1 production build with NODE_ENV=${nodeEnv} and ${label} exits with non-zero code ` +
+        'and never answers a request',
+      run.exit !== undefined &&
+        run.exit.signal === null &&
+        run.exit.code !== 0 &&
+        !run.seen.has('response') &&
+        refusal !== undefined &&
+        refusal.includes(flag) &&
+        !refusal.includes(otherFlag[flag]),
+      `  exit=${JSON.stringify(run.exit)} probes=${[...run.seen].join(',')}\n${run.output}`,
+    );
+    console.log(`  # exit=${JSON.stringify(run.exit)} probes seen: ${[...run.seen].join(', ')}`);
+  }
+} finally {
+  removeAppDir(appDir);
 }
 
 if (failures.length > 0) {

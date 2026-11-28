@@ -4,8 +4,9 @@ import { log } from './log';
 import { assertSafeRuntimeConfig } from './runtime-config';
 
 /**
- * Refuses to run with dev/test-only flags outside development/test: logs the reason (flag names
- * and allowed NODE_ENV values only, never a value) and exits the process with code 1.
+ * Refuses to run with dev/test-only flags in a `next build` output (any NODE_ENV, R2-1) or outside
+ * development/test: logs the reason (flag names and allowed NODE_ENV values only, never a value)
+ * and exits the process with code 1.
  */
 export function checkRuntimeConfigOrExit(env: NodeJS.ProcessEnv = process.env): void {
   try {
