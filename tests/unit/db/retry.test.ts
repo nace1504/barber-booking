@@ -92,6 +92,25 @@ describe('runWriteTx retry policy', () => {
     }
   });
 
+  it('57014 (statement_timeout) is not retried (onTxAttempt = 1) and becomes BUSY with the original error as cause', async () => {
+    const { db } = fakeDb();
+    const error = await runWriteTx({ db, lockTimeoutMs: 200, callTag: '57014' }, OP, async () => {
+      throw pgError('57014');
+    }).then(
+      () => undefined,
+      (e: unknown) => e,
+    );
+    expect(error).toBeInstanceOf(AppError);
+    expect((error as AppError).toResult()).toEqual({
+      ok: false,
+      code: 'BUSY',
+      status: 503,
+      message: 'Hệ thống đang bận, vui lòng thử lại',
+    });
+    expect(((error as AppError).cause as { code: string }).code).toBe('57014');
+    expect(attempts('57014')).toBe(1);
+  });
+
   it('ADR-0002 Q2 an AppError wrapping a retryable error (mapped too early) is still retried', async () => {
     const { db } = fakeDb();
     const error = await runWriteTx({ db, lockTimeoutMs: 200 }, OP, async () => {

@@ -65,6 +65,12 @@ const CHECK_MESSAGES: Readonly<Record<string, string>> = {
 /** Lock timeout, deadlock, serialization failure: retried by the write helper (T011), then BUSY. */
 export const RETRYABLE_SQLSTATES: ReadonlySet<string> = new Set(['55P03', '40P01', '40001']);
 
+/**
+ * statement_timeout (57014, query_canceled): BUSY but never retried (owner decision after T011):
+ * a statement that already ran for the full statement_timeout would likely time out again.
+ */
+export const STATEMENT_TIMEOUT_SQLSTATE = '57014';
+
 export type DbErrorContext = {
   /**
    * `delete` when the failing statement deletes the referenced row. A 23503 then means "still
@@ -79,6 +85,7 @@ export type DbErrorContext = {
  * - 23505 / 23P01 / 23503 / 23514 become RULE_VIOLATION or VALIDATION_ERROR with a Vietnamese
  *   message chosen by constraint name (unknown constraint → generic message of its SQLSTATE);
  * - 55P03 / 40P01 / 40001 become BUSY (only reached when the caller does not retry);
+ * - 57014 (statement_timeout) becomes BUSY; it is not in RETRYABLE_SQLSTATES, so never retried;
  * - anything else (including the P0001 of the service_audit_append_only trigger, which the
  *   application never triggers) becomes INTERNAL_ERROR, the original error kept as `cause`.
  */
@@ -106,7 +113,7 @@ export function mapDbError(error: unknown, context: DbErrorContext = {}): AppErr
     case '23514':
       return fail('VALIDATION_ERROR', CHECK_MESSAGES[constraint] ?? DB_MESSAGES.invalid);
     default:
-      if (RETRYABLE_SQLSTATES.has(pg.code))
+      if (RETRYABLE_SQLSTATES.has(pg.code) || pg.code === STATEMENT_TIMEOUT_SQLSTATE)
         return new AppError('BUSY', undefined, { cause: error });
       return new AppError('INTERNAL_ERROR', undefined, { cause: error });
   }

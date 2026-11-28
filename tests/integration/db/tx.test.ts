@@ -185,6 +185,35 @@ describe('runWriteTx and locks', () => {
     expect(await locationRow(loc)).toEqual(before);
   });
 
+  it('57014 a statement exceeding statement_timeout (5s) → BUSY, not retried (onTxAttempt = 1), nothing written', async () => {
+    // pg_sleep(6) always outlives statement_timeout (5000 ms) and takes no lock, so the error is
+    // 57014 every time (a held lock with lock_timeout 4999 could end as 55P03 instead).
+    const loc = await insertLocation();
+    const before = await locationRow(loc);
+    const started = Date.now();
+    const error = await failure(
+      runWriteTx(ctxA({ callTag: '57014' }), 'sampleSlow', (tx) =>
+        withLocationLock(tx, loc, async () => {
+          await tx.sql`UPDATE location SET address = 'never' WHERE id = ${loc}`;
+          await tx.sql`SELECT pg_sleep(6)`;
+        }),
+      ),
+    );
+    const elapsed = Date.now() - started;
+    expect(error.toResult()).toEqual({
+      ok: false,
+      code: 'BUSY',
+      status: 503,
+      message: 'Hệ thống đang bận, vui lòng thử lại',
+    });
+    expect(findPgError(error)?.code).toBe('57014');
+    expect(testHooks.attemptCount({ op: 'sampleSlow', callTag: '57014' })).toBe(1);
+    // One statement_timeout, not three.
+    expect(elapsed).toBeGreaterThanOrEqual(4900);
+    expect(elapsed).toBeLessThan(9000);
+    expect(await locationRow(loc)).toEqual(before);
+  });
+
   it('ADR-0002 Q2 a real 40P01 deadlock (two connections locking two rows in opposite order, test-only SQL inside runWriteTx) is retried and the retry succeeds', async () => {
     const [first, second] = [await insertLocation(), await insertLocation()];
     const locked = { A: gate(), B: gate() };

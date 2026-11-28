@@ -71,4 +71,14 @@ describe('error table', () => {
       expect(mapDbError(pg).code, code).toBe('BUSY');
     }
   });
+
+  it('57014 (statement_timeout) that reaches mapDbError becomes BUSY, not INTERNAL_ERROR', () => {
+    const pg = Object.assign(new Error('canceling statement due to statement timeout'), {
+      name: 'PostgresError',
+      code: '57014',
+    });
+    const mapped = mapDbError(pg);
+    expect(mapped.code).toBe('BUSY');
+    expect(mapped.cause).toBe(pg);
+  });
 });
