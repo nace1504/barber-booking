@@ -4,7 +4,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, inject, it } from 'vitest';
-import { appliedVersions, migrateDown, migrateUp } from '../../scripts/migrate.mjs';
+import { appliedVersions, listMigrations, migrateDown, migrateUp } from '../../scripts/migrate.mjs';
 import vitestConfig from '../../vitest.config';
 import {
   acquireRunLock,
@@ -25,6 +25,7 @@ import {
   useFreshDb,
   withAdmin,
 } from './helpers/db';
+import { schemaSnapshot } from './helpers/schema';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
 const db = useFreshDb();
@@ -123,17 +124,35 @@ describe('db setup', () => {
   });
 
   it('T004 migrations apply up then down then up cleanly', async () => {
-    const { sql } = db().client('migrator');
-    // The template was migrated by globalSetup, so the clone starts fully applied.
-    expect(await appliedVersions(sql)).toEqual(['0000']);
-    expect(await migrateUp(sql)).toEqual([]);
+    const scratch = await freshDb();
+    try {
+      const { sql } = scratch.client('migrator');
+      const all = listMigrations().map((m) => m.version);
+      expect(all[0]).toBe('0000');
+      // The template was migrated by globalSetup, so the clone starts fully applied.
+      expect(await appliedVersions(sql)).toEqual(all);
+      expect(await migrateUp(sql)).toEqual([]);
+      const full = await schemaSnapshot(sql);
 
-    expect(await migrateDown(sql, { steps: 'all' })).toEqual(['0000']);
-    expect(await appliedVersions(sql)).toEqual([]);
-    expect(await migrateUp(sql)).toEqual(['0000']);
-    expect(await migrateDown(sql)).toEqual(['0000']);
-    expect(await migrateUp(sql)).toEqual(['0000']);
-    expect(await appliedVersions(sql)).toEqual(['0000']);
+      expect(await migrateDown(sql, { steps: 'all' })).toEqual([...all].reverse());
+      expect(await appliedVersions(sql)).toEqual([]);
+      // Every down script removes what its up script created: only the runner's table is left.
+      const empty = await schemaSnapshot(sql);
+      expect(empty.relations).toEqual(['schema_migrations r', 'schema_migrations_pkey i']);
+      expect(empty.functions).toEqual([]);
+      expect(empty.triggers).toEqual([]);
+      expect(empty.grants).toEqual([]);
+      expect(empty.extensions).toEqual(['plpgsql']);
+
+      expect(await migrateUp(sql)).toEqual(all);
+      expect(await schemaSnapshot(sql)).toEqual(full);
+      expect(await migrateDown(sql)).toEqual([all.at(-1)]);
+      expect(await migrateUp(sql)).toEqual([all.at(-1)]);
+      expect(await appliedVersions(sql)).toEqual(all);
+      expect(await schemaSnapshot(sql)).toEqual(full);
+    } finally {
+      await scratch.drop();
+    }
   });
 
   it('T004 migration runner reverts DDL and rolls back a failing migration', async () => {
@@ -306,7 +325,7 @@ describe('db setup', () => {
       expect(template).toEqual({ datistemplate: true, datallowconn: false });
 
       const { sql } = dbs[0]!.client('migrator');
-      expect(await appliedVersions(sql)).toEqual(['0000']);
+      expect(await appliedVersions(sql)).toEqual(listMigrations().map((m) => m.version));
     } finally {
       await Promise.all(dbs.map((d) => d.drop()));
     }
