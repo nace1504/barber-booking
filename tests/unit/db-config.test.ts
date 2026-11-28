@@ -4,6 +4,7 @@ import {
   DEFAULT_LOCK_TIMEOUT_MS,
   DbConfigError,
   LOCAL_DEFAULT_URLS,
+  STATEMENT_TIMEOUT_MS,
   readDbConfig,
   readLockTimeoutMs,
   resolveDatabaseUrl,
@@ -74,11 +75,29 @@ describe('db config', () => {
     }
   });
 
-  it('TM-15 DB_LOCK_TIMEOUT_MS defaults to 3000 and rejects non-positive integers', () => {
+  it('TM-15 DB_LOCK_TIMEOUT_MS defaults to 3000 and accepts only integers below statement_timeout', () => {
+    expect(STATEMENT_TIMEOUT_MS).toBe(5000);
     expect(readLockTimeoutMs({})).toBe(3000);
     expect(readLockTimeoutMs({ DB_LOCK_TIMEOUT_MS: '200' })).toBe(200);
-    for (const bad of ['0', '-5', '1.5', 'abc', '1e3']) {
+    expect(readLockTimeoutMs({ DB_LOCK_TIMEOUT_MS: '1' })).toBe(1);
+    expect(readLockTimeoutMs({ DB_LOCK_TIMEOUT_MS: '4999' })).toBe(4999);
+    const message =
+      'DB_LOCK_TIMEOUT_MS must be an integer from 1 to 4999 (milliseconds), ' +
+      'below statement_timeout (5000 ms).';
+    for (const bad of ['5000', '6000', '0', '-1', '-5', '1.5', 'abc', '1e3', '', '  ']) {
       expect(() => readLockTimeoutMs({ DB_LOCK_TIMEOUT_MS: bad })).toThrow(DbConfigError);
+      expect(() => readLockTimeoutMs({ DB_LOCK_TIMEOUT_MS: bad })).toThrow(message);
+    }
+    // The message never echoes another variable's value.
+    try {
+      readDbConfig({
+        NODE_ENV: 'test',
+        DATABASE_URL: `postgres://u:${SECRET}@h/db`,
+        DB_LOCK_TIMEOUT_MS: 'x',
+      });
+      expect.unreachable();
+    } catch (error) {
+      expect((error as Error).message).toBe(message);
     }
   });
 

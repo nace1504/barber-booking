@@ -408,6 +408,10 @@ describe('runWriteTx and locks', () => {
     // not modified here, see "Cô lập dữ liệu test"; the default itself is unit-tested).
     expect(DEFAULT_LOCK_TIMEOUT_MS).toBe(3000);
     expect((await settings(ctxA())).lockMs).toBe(readLockTimeoutMs());
+    // lock_timeout is always below statement_timeout, also at the largest accepted value.
+    const largest = await settings(ctxA({ lockTimeoutMs: 4999 }));
+    expect(largest.lockMs).toBe(4999);
+    expect(largest.lockMs).toBeLessThan(largest.statementMs);
     // SET LOCAL: the session settings are back to their defaults after the transaction.
     const [after] = await clients.a.sql<{ lock: string; statement: string }[]>`
       SELECT current_setting('lock_timeout') AS lock,

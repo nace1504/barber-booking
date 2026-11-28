@@ -17,6 +17,25 @@ export type DatabaseUrlName = keyof typeof LOCAL_DEFAULT_URLS;
 
 /** Default `lock_timeout` for write transactions (plan F1: 3 s). */
 export const DEFAULT_LOCK_TIMEOUT_MS = 3000;
+/** `statement_timeout` of every write transaction (ADR-0002 Q2); `lock_timeout` must stay below it. */
+export const STATEMENT_TIMEOUT_MS = 5000;
+/** Largest accepted `lock_timeout`: strictly below `statement_timeout`. */
+export const MAX_LOCK_TIMEOUT_MS = STATEMENT_TIMEOUT_MS - 1;
+
+/** True when `value` is an integer in 1..MAX_LOCK_TIMEOUT_MS. */
+export function isValidLockTimeoutMs(value: unknown): value is number {
+  return (
+    Number.isInteger(value) && (value as number) >= 1 && (value as number) <= MAX_LOCK_TIMEOUT_MS
+  );
+}
+
+/** Error text for an invalid lock timeout; names the setting and the range, never the value. */
+export function lockTimeoutRangeMessage(name: string): string {
+  return (
+    `${name} must be an integer from 1 to ${MAX_LOCK_TIMEOUT_MS} (milliseconds), ` +
+    `below statement_timeout (${STATEMENT_TIMEOUT_MS} ms).`
+  );
+}
 
 export class DbConfigError extends Error {
   constructor(message: string) {
@@ -47,13 +66,18 @@ export function resolveDatabaseUrl(name: DatabaseUrlName, env: Env = process.env
   );
 }
 
+/**
+ * `DB_LOCK_TIMEOUT_MS`: unset → 3000; otherwise an integer in 1..4999 (below statement_timeout).
+ * Any other value (including an empty string) throws; there is no silent fallback to the default.
+ */
 export function readLockTimeoutMs(env: Env = process.env): number {
-  const raw = env.DB_LOCK_TIMEOUT_MS?.trim();
-  if (!raw) return DEFAULT_LOCK_TIMEOUT_MS;
-  if (!/^[1-9][0-9]*$/.test(raw)) {
-    throw new DbConfigError('DB_LOCK_TIMEOUT_MS must be a positive integer (milliseconds).');
+  const raw = env.DB_LOCK_TIMEOUT_MS;
+  if (raw === undefined) return DEFAULT_LOCK_TIMEOUT_MS;
+  const value = /^[1-9][0-9]*$/.test(raw.trim()) ? Number(raw.trim()) : NaN;
+  if (!isValidLockTimeoutMs(value)) {
+    throw new DbConfigError(lockTimeoutRangeMessage('DB_LOCK_TIMEOUT_MS'));
   }
-  return Number(raw);
+  return value;
 }
 
 export type DbConfig = {

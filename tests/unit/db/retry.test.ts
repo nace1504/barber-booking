@@ -155,12 +155,20 @@ describe('runWriteTx retry policy', () => {
     expect(await fail()).toMatchObject({ code: 'NOT_FOUND' });
   });
 
-  it('rejects a non-positive lock timeout before opening a transaction', async () => {
-    const { db, statements } = fakeDb();
-    await expect(runWriteTx({ db, lockTimeoutMs: 0 }, OP, async () => 1)).rejects.toThrow(
-      /lockTimeoutMs must be a positive integer/,
-    );
-    expect(statements).toEqual([]);
+  it('ctx.lockTimeoutMs must be an integer below statement_timeout; checked before opening a transaction', async () => {
+    const message =
+      'lockTimeoutMs must be an integer from 1 to 4999 (milliseconds), ' +
+      'below statement_timeout (5000 ms).';
+    for (const bad of [5000, 6000, 0, -1, 1.5, Number.NaN, Infinity]) {
+      const { db, statements } = fakeDb();
+      await expect(runWriteTx({ db, lockTimeoutMs: bad }, OP, async () => 1)).rejects.toThrow(
+        message,
+      );
+      expect(statements).toEqual([]);
+    }
     expect(attempts()).toBe(0);
+    const { db, statements } = fakeDb();
+    await expect(runWriteTx({ db, lockTimeoutMs: 4999 }, OP, async () => 1)).resolves.toBe(1);
+    expect(statements[0]).toContain("set_config('lock_timeout', $, true)");
   });
 });

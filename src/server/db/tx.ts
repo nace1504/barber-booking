@@ -10,7 +10,7 @@
 //   });
 //
 // - READ COMMITTED; `SET LOCAL lock_timeout` (ctx.lockTimeoutMs, else DB_LOCK_TIMEOUT_MS, else
-//   3000 ms) and `statement_timeout = 5s` at the start of every attempt.
+//   3000 ms) and `statement_timeout = 5s` (STATEMENT_TIMEOUT_MS; lock_timeout must be lower) at the start of every attempt.
 // - 55P03 / 40P01 / 40001 anywhere in the attempt: the whole transaction is rolled back and run
 //   again from the start (step 3 included), at most 2 retries (3 attempts), then 503 BUSY.
 // - Lock order is fixed and enforced: location → services (ascending id) → version row / child
@@ -20,13 +20,18 @@ import type { TransactionSql } from 'postgres';
 import { AppError } from '../errors';
 import { testHooks, type HookCall } from '../test-hooks';
 import { getDbClient, type DbClient } from './client';
-import { readLockTimeoutMs } from './config';
+import {
+  isValidLockTimeoutMs,
+  lockTimeoutRangeMessage,
+  readLockTimeoutMs,
+  STATEMENT_TIMEOUT_MS,
+} from './config';
 import { findPgError, mapDbError, RETRYABLE_SQLSTATES, type DbErrorContext } from './errors';
 
 /** Total attempts of a write transaction: the first one plus 2 retries (ADR-0002 Q2). */
 export const MAX_TX_ATTEMPTS = 3;
-/** `statement_timeout` of every write transaction (ADR-0002 Q2). */
-export const STATEMENT_TIMEOUT = '5s';
+/** `statement_timeout` of every write transaction (ADR-0002 Q2), from STATEMENT_TIMEOUT_MS. */
+export const STATEMENT_TIMEOUT = `${STATEMENT_TIMEOUT_MS}ms`;
 
 /**
  * How the service layer reaches the database. Built by server code (never from user input):
@@ -36,7 +41,7 @@ export const STATEMENT_TIMEOUT = '5s';
 export type WriteContext = {
   /** Database client; default: the shared runtime client (`DATABASE_URL`). */
   db?: DbClient;
-  /** `lock_timeout` in ms; default: `DB_LOCK_TIMEOUT_MS`, else 3000. */
+  /** `lock_timeout` in ms, 1..4999 (below statement_timeout); default: `DB_LOCK_TIMEOUT_MS`, else 3000. */
   lockTimeoutMs?: number;
   /** Clock for "today" (NFR-003); tests only, default: the database `now()`. */
   now?: Date;
@@ -62,11 +67,12 @@ export type Tx = {
 export type RunWriteTxOptions = DbErrorContext;
 
 function lockTimeoutMs(ctx: WriteContext): number {
-  const value = ctx.lockTimeoutMs ?? readLockTimeoutMs();
-  if (!Number.isInteger(value) || value <= 0) {
-    throw new Error('lockTimeoutMs must be a positive integer (milliseconds)');
+  // ctx.lockTimeoutMs gets the same range as DB_LOCK_TIMEOUT_MS: lock_timeout < statement_timeout.
+  if (ctx.lockTimeoutMs === undefined) return readLockTimeoutMs();
+  if (!isValidLockTimeoutMs(ctx.lockTimeoutMs)) {
+    throw new Error(lockTimeoutRangeMessage('lockTimeoutMs'));
   }
-  return value;
+  return ctx.lockTimeoutMs;
 }
 
 /** True for lock timeout, deadlock and serialization failure, also inside a `cause` chain. */
