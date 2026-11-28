@@ -4,7 +4,7 @@
 
 | Vai | Người | Trách nhiệm |
 | --- | --- | --- |
-| Chủ dự án (Product Owner, Tech Lead, Reviewer, Release Manager) | <tên> | Quyết định làm gì; duyệt cổng G0-G6; merge; phát hành |
+| Chủ dự án (Product Owner, Tech Lead, Reviewer, Release Manager) | nace1504 | Quyết định làm gì; duyệt cổng G0-G6; merge; phát hành |
 
 Một người đội nhiều "mũ". Quy tắc: không duyệt thay đổi của mình bằng cùng một mũ; để reviewer agent soi trước rồi duyệt sau, tách thời điểm.
 

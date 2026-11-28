@@ -1,4 +1,4 @@
-# <Tên dự án>
+# Barber Booking
 
 <Mô tả 1-2 câu: dự án làm gì, cho ai.>
 

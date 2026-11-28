@@ -32,7 +32,7 @@ jobs:
       security-events: write
     strategy:
       matrix:
-        language: [ "TODO" ]   # ĐIỀN: javascript-typescript | python | java-kotlin | go | csharp | ruby ...
+        language: [ "javascript-typescript" ]   # ĐIỀN: javascript-typescript | python | java-kotlin | go | csharp | ruby ...
     steps:
       - uses: actions/checkout@v4
       - uses: github/codeql-action/init@v3
