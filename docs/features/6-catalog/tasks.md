@@ -1,5 +1,5 @@
 # Danh sách task: F1 Danh mục và giờ làm
-Spec/Plan: `spec.md` (đã duyệt G1 2026-11-28), `plan.md` (đã duyệt G2 2026-11-28, chọn (a), kèm QĐ-G2-1, QĐ-G2-2) · Trạng thái: **Chờ duyệt G3** · Ngày: 2026-11-28
+Spec/Plan: `spec.md` (đã duyệt G1 2026-11-28), `plan.md` (đã duyệt G2 2026-11-28, chọn (a), kèm QĐ-G2-1, QĐ-G2-2) · Trạng thái: **Chờ duyệt G3** · Ngày: 2026-11-28 (cập nhật 2026-11-29 theo review G3)
 Issue: #6 · Nhánh: `feat/6-catalog`
 ADR: `docs/adr/0001-tech-stack.md`, `docs/adr/0002-concurrent-write-consistency.md` (Đã duyệt) · Threat model: `docs/reports/6-catalog/threat-model.md`
 
@@ -22,14 +22,16 @@ Ghi chú: "⚠ Cần phép" = task cần chủ dự án cho phép riêng trướ
 | T008 | Tiện ích `src/lib`: định dạng VN, HH:mm ↔ phút, chuẩn hóa tên, SĐT (GA-1) | M | T002 | Không |
 | T009 | Bảng mã lỗi, ánh xạ lỗi DB 23505/23P01/23503/23514, logger che dữ liệu | S | T005, T006 | Không |
 | T010 | `testHooks`, `assertSafeRuntimeConfig` (TH-1 unit), schema `expectedVersion` | S | T002, T009 | Không |
-| T011 | Giao dịch có khóa: `withLocationLock`/`withServiceLock`, `lock_timeout` + thử lại → 503 `BUSY`, khóa hàng version, `todayVN` | M | T004, T009, T010 | Không |
+| T011b | Helper test: `race.ts` (hai client, barrier, `waitForLockWait`), `query-spy.ts`, kèm self-test (làm trước T011) | S | T004, T010 | Không |
+| T011 | Giao dịch có khóa: `withLocationLock`/`withServiceLock`, `lock_timeout` + thử lại → 503 `BUSY`, khóa hàng version, `todayVN` | M | T004, T009, T010, T011b | Không |
 | T012 | `Actor`, `getActor` giả (`AUTH_DEV_STUB`), `authorize` theo ma trận D1, 404 trước 403 (QĐ-G2-2) | M | T009, T010 | Không |
-| T013 | `defineWriteOp`, danh mục hàm, khung test tham số hóa VC-3/VC-4/VC-13/FR-016/VC-14, truy vấn kiểm bất biến | M | T011, T012 | Không |
+| T013 | `defineWriteOp`, barrel `index.ts`, kiểu dòng `cases.ts`, truy vấn kiểm bất biến, `rp02-lock-required` | M | T011, T012 | Không |
+| T013b | Các file test tham số hóa VC-3, VC-4, VC-13, FR-016, VC-14 (+ `read-cases.ts`) | M | T013 | Không |
 | T014 | Khung Next.js + instrumentation gọi `assertSafeRuntimeConfig` + smoke TH-1 bản build production | S | T003, T010 | Không |
 | **E. Chức năng danh mục và lịch làm việc** | | | | |
-| T015 | Cơ sở: `createLocation`, `updateLocation`, đọc quản trị | M | T008, T013 | Không |
+| T015 | Cơ sở: `createLocation`, `updateLocation`, đọc quản trị | M | T008, T013b | Không |
 | T016 | Cơ sở: `setLocationActive`, `deleteLocation` (D20, cascade) | M | T015 | Không |
-| T017 | Dịch vụ: `createService`, `updateService` + ghi `service_audit`, `listServices` (G-11) | M | T007, T013 | Không |
+| T017 | Dịch vụ: `createService`, `updateService` + ghi `service_audit`, `listServices` (G-11) | M | T007, T013b | Không |
 | T018 | Dịch vụ: `setServiceActive`, `deleteService`, `listServiceAudit` | M | T017 | Không |
 | T019 | Thợ: `createBarber`, `renameBarber`, đọc thợ (VC-1, VC-11, VC-12) | M | T016 | Không |
 | T020 | Thợ: `setBarberActive`, `deleteBarber` (VC-5 (d), VC-8 (4)) | M | T019 | Không |
@@ -58,24 +60,25 @@ Ghi chú: "⚠ Cần phép" = task cần chủ dự án cho phép riêng trướ
 | T041 | Màn hình lịch tuần (cơ sở, thợ) | M | T040 | Không |
 | **H. E2E, hiệu năng, tài liệu** | | | | |
 | T042 | E2E xuyên suốt: luồng nhập liệu ban đầu, yêu cầu giả mạo (sửa DOM, không phát lại request thô), rà tiếng Việt | M | T041 | Không |
-| T043 | Đo NFR-005: dữ liệu mẫu A1, bộ đo p95, báo cáo | M | T031, T023 | Không |
+| T043 | Đo NFR-005: dữ liệu mẫu A1, script đo p95 gọi lớp dịch vụ (local và DB staging), báo cáo | M | T031, T023 | Không |
 | T044 | Tài liệu: mục "Lệnh" ở `CLAUDE.md`, `CLAUDE.md` module, architecture, glossary (giao `tech-writer`) | S | T042, T043 | Không |
 
-Tổng: 44 task. S: 10, M: 34, L: 0. Task cần phép riêng: T001, T003.
+Tổng: 46 task (T001-T044, cộng T011b, T013b tách ở review G3). S: 11, M: 35, L: 0. Task cần phép riêng: T001, T003.
+Thứ tự thực hiện nhóm D: T008, T009, T010, **T011b, T011**, T012, T013, T013b, T014. T011b làm trước T011 vì test NFR-007 (b) của T011 cần `waitForLockWait` trong `race.ts`; hai helper này không phụ thuộc code giao dịch.
 
 ## Quy ước chung cho mọi task
-- **Cách làm việc trên nhánh (đề xuất, xem Giả định GT-1):** mỗi task là **một commit** (hoặc vài commit nhỏ cùng ghi ID task) trên `feat/6-catalog`, không tạo nhánh con. Thông điệp theo Conventional Commits, nêu ID task và yêu cầu, ví dụ `feat(catalog): add saveTemplateDay (T024, FR-009, FR-010)`. Một PR duy nhất `feat/6-catalog` → `main` mở ở G4. Chủ dự án có thể review theo mốc A..H (xem lịch sử commit theo nhóm).
+- **Cách làm việc trên nhánh (đề xuất, xem Giả định GT-1):** mỗi task là **một commit** (hoặc vài commit nhỏ cùng ghi ID task) trên `feat/6-catalog`, không tạo nhánh con. Thông điệp theo Conventional Commits, nêu ID task và yêu cầu, ví dụ `feat(catalog): add saveTemplateDay (T024, FR-009, FR-010)`. **Một PR nháp duy nhất** `feat/6-catalog` → `main` mở ngay sau T003 (quyết định G3); các commit sau đẩy lên cùng PR để CI chạy liên tục; PR chuyển "ready for review" ở G4. Chủ dự án có thể review theo mốc A..H (xem lịch sử commit theo nhóm).
 - **Test đi cùng code:** test của task nằm trong cùng commit với code. Tên test bắt đầu bằng ID yêu cầu/ca, ví dụ `it('FR-001 (2) rejects duplicate name after normalization', ...)`, để test-engineer truy vết.
 - **Vị trí test:** `tests/unit/**` (Vitest, không DB), `tests/integration/**` (Vitest + Postgres thật, mỗi file một DB riêng nhân bản từ DB mẫu đã migrate), `tests/e2e/**` (Playwright), `tests/smoke/**` (TH-1).
-- **Bảng tham số dùng chung** (tạo ở T013): `tests/integration/write-ops/cases.ts` (hàm ghi) và `tests/integration/write-ops/read-cases.ts` (hàm đọc). Mỗi task chức năng **thêm dòng của hàm mình** vào bảng; các test VC-3, VC-4, VC-13, FR-016 và VC-14 tự chạy cho dòng mới.
-- **Quy ước test đồng thời (bổ sung ở review kiểm thử P3, áp cho mọi test "50x" và mọi test hai kết nối):**
+- **Bảng tham số dùng chung:** `tests/integration/write-ops/cases.ts` (hàm ghi, tạo ở T013) và `tests/integration/write-ops/read-cases.ts` (hàm đọc, tạo ở T013b). Mỗi task chức năng **thêm dòng của hàm mình** vào bảng; các test VC-3, VC-4, VC-13, FR-016 và VC-14 tự chạy cho dòng mới.
+- **Quy ước test đồng thời (bổ sung ở review kiểm thử P3, áp cho mọi test "50x" và mọi test hai kết nối; "50x" trong tên test nghĩa là "lặp N lần theo chế độ ở mục 7"):**
   1. **Hai phía chạy trên hai client riêng** (mỗi client `max: 1`) cộng một client quan sát; test kiểm `pg_backend_pid()` của hai phía khác nhau. Không dùng chung một pool: pool nhỏ làm `Promise.all` tự tuần tự hóa ở phía client và test xanh mà không hề chạy đồng thời trên DB.
   2. **Điểm đồng bộ (barrier) bắt buộc:** mỗi lần lặp, cả hai phía dừng ở móc `afterResolveBeforeLock` (đã tìm thấy thực thể, chưa khóa) cho tới khi **cả hai** cùng tới, rồi mới đi tiếp. Barrier có thời hạn (ví dụ 2 s) và báo lỗi rõ "phía X không tới barrier" thay vì treo. Không đặt barrier sau khi đã lấy khóa (gây deadlock giả).
   3. **Móc độ trễ** `betweenCheckAndWrite` / `betweenDeleteAndInsert` (≤ 50 ms) cho phía tới khóa trước, để phía kia chắc chắn phải chờ. Không dùng `sleep` cố định ngoài móc.
   4. **Bằng chứng có chồng giao dịch:** mỗi lần lặp, test ghi nhận cả hai phía đã qua barrier; ít nhất một lần mỗi test, client quan sát thấy phía thua đang chờ khóa (`pg_stat_activity.wait_event_type = 'Lock'`). Test đỏ nếu không lần nào thấy chờ khóa (tức test không thực sự tạo race).
   5. Kiểm **mã lỗi của phía thua** (409 `VERSION_CONFLICT` / `RULE_VIOLATION` đúng loại / 404), không chỉ kiểm "không cả hai cùng thành công": lỗi DB thô hoặc 500 lọt ra là đỏ.
   6. Mỗi lần lặp dựng lại dữ liệu ban đầu (không dùng lại trạng thái của lần trước); chạy truy vấn kiểm bất biến sau mỗi lần.
-  7. Số lần lặp cố định 50 (không có biến môi trường để giảm). Ngân sách thời gian: mỗi test 50x dưới khoảng 15 s ở local; ghi thời gian thật vào báo cáo task. Vượt ngân sách thì báo lại, không giảm số lần, không tách khỏi `check.sh` khi chưa có quyết định của chủ dự án (QT-3).
+  7. **Số lần lặp theo chế độ (quyết định G3 cho QT-3):** `bash scripts/check.sh` mặc định (cũng là lệnh hook Stop gọi) chạy **5 lần** mỗi cặp; **50 lần** chỉ ở CI và `bash scripts/check.sh --full`. `check.sh` đặt `CONCURRENCY_RUNS=5` hoặc `50` (T002); bộ chạy `race.ts` (T011b) chỉ nhận đúng hai giá trị này, giá trị khác thì test lỗi rõ ràng; không đặt biến (chạy `npm test` trực tiếp) thì dùng 50. Không có chế độ nào dưới 5 lần, không có cờ bỏ qua test đồng thời. Các ca thứ tự xác định (không lặp) chạy như nhau ở mọi chế độ. Ngân sách thời gian: **toàn bộ `check.sh` mặc định tối đa 2 phút** ở local; ở `--full` mỗi test 50x dưới khoảng 15 s. Ghi thời gian thật (cả hai chế độ) vào báo cáo task. Vượt ngân sách thì báo lại, không tự giảm thêm số lần.
   8. Móc là toàn cục trong tiến trình: móc nhận tên hàm và nhãn lời gọi (`callTag`) để chỉ áp cho đúng phía; `afterEach` gọi `testHooks.reset()`.
 - **Cô lập dữ liệu test (GT-8, bổ sung):** mỗi file integration một DB riêng; `service_audit` chỉ thêm nên test không giả định bảng nhật ký rỗng, chỉ đếm số mục **tăng thêm** theo `service_id`; cấu hình `lock_timeout` cho test truyền theo lời gọi (`ctx`), không sửa `process.env` giữa chừng (Vitest chạy nhiều file trong cùng worker theo thứ tự). E2E dùng một DB `e2e` migrate mới mỗi lần chạy và tên dữ liệu có hậu tố riêng cho từng spec để các spec không giẫm nhau.
 - **DoD-T (tiêu chí xong chung, áp cho mọi task, ghi lại ở từng task):**
@@ -106,12 +109,13 @@ Tổng: 44 task. S: 10, M: 34, L: 0. Task cần phép riêng: T001, T003.
 #### T002. Cấu hình công cụ: TypeScript, ESLint, Prettier, Vitest; cập nhật `scripts/check.sh`
 - **Mục tiêu:** có lệnh lint, typecheck, format, test chạy được; `scripts/check.sh` gọi đủ các lệnh; luật lint cấm `dangerouslySetInnerHTML`.
 - **Yêu cầu:** DoD "Lint và CI xanh"; POLICIES P5; TM-08 (cấm `dangerouslySetInnerHTML` bằng luật lint); NFR-003 (test chạy với `TZ=UTC` để không phụ thuộc múi giờ máy); ADR-0001 (TypeScript strict, Node 24).
-- **File chạm:** `tsconfig.json` (strict, path alias `@/` → `src/`), `eslint.config.mjs`, `.prettierrc.json`, `.prettierignore`, `vitest.config.ts` (hai project `unit` và `integration`; `env.TZ = 'UTC'`; project `integration` đặt `TEST_HOOKS=1`; Vitest tự đặt `NODE_ENV=test`), `package.json` (khối `scripts`: `lint`, `typecheck`, `format`, `test`, `test:unit`, `test:integration`; `engines.node >= 24`; `"type": "module"`), `scripts/check.sh` (thêm `npm run typecheck`, giữ `set -e`), `.gitignore` (thêm `.next/`, `test-results/`, `playwright-report/`), `tests/unit/tooling.test.ts`.
+- **File chạm:** `tsconfig.json` (strict, path alias `@/` → `src/`), `eslint.config.mjs`, `.prettierrc.json`, `.prettierignore`, `vitest.config.ts` (hai project `unit` và `integration`; `env.TZ = 'UTC'`; project `integration` đặt `TEST_HOOKS=1`; Vitest tự đặt `NODE_ENV=test`), `package.json` (khối `scripts`: `lint`, `typecheck`, `format`, `test`, `test:unit`, `test:integration`; `engines.node >= 24`; `"type": "module"`), `scripts/check.sh` (thêm `npm run typecheck`, giữ `set -e`; **thêm chế độ `--full`**: mặc định export `CONCURRENCY_RUNS=5`, `--full` export `CONCURRENCY_RUNS=50`; đối số lạ thì thoát mã khác 0 kèm hướng dẫn dùng; xem quy ước test đồng thời mục 7), `.gitignore` (thêm `.next/`, `test-results/`, `playwright-report/`), `tests/unit/tooling.test.ts`.
 - **Test cần viết (unit):**
   - `tests/unit/tooling.test.ts` › `TM-08 ESLint rejects dangerouslySetInnerHTML`: chạy ESLint API trên chuỗi TSX mẫu có `dangerouslySetInnerHTML`, kỳ vọng có lỗi; chuỗi không có thì không lỗi.
   - `tests/unit/tooling.test.ts` › `NFR-003 test runner runs in UTC`: `new Date(0).getTimezoneOffset() === 0`.
   - `tests/unit/tooling.test.ts` › `P5 npm test runs both unit and integration projects and passWithNoTests is off`: đọc `package.json`/`vitest.config.ts`, đỏ nếu `test` không gồm project `integration` hoặc nếu cấu hình cho phép "không có test vẫn xanh" (chống việc test integration lặng lẽ không chạy trong `check.sh`/CI).
-- **Tiêu chí xong:** DoD-T (check.sh chạy lint + typecheck + test và xanh); `npm run format` không đổi file nào sau khi chạy lần hai; docs: không cần (mục "Lệnh" của `CLAUDE.md` cập nhật ở T044).
+  - `tests/unit/tooling.test.ts` › `QT-3 check.sh sets CONCURRENCY_RUNS=5 by default and 50 with --full; unknown argument exits non-zero` (chạy `check.sh` ở chế độ in cấu hình rồi thoát, hoặc tách phần đọc đối số thành hàm shell kiểm được; không chạy toàn bộ check lồng nhau).
+- **Tiêu chí xong:** DoD-T (check.sh chạy lint + typecheck + test và xanh, cả mặc định lẫn `--full`); `npm run format` không đổi file nào sau khi chạy lần hai; docs: không cần (mục "Lệnh" của `CLAUDE.md` cập nhật ở T044).
 - **Phụ thuộc:** T001 · **Độ lớn/rủi ro:** M / thấp.
 
 ### B. CI
@@ -123,18 +127,20 @@ Tổng: 44 task. S: 10, M: 34, L: 0. Task cần phép riêng: T001, T003.
   - `actions/setup-node` dùng `node-version: 24`.
   - `services.postgres`: image chính thức `postgres:17`, biến khởi tạo với locale UTF-8 (`POSTGRES_INITDB_ARGS: --locale=C.UTF-8 --encoding=UTF8`, RP-3), healthcheck `pg_isready`, cổng 5432. Mật khẩu là giá trị chỉ dùng cho container CI dùng một lần, không phải secret thật.
   - `env` của job: `DATABASE_ADMIN_URL` trỏ tới service container (để globalSetup ở T004 tạo role, DB mẫu).
-  - Giữ `npm ci` và `bash scripts/check.sh`.
+  - Giữ `npm ci`; đổi bước check thành `bash scripts/check.sh --full` (test đồng thời 50 lần ở CI, quyết định G3 cho QT-3).
   - Thêm bước sau check: `npx playwright install --with-deps chromium`; `npm run test:smoke --if-present` (TH-1, script có từ T014); `npm run test:e2e --if-present` với `AUTH_DEV_STUB=1` (script có từ T035). `--if-present` nên CI xanh cả trước khi các script đó tồn tại.
   - Không thêm secret. Không đụng `deploy.yml`, `security.yml`.
 - **File chạm:** `.github/workflows/ci.yml`.
-- **Test cần viết:** không có test mới. Kiểm chứng: `pre-commit` `check-yaml` qua; khi chủ dự án push nhánh, job `ci` xanh và log có dòng service Postgres khỏe.
-- **Tiêu chí xong:** DoD-T; CI xanh sau khi chủ dự án push (agent không push); docs: ghi vào `docs/architecture.md` mục "Ràng buộc và quy ước" rằng CI có Postgres 17 (một dòng, làm ở T004 để task này chỉ chứa `ci.yml`).
+- **Test cần viết:** không có test mới (test `P5 ci.yml runs check.sh --full` thêm ở T014 cùng các ca tooling khác). Kiểm chứng: `pre-commit` `check-yaml` qua; job `ci` trên PR nháp xanh và log có dòng service Postgres khỏe.
+- **Sau task (GT-1):** push nhánh và mở **PR nháp** `feat/6-catalog` → `main` (liên kết #6, dùng mẫu PR). Không merge, không chuyển "ready for review" trước G4.
+- **Tiêu chí xong:** DoD-T; CI xanh trên PR nháp; docs: ghi vào `docs/architecture.md` mục "Ràng buộc và quy ước" rằng CI có Postgres 17 (một dòng, làm ở T004 để task này chỉ chứa `ci.yml`).
 - **Phụ thuộc:** T001, T002 · **Độ lớn/rủi ro:** S / TB (sai cấu hình làm CI đỏ; sửa trong cùng phạm vi được cho phép).
 
 ### C. Cơ sở dữ liệu
 
 #### T004. Hạ tầng DB cho local và test
 - **Mục tiêu:** chạy Postgres 17 local bằng Docker; kết nối Drizzle/postgres.js; công cụ chạy migration up/down; mỗi file test integration có DB sạch riêng.
+- **Tiền đề (kiểm trước khi bắt đầu):** máy local đã cài **Docker Desktop** (đang chạy, `docker compose version` chạy được) và **Node >= 24** (`node --version`). Thiếu một trong hai thì **dừng và báo chủ dự án**; không tự cài, không chuyển sang Postgres cài thẳng trên máy, không bỏ qua test integration.
 - **Yêu cầu:** ADR-0001 (PostgreSQL 17, Docker local); RP-3 (locale UTF-8); TM-15 (chuỗi kết nối qua biến môi trường); TM-24 (chuỗi kết nối migrator tách khỏi runtime); plan mục Rollback (migration có down script).
 - **File chạm:** `docker-compose.yml` (service `db`, image `postgres:17`, locale `C.UTF-8`, mật khẩu lấy từ biến môi trường), `.env.example` (thêm khóa không có giá trị thật: `DATABASE_URL`, `DATABASE_MIGRATOR_URL`, `DATABASE_ADMIN_URL`, `DB_LOCK_TIMEOUT_MS`, `AUTH_DEV_STUB`, `TEST_HOOKS`; nếu hook chặn sửa file này thì dừng và hỏi), `src/server/db/client.ts`, `src/server/db/config.ts` (đọc env, không in giá trị), `scripts/migrate.mjs` (áp các file `migrations/NNNN_*.up.sql`/`.down.sql` theo thứ tự, ghi bảng `schema_migrations`; GT-3, GT-4), `migrations/` (thư mục rỗng + README ngắn), `tests/integration/global-setup.ts` (dùng `DATABASE_ADMIN_URL`: tạo role, tạo DB mẫu, chạy migration), `tests/integration/helpers/db.ts` (`freshDb()`: `CREATE DATABASE ... TEMPLATE` cho từng file; kết nối dưới role runtime và role migrator), `package.json` (script `db:up`, `db:migrate`, `db:migrate:down`), `docs/architecture.md` (một dòng: CI và local có Postgres 17, DB test nhân bản từ mẫu).
 - **Test cần viết (integration):**
@@ -231,13 +237,23 @@ Tổng: 44 task. S: 10, M: 34, L: 0. Task cần phép riêng: T001, T003.
 - **Tiêu chí xong:** DoD-T; docs: không cần (module `src/server/test-hooks` đã có trong architecture).
 - **Phụ thuộc:** T002, T009 · **Độ lớn/rủi ro:** S / TB (an toàn production).
 
+#### T011b. Helper test: `race.ts`, `query-spy.ts` (tách từ T011 ở review G3; làm trước T011)
+- **Mục tiêu:** công cụ test dùng chung cho mọi test đồng thời (theo "Quy ước test đồng thời") và cho VC-4 "không mở giao dịch ghi". Chỉ code test, không code ứng dụng.
+- **Yêu cầu:** NFR-007 (1) (nền cho (b), (c1), (c2), (d)), quy ước test đồng thời mục 1-8, QT-3 (đọc `CONCURRENCY_RUNS`), VC-4 (nền cho `query-spy`), RP-2 (nền cho `rp02-lock-required`).
+- **File chạm:** `tests/integration/helpers/race.ts` (bộ chạy song song: hai client riêng `max: 1` + client quan sát, kiểm `pg_backend_pid()` khác nhau; barrier có thời hạn ở móc `afterResolveBeforeLock`; móc độ trễ ≤ 50 ms; `waitForLockWait(observer, timeoutMs)` đọc `pg_stat_activity`; `runs()` đọc `CONCURRENCY_RUNS`, chỉ nhận 5 hoặc 50, không đặt thì 50), `tests/integration/helpers/query-spy.ts` (client postgres.js tạo với tùy chọn `debug` để ghi lại mọi câu lệnh gửi đi; dùng cho VC-4 ở T013b), `tests/integration/helpers/race.test.ts`, `tests/integration/helpers/query-spy.test.ts`.
+- **Test cần viết (integration, self-test của helper; dùng SQL mẫu và móc của T010, không cần `tx.ts`):**
+  - `race helper self-test: two sides get distinct backend pids`; `barrier releases both sides together`; `fails with "side B never reached barrier" within its timeout when one side throws before the hook`; `waitForLockWait sees a session blocked by an external FOR UPDATE and times out with a clear error when nothing waits`.
+  - `QT-3 runs() returns 5 or 50 from CONCURRENCY_RUNS, 50 when unset, and throws on any other value (0, 1, 10, "abc")`.
+  - `query-spy self-test: records BEGIN and statements of a sample write; records nothing when no call is made`.
+- **Tiêu chí xong:** DoD-T; docs: không cần (helper test, không phải module ứng dụng).
+- **Phụ thuộc:** T004, T010 · **Độ lớn/rủi ro:** S / TB (helper sai thì mọi test đồng thời mất giá trị; self-test là chốt chặn).
+
 #### T011. Giao dịch có khóa, thử lại, khóa hàng mang version, "hôm nay"
 - **Mục tiêu:** helper duy nhất cho mọi giao dịch ghi theo ADR-0002 Q2, Q5.
 - **Yêu cầu:** NFR-007 (b), ADR-0002 Q2 (thứ tự khóa `location` → `service` tăng dần theo id → hàng con; `SET LOCAL lock_timeout` lấy từ `DB_LOCK_TIMEOUT_MS`, mặc định 3000 ms; `statement_timeout = 5s`; thử lại tối đa 2 lần khi `55P03`/`40P01`/`40001`, rồi 503 `BUSY`), QĐ-G2-1 (bước 5, 6, 9 của giao thức; khóa ra 0 hàng → 404), VC-11 (mức helper), NFR-003 (`todayVN(tx, now?)` = `(now AT TIME ZONE 'Asia/Ho_Chi_Minh')::date`, `now` chỉ truyền từ test qua `ctx`, không bao giờ từ input người dùng), RP-2, TM-07.
-- **File chạm:** `src/server/db/tx.ts` (`runWriteTx`, `withLocationLock(ctx, locationId, fn)`, `withServiceLock`, `lockServicesShared(ids)`), `src/server/db/version.ts` (`lockVersionRow(tx, table, id, column, expected)` → 404 / 409, có điểm gọi `skipVersionCheck`; `bumpVersion` với `WHERE id AND col = expected`, 0 hàng → 409), `src/server/db/today.ts`, `tests/integration/db/tx.test.ts`, `tests/unit/db/retry.test.ts`, `tests/integration/helpers/race.ts` (bộ chạy song song theo quy ước test đồng thời: hai client riêng, barrier có thời hạn, móc độ trễ, `waitForLockWait(observer, timeoutMs)` đọc `pg_stat_activity`), `tests/integration/helpers/query-spy.ts` (client postgres.js tạo với tùy chọn `debug` để ghi lại mọi câu lệnh gửi đi; dùng cho VC-4 ở T013). Điều kiện để test được: lớp dịch vụ nhận client DB qua `ctx` (hoặc nhà máy client thay được trong test), không dùng một client đơn lẻ cố định trong module.
+- **File chạm:** `src/server/db/tx.ts` (`runWriteTx`, `withLocationLock(ctx, locationId, fn)`, `withServiceLock`, `lockServicesShared(ids)`), `src/server/db/version.ts` (`lockVersionRow(tx, table, id, column, expected)` → 404 / 409, có điểm gọi `skipVersionCheck`; `bumpVersion` với `WHERE id AND col = expected`, 0 hàng → 409), `src/server/db/today.ts`, `tests/integration/db/tx.test.ts`, `tests/unit/db/retry.test.ts`. Helper test `race.ts`, `query-spy.ts` đã có từ T011b. Điều kiện để test được: lớp dịch vụ nhận client DB qua `ctx` (hoặc nhà máy client thay được trong test), không dùng một client đơn lẻ cố định trong module.
 - **Test cần viết (integration):**
   - `NFR-007 (b) deterministic serialization: T1 holds location lock, T2 blocks, T1 commits, T2 sees committed data` (hai kết nối, một thao tác mẫu ghi vào bảng thật). "T2 bị chặn" phải được **quan sát** bằng `waitForLockWait` (T2 có `wait_event_type = 'Lock'`) trước khi T1 commit, không suy ra từ thời gian chờ.
-  - `race helper self-test: barrier releases both sides together; fails with "side B never reached barrier" within its timeout when one side throws before the hook`; `query-spy self-test: records BEGIN and statements of a sample write; records nothing when no call is made`.
   - `VC-11 (helper) with DB_LOCK_TIMEOUT_MS=200 and an external FOR UPDATE: onTxAttempt counts 3, result BUSY, nothing written`. `lock_timeout` truyền qua `ctx` cho lời gọi này (xem "Cô lập dữ liệu test").
   - unit `retry.test.ts` › `ADR-0002 Q2 55P03, 40P01, 40001 are retryable; 23505, 23P01, 23503, 23514 and app errors are not retried (onTxAttempt = 1)`; `BUSY message is "Hệ thống đang bận, vui lòng thử lại"`.
   - `ADR-0002 Q2 a real 40P01 deadlock (two connections locking two rows in opposite order, test-only SQL inside runWriteTx) is retried and the retry succeeds`.
@@ -245,7 +261,7 @@ Tổng: 44 task. S: 10, M: 34, L: 0. Task cần phép riêng: T001, T003.
   - `ADR-0002 Q2 lockServicesShared locks in ascending id order` (kiểm qua `pg_locks` hoặc thứ tự gọi).
   - `NFR-003 (2) todayVN at 2026-12-09T23:30Z is 2026-12-10`.
 - **Tiêu chí xong:** DoD-T; docs: không cần (helper đã mô tả trong architecture); nếu tên hàm khác plan thì cập nhật architecture.
-- **Phụ thuộc:** T004, T009, T010 · **Độ lớn/rủi ro:** M / cao (mọi đường ghi dựa vào đây). Ghi chú review kiểm thử: hai helper test (`race.ts`, `query-spy.ts`) đưa vào đây vì cùng phụ thuộc tầng giao dịch; task vẫn M nhưng ở cận trên. Nếu khi cài thấy vượt M thì tách helper test ra một task S ngay sau T011 (giữ ID T011 cho code giao dịch), báo lại trước khi làm.
+- **Phụ thuộc:** T004, T009, T010, T011b · **Độ lớn/rủi ro:** M / cao (mọi đường ghi dựa vào đây).
 
 #### T012. Xác thực giả và kiểm quyền
 - **Mục tiêu:** giao diện `Actor` với F2; bản giả `getActor()`; `authorize()` theo ma trận D1, mặc định từ chối; trình tự tìm thực thể → 404 → kiểm quyền → 403.
@@ -258,19 +274,29 @@ Tổng: 44 task. S: 10, M: 34, L: 0. Task cần phép riêng: T001, T003.
 - **Tiêu chí xong:** DoD-T; docs: không cần (module `src/server/auth` đã có); nếu thêm thuật ngữ "Actor" chưa có trong glossary thì thêm.
 - **Phụ thuộc:** T009, T010 · **Độ lớn/rủi ro:** M / cao (TM-03).
 
-#### T013. Danh mục hàm ghi và khung test tham số hóa
-- **Mục tiêu:** mọi hàm ghi khai báo qua `defineWriteOp({ name, action, versionUnit, kind })`; barrel `src/server/catalog/index.ts`; khung test chạy theo bảng cho VC-3, VC-4, VC-13, FR-016, VC-14; truy vấn kiểm bất biến dùng sau test đồng thời.
-- **Yêu cầu:** VC-3, VC-4, VC-13 (b), VC-14 (khung), FR-016 (1)-(4) (mức integration), NFR-002, QĐ-G2-1, QĐ-G2-2, RP-2, RP-10, TM-03, TM-30.
-- **File chạm:** `src/server/catalog/define-op.ts`, `src/server/catalog/index.ts` (chưa có hàm; có `READ_OPS` allowlist rỗng và `CREATE_OPS = ['createLocation','createService','createBarber']`), `tests/integration/write-ops/cases.ts` (kiểu dòng: `setup(db)`, `call(actor, input)`, `validInput`, `noOpInput?`, `lockTarget?(db)`, `snapshot(db)` gồm version, hàng con, số mục nhật ký, `updated_at`), `tests/integration/write-ops/rp02-lock-required.test.ts`, `tests/integration/write-ops/read-cases.ts`, `tests/integration/write-ops/vc03-stale-version.test.ts`, `vc04-version-required.test.ts`, `vc13-no-op.test.ts`, `fr016-permissions.test.ts`, `vc14-registry.test.ts`, `tests/integration/helpers/invariants.ts` (không ca nào ngoài giờ mở cửa; không thợ thuộc cơ sở đã xóa; không gán dịch vụ đang ngừng được tạo sau khi ngừng; ngoại lệ luôn có ≥1 ca).
-- **Test cần viết (integration, chạy theo bảng; ở task này bảng còn rỗng nên dùng một hàm giả trong test để chứng minh khung chạy đúng):**
+#### T013. Danh mục hàm ghi, kiểu dòng `cases.ts`, bất biến, `rp02-lock-required`
+- **Mục tiêu:** mọi hàm ghi khai báo qua `defineWriteOp({ name, action, versionUnit, kind })`; barrel `src/server/catalog/index.ts`; kiểu dòng của bảng tham số `cases.ts`; truy vấn kiểm bất biến dùng sau test đồng thời; test liên tục RP-2 `rp02-lock-required`. Các file test tham số hóa VC-3/VC-4/VC-13/FR-016/VC-14 tách sang T013b (review G3).
+- **Yêu cầu:** NFR-007 (1) / RP-2 (`rp02-lock-required`), VC-14 (nền: `defineWriteOp`, `READ_OPS`, `CREATE_OPS`), QĐ-G2-1 (`versionUnit`), TM-30.
+- **File chạm:** `src/server/catalog/define-op.ts`, `src/server/catalog/index.ts` (chưa có hàm; có `READ_OPS` allowlist rỗng và `CREATE_OPS = ['createLocation','createService','createBarber']`), `tests/integration/write-ops/cases.ts` (kiểu dòng: `setup(db)`, `call(actor, input)`, `validInput`, `noOpInput?`, `lockTarget?(db)`, `snapshot(db)` gồm version, hàng con, số mục nhật ký, `updated_at`), `tests/integration/write-ops/rp02-lock-required.test.ts`, `tests/integration/helpers/invariants.ts` (không ca nào ngoài giờ mở cửa; không thợ thuộc cơ sở đã xóa; không gán dịch vụ đang ngừng được tạo sau khi ngừng; ngoại lệ luôn có ≥1 ca), `tests/unit/catalog/define-op.test.ts`, `tests/integration/helpers/invariants.test.ts`.
+- **Test cần viết (ở task này bảng còn rỗng nên dùng một hàm giả trong test để chứng minh khung chạy đúng):**
+  - unit `define-op.test.ts` › `defineWriteOp records name, action, versionUnit, kind and rejects duplicate names`.
+  - integration `invariants.test.ts` › mỗi truy vấn bất biến: dữ liệu sạch → rỗng; dữ liệu vi phạm chèn bằng SQL (tắt ràng buộc liên quan nếu cần, chỉ trong test) → báo đúng hàng vi phạm.
+  - `rp02-lock-required.test.ts` › với mỗi dòng có `lockTarget` (hàng `location` của cơ sở đích, hoặc hàng `service` với hàm dịch vụ): client ngoài giữ `SELECT ... FOR UPDATE` trên hàng đó; gọi hàm với input hợp lệ; `waitForLockWait` thấy lời gọi đang chờ khóa; nhả khóa thì lời gọi thành công. Đỏ nếu lời gọi hoàn tất mà không chờ (RP-2: đường ghi quên `withLocationLock`/`withServiceLock`). Chỉ `createLocation` (không có hàng để khóa) được miễn, theo danh sách miễn cố định trong test (danh sách xuất ra để `vc14-registry` ở T013b đối chiếu). Ca đối chứng với hàm giả: bản có khóa thì xanh, bản quên khóa thì test phát hiện. Test này chạy liên tục cho mọi hàm, bổ sung cho bằng chứng thủ công một lần ở T034.
+- **Tiêu chí xong:** DoD-T; docs: thêm thuật ngữ "danh mục hàm ghi (`defineWriteOp`)" vào `docs/glossary.md` nếu chưa có.
+- **Phụ thuộc:** T011, T012 · **Độ lớn/rủi ro:** M / TB (thiết kế bảng ảnh hưởng mọi task chức năng).
+
+#### T013b. Các file test tham số hóa VC-3, VC-4, VC-13, FR-016, VC-14 (tách từ T013 ở review G3)
+- **Mục tiêu:** khung test chạy theo bảng `cases.ts`/`read-cases.ts` để mỗi hàm mới ở nhóm E/F tự được kiểm VC-3, VC-4, VC-13, FR-016, VC-14 khi thêm dòng.
+- **Yêu cầu:** VC-3, VC-4, VC-13 (b), VC-14 (khung), FR-016 (1)-(4) (mức integration), NFR-002, QĐ-G2-1, QĐ-G2-2, RP-10, TM-03.
+- **File chạm:** `tests/integration/write-ops/read-cases.ts`, `tests/integration/write-ops/vc03-stale-version.test.ts`, `vc04-version-required.test.ts`, `vc13-no-op.test.ts`, `fr016-permissions.test.ts`, `vc14-registry.test.ts`.
+- **Test cần viết (integration, chạy theo bảng; bảng còn rỗng nên dùng hàm giả như T013):**
   - `vc03-stale-version.test.ts` › với mỗi dòng có `versionUnit`, DB `version = 5`: gửi 1, 6, 2147483647 → 409, snapshot không đổi.
-  - `vc04-version-required.test.ts` › với mỗi dòng có `versionUnit`: 8 giá trị sai của VC-4 → 400 `VERSION_REQUIRED`, snapshot không đổi (version, hàng con, số mục nhật ký, `updated_at`). "Không mở giao dịch ghi" kiểm bằng **hai lớp**: (1) `query-spy` (T011) ghi **0 câu lệnh** trên client của lời gọi (không `BEGIN`, không `SELECT ... FOR UPDATE`, không truy vấn tìm thực thể), vì bước 2 phải chạy trước bước 3; (2) `onTxAttempt` = 0. **Ca đối chứng bắt buộc** trong cùng file: cùng hàm với `validInput` thì `query-spy` thấy ≥ 1 `BEGIN` và `onTxAttempt` ≥ 1 (chứng minh bộ đếm không rỗng vô điều kiện). Lý do: `onTxAttempt` chỉ đếm khi đường đi qua `runWriteTx`, nên một hàm lỡ mở giao dịch bằng cách khác hoặc truy vấn DB trước khi validate vẫn cho 0; `query-spy` thì bắt được. Không dùng `pg_stat_database.xact_*` hay bộ đếm xid (`pg_current_snapshot`): số liệu thống kê được đẩy trễ và xid là chung cả cụm, các file test chạy song song ở DB khác sẽ làm test chập chờn. Khi F2 thay `getActor` bằng bản đọc session từ DB, đổi điều kiện (1) thành "không có `BEGIN` và không câu lệnh nào chạm bảng danh mục".
-  - `rp02-lock-required.test.ts` › với mỗi dòng có `lockTarget` (hàng `location` của cơ sở đích, hoặc hàng `service` với hàm dịch vụ): client ngoài giữ `SELECT ... FOR UPDATE` trên hàng đó; gọi hàm với input hợp lệ; `waitForLockWait` thấy lời gọi đang chờ khóa; nhả khóa thì lời gọi thành công. Đỏ nếu lời gọi hoàn tất mà không chờ (RP-2: đường ghi quên `withLocationLock`/`withServiceLock`). Chỉ `createLocation` (không có hàng để khóa) được miễn, theo danh sách miễn cố định trong test. Test này chạy liên tục cho mọi hàm, bổ sung cho bằng chứng thủ công một lần ở T034.
+  - `vc04-version-required.test.ts` › với mỗi dòng có `versionUnit`: 8 giá trị sai của VC-4 → 400 `VERSION_REQUIRED`, snapshot không đổi (version, hàng con, số mục nhật ký, `updated_at`). "Không mở giao dịch ghi" kiểm bằng **hai lớp**: (1) `query-spy` (T011b) ghi **0 câu lệnh** trên client của lời gọi (không `BEGIN`, không `SELECT ... FOR UPDATE`, không truy vấn tìm thực thể), vì bước 2 phải chạy trước bước 3; (2) `onTxAttempt` = 0. **Ca đối chứng bắt buộc** trong cùng file: cùng hàm với `validInput` thì `query-spy` thấy ≥ 1 `BEGIN` và `onTxAttempt` ≥ 1 (chứng minh bộ đếm không rỗng vô điều kiện). Lý do: `onTxAttempt` chỉ đếm khi đường đi qua `runWriteTx`, nên một hàm lỡ mở giao dịch bằng cách khác hoặc truy vấn DB trước khi validate vẫn cho 0; `query-spy` thì bắt được. Không dùng `pg_stat_database.xact_*` hay bộ đếm xid (`pg_current_snapshot`): số liệu thống kê được đẩy trễ và xid là chung cả cụm, các file test chạy song song ở DB khác sẽ làm test chập chờn. Khi F2 thay `getActor` bằng bản đọc session từ DB, đổi điều kiện (1) thành "không có `BEGIN` và không câu lệnh nào chạm bảng danh mục".
   - `vc13-no-op.test.ts` › với mỗi dòng có `noOpInput`: `ok`, `newVersion` = hiện tại, snapshot không đổi (version, nhật ký, `updated_at`); cùng input với version cũ → 409 (VC-13 (d) tổng quát).
   - `fr016-permissions.test.ts` › với mỗi dòng của `cases.ts` **và** `read-cases.ts` × {owner, manager mình, manager khác, null}: kết quả khớp `authorize` và ma trận D1 (kỳ vọng lấy từ một bảng D1 viết tay trong test, không gọi lại `authorize` để tránh test tự xác nhận chính nó); null → 401 `UNAUTHENTICATED` (FR-016 (3)); khi bị từ chối thì dữ liệu cơ sở khác không đổi (FR-016 (1), NFR-002); id không tồn tại → 404 trước 403 (QĐ-G2-2), kể cả với manager cơ sở khác.
-  - `vc14-registry.test.ts` › đỏ nếu: hàm xuất ra không thuộc `READ_OPS` và không khai báo qua `defineWriteOp`; hàm có `versionUnit` không có dòng trong `cases.ts`; hàm sửa không có `noOpInput`; hàm `versionUnit = null` không thuộc `CREATE_OPS`; hàm đọc không có dòng trong `read-cases.ts`; dòng ghi không có `lockTarget` mà không thuộc danh sách miễn của `rp02-lock-required`.
-- **Tiêu chí xong:** DoD-T; docs: thêm thuật ngữ "danh mục hàm ghi (`defineWriteOp`)" vào `docs/glossary.md` nếu chưa có.
-- **Phụ thuộc:** T011, T012 · **Độ lớn/rủi ro:** M / TB (thiết kế bảng ảnh hưởng mọi task chức năng). Ghi chú review kiểm thử: thêm `rp02-lock-required.test.ts` và trường `lockTarget` cho dòng `cases.ts`; vẫn M vì dùng lại helper của T011. Nếu vượt M, đề xuất tách thành T013 (define-op, barrel, VC-14) và một task S kế tiếp cho các file test tham số hóa; báo lại trước khi tách.
+  - `vc14-registry.test.ts` › đỏ nếu: hàm xuất ra không thuộc `READ_OPS` và không khai báo qua `defineWriteOp`; hàm có `versionUnit` không có dòng trong `cases.ts`; hàm sửa không có `noOpInput`; hàm `versionUnit = null` không thuộc `CREATE_OPS`; hàm đọc không có dòng trong `read-cases.ts`; dòng ghi không có `lockTarget` mà không thuộc danh sách miễn của `rp02-lock-required` (T013).
+- **Tiêu chí xong:** DoD-T; docs: không cần (thuật ngữ đã thêm ở T013).
+- **Phụ thuộc:** T013 · **Độ lớn/rủi ro:** M / TB (năm file test là chốt chặn cho mọi hàm ghi của nhóm E/F).
 
 #### T014. Khung Next.js và chặn khởi động ở production (smoke TH-1)
 - **Mục tiêu:** app Next.js tối thiểu chạy được; `instrumentation.ts` gọi `assertSafeRuntimeConfig` trước khi nhận yêu cầu; smoke test bản build production.
@@ -278,7 +304,8 @@ Tổng: 44 task. S: 10, M: 34, L: 0. Task cần phép riêng: T001, T003.
 - **File chạm:** `next.config.ts`, `src/instrumentation.ts`, `src/app/layout.tsx`, `src/app/(public)/page.tsx` (trang chủ giữ chỗ, không hiện dữ liệu danh mục, GT-7), `src/app/(admin)/admin/layout.tsx` (giữ chỗ), `package.json` (script `dev`, `build`, `start`, `test:smoke`), `tests/smoke/th1-prod-start.mjs`, `tests/unit/instrumentation.test.ts`.
 - **Test cần viết:**
   - unit `instrumentation.test.ts` › `TH-1 register() exits non-zero when NODE_ENV=production and TEST_HOOKS declared` (giả lập `process.exit`); `register() passes with NODE_ENV=production and no flags`.
-  - unit `tests/unit/tooling.test.ts` (bổ sung) › `P5 package.json defines test:smoke` (bước CI ở T003 dùng `--if-present`; nếu script bị đổi tên/xóa thì CI lặng lẽ bỏ qua smoke, test này chặn việc đó).  - smoke `th1-prod-start.mjs` (chạy bằng `npm run test:smoke`: `next build` rồi `next start` với `TEST_HOOKS=1`) › `TH-1 production process exits with non-zero code before listening`; và `AUTH_DEV_STUB=1` cũng thoát. Chạy ở CI (bước có từ T003) và chạy tay ở local trước G4; không đưa vào `check.sh` vì cần build (GT-5).
+  - unit `tests/unit/tooling.test.ts` (bổ sung) › `P5 package.json defines test:smoke` (bước CI ở T003 dùng `--if-present`; nếu script bị đổi tên/xóa thì CI lặng lẽ bỏ qua smoke, test này chặn việc đó); `QT-3 .github/workflows/ci.yml runs "bash scripts/check.sh --full"` (chỉ đọc file, để CI không lặng lẽ chạy 5 lần).
+  - smoke `th1-prod-start.mjs` (chạy bằng `npm run test:smoke`: `next build` rồi `next start` với `TEST_HOOKS=1`) › `TH-1 production process exits with non-zero code before listening`; và `AUTH_DEV_STUB=1` cũng thoát. Chạy ở CI (bước có từ T003) và chạy tay ở local trước G4; không đưa vào `check.sh` vì cần build (GT-5).
 - **Tiêu chí xong:** DoD-T; `npm run build` thành công; `npm run test:smoke` xanh local; docs: không cần (luồng đã có trong plan/architecture).
 - **Phụ thuộc:** T003, T010 · **Độ lớn/rủi ro:** S / TB.
 
@@ -291,7 +318,7 @@ Mỗi task trong nhóm này: hàm ở `src/server/catalog/<area>.ts`, khai báo 
 - **File chạm:** `src/server/catalog/locations.ts`, `src/server/catalog/schemas/location.ts`, `src/server/catalog/index.ts`, `tests/integration/write-ops/cases.ts`, `tests/integration/write-ops/read-cases.ts`, `tests/integration/catalog/locations.test.ts`.
 - **Test cần viết (integration):** `FR-001 (1) creates active location listed for owner`; `FR-001 (2) rejects " cơ sở quận 1 " when "Cơ sở Quận 1" exists, count unchanged` (kèm biến thể NFD và "Đ"/"đ"); `FR-001 (3) missing name/address/phone → VALIDATION_ERROR naming the field`; `FR-001 (4)(5) phone accepted/rejected`; `FR-001 (6) phone change visible on next read (NFR-004)`; `FR-001 (7) rename to existing name rejected, old name kept`; `FR-016 (2) manager cannot create/update location`; `manager lists only own location`; `GA-2 name of 100 chars accepted, 101 rejected` (biên); `FR-001 (3) whitespace-only name/address → VALIDATION_ERROR` (biên); `zod strict: unknown key (vd. "active") rejected, DB unchanged` (NFR-002); dòng `cases.ts` cho `createLocation` (không version) và `updateLocation` (`location.version`, `noOpInput` có khoảng trắng và NFD).
 - **Tiêu chí xong:** DoD-T; docs: không cần.
-- **Phụ thuộc:** T008, T013 · **Độ lớn/rủi ro:** M / thấp.
+- **Phụ thuộc:** T008, T013b · **Độ lớn/rủi ro:** M / thấp.
 
 #### T016. Cơ sở: ngừng, kích hoạt lại, xóa
 - **Mục tiêu:** `setLocationActive`, `deleteLocation`.
@@ -309,7 +336,7 @@ Mỗi task trong nhóm này: hàm ở `src/server/catalog/<area>.ts`, khai báo 
   - unit `service.test.ts` › `FR-002 (3) accepts 30 and 240`; `FR-002 (4) rejects 0, 15, 45, 270, -30, 60.5, empty with duration message`; `FR-002 (6) rejects price 0, -1, 100000.5, "abc", "từ 200000", empty`; `GA-4 rejects 2147483648`.
   - integration `services.test.ts` › `FR-002 (1) create "Cắt tóc nam" 30 phút 100000`; `FR-002 (2) duplicate "cắt tóc nam" rejected`; `FR-002 (7) price change visible on next read`; `FR-003 (1) price change writes exactly one entry with actor, time, field "Giá", 100000 → 120000`; `FR-003 create writes a 'create' entry`; `VC-2 second stale update → 409, price 120000, exactly one new audit entry`; `VC-12 two updates chained by newVersion → version +2, two audit entries`; `VC-13 (a) same values with spaces/NFD name and empty description vs NULL → no-op, no audit`; `VC-13 (c) case-only rename is a change with audit`; `VC-13 (d) no-op with stale version → 409`; `G-11 manager can list all services`; `FR-016 (2) manager cannot create/update service or change price`.
 - **Tiêu chí xong:** DoD-T; docs: không cần.
-- **Phụ thuộc:** T007, T013 · **Độ lớn/rủi ro:** M / TB.
+- **Phụ thuộc:** T007, T013b · **Độ lớn/rủi ro:** M / TB.
 
 #### T018. Dịch vụ: ngừng, kích hoạt lại, xóa, xem nhật ký
 - **Mục tiêu:** `setServiceActive`, `deleteService` (ghi nhật ký `deactivate`/`reactivate`/`delete`), `listServiceAudit` (chỉ owner).
@@ -383,12 +410,12 @@ Mỗi task trong nhóm này: hàm ở `src/server/catalog/<area>.ts`, khai báo 
 - **Test cần viết (integration, `TEST_HOOKS=1`, mọi ca 50x theo "Quy ước test đồng thời"):**
   - `NFR-007 (b) concrete: T1 holds lock in setOpeningHours (hook betweenCheckAndWrite), T2 saveTemplateDay observed waiting on lock (waitForLockWait), T1 commits, T2 sees new hours and is rejected (D5)`.
   - `NFR-007 (1)(c1) 50x Promise.all saveTemplateDay [09:00-12:00] vs [11:00-14:00] same version → never both saved; loser 409 VERSION_CONFLICT or RULE_VIOLATION`; tập ca cuối bằng đúng danh sách của phía thắng.
-  - `NFR-007 (c2) 50x with skipVersionCheck + delay betweenDeleteAndInsert, [09:00-12:00] vs [13:00-15:00] → final set equals exactly one list, never the mix`. **Điều kiện để (c2) có giá trị chứng minh khóa cơ sở** (review kiểm thử): khi `skipVersionCheck` bật, đường đi không được còn khóa nào khác tuần tự hóa hai lời gọi cùng thợ. Theo giao thức, bước 6 khóa hàng `barber FOR UPDATE` và bước 9 `UPDATE barber SET schedule_version = ...` chạy **trước** khi ghi hàng con; cả hai đều khóa hàng `barber` và tự tuần tự hóa hai lời gọi, nên (c2) sẽ xanh **kể cả khi bỏ `withLocationLock`**. Vì vậy `skipVersionCheck` phải bỏ cả bước 6 (khóa và so version) lẫn lệnh tăng version ở bước 9 của đơn vị đó (xem Câu hỏi mở QT-4). Test có một ca tự kiểm điều kiện này: `(c2) precondition: with skipVersionCheck on, saveTemplateDay takes no row lock on barber` (client ngoài giữ `barber FOR UPDATE`, lời gọi không chờ trên hàng đó).
+  - `NFR-007 (c2) 50x with skipVersionCheck + delay betweenDeleteAndInsert, [09:00-12:00] vs [13:00-15:00] → final set equals exactly one list, never the mix`. **Điều kiện để (c2) có giá trị chứng minh khóa cơ sở** (review kiểm thử): khi `skipVersionCheck` bật, đường đi không được còn khóa nào khác tuần tự hóa hai lời gọi cùng thợ. Theo giao thức, bước 6 khóa hàng `barber FOR UPDATE` và bước 9 `UPDATE barber SET schedule_version = ...` chạy **trước** khi ghi hàng con; cả hai đều khóa hàng `barber` và tự tuần tự hóa hai lời gọi, nên (c2) sẽ xanh **kể cả khi bỏ `withLocationLock`**. **Phạm vi móc theo quyết định G3 (QT-4):** `skipVersionCheck` **chỉ** bỏ phép so version và khóa hàng `barber` của đơn vị version đó; khóa hàng `barber` gồm `FOR UPDATE` ở bước 6 và khóa hàng ngầm của lệnh `UPDATE barber SET schedule_version` ở bước 9, nên khi móc bật thì bỏ luôn lệnh tăng version này (tăng version cũng là lấy khóa hàng `barber`). Móc **không được đụng `withLocationLock`**: khóa cơ sở, giao dịch, thứ tự bước và các móc khác giữ nguyên. Móc vẫn nằm sau TH-1: chỉ có tác dụng khi `NODE_ENV=test` và `TEST_HOOKS=1`, và `assertSafeRuntimeConfig` chặn ở production. Test có các ca tự kiểm: `(c2) precondition: with skipVersionCheck on, saveTemplateDay takes no row lock on barber` (client ngoài giữ `barber FOR UPDATE`, lời gọi không chờ trên hàng đó); `(c2) precondition: with skipVersionCheck on, saveTemplateDay still waits on the location lock` (client ngoài giữ `location FOR UPDATE`, `waitForLockWait` thấy lời gọi chờ); `TH-1 skipVersionCheck has no effect without TEST_HOOKS=1` (version vẫn được so và tăng).
   - `VC-5 (c) 50x same version, non-overlapping lists, version check on → one ok, one 409, version +1, no mix`.
   - `VC-8 (3) correct version but shift outside opening hours → 409 RULE_VIOLATION, version unchanged`.
   - `VC-9 deterministic both orders`: (i) `setOpeningHours(Mon 09:00-20:00)` dừng ở `betweenCheckAndWrite`, `saveTemplateDay(T, Mon, [08:00-12:00])` được quan sát đang chờ khóa, nhả → giờ mở cửa ok, lưu ca 409 `RULE_VIOLATION` loại D5 (thông báo nêu "09:00-20:00"); (ii) ngược lại → lưu ca ok, đổi giờ 409 `RULE_VIOLATION` loại D19 liệt kê "T, Thứ Hai, 08:00-12:00". Hai ca này bảo đảm cả hai nhánh thông báo được kiểm.
   - `VC-9 50x setOpeningHours(Mon 09:00-20:00) vs saveTemplateDay(T, Mon, [08:00-12:00]) with correct versions → exactly one ok; loser gets RULE_VIOLATION of the right kind (D5 or D19 listing "T, Thứ Hai, 08:00-12:00"); invariant clean after each run`. Barrier ở `afterResolveBeforeLock` và độ trễ ở `betweenCheckAndWrite` là bắt buộc: không có chúng thì cửa sổ race quá hẹp, bỏ khóa test vẫn có thể xanh. Ghi phân bố thắng/thua vào báo cáo task (không assert phân bố).
-- **Tiêu chí xong:** DoD-T; mỗi test 50 lần chạy dưới khoảng 15 giây ở local (nếu chậm hơn, báo lại thay vì giảm số lần); ghi thời gian thật của từng test vào báo cáo task; docs: không cần.
+- **Tiêu chí xong:** DoD-T; ở `check.sh --full` mỗi test 50 lần chạy dưới khoảng 15 giây ở local, và toàn bộ `check.sh` mặc định (5 lần) vẫn trong 2 phút (nếu chậm hơn, báo lại thay vì giảm số lần); ghi thời gian thật của từng test ở cả hai chế độ vào báo cáo task; docs: không cần.
 - **Phụ thuộc:** T024 · **Độ lớn/rủi ro:** M / TB (test song song dễ chập chờn: không dùng `sleep` cố định ngoài móc).
 
 #### T026. Ngoại lệ ca
@@ -458,15 +485,17 @@ Mỗi task trong nhóm này: hàm ở `src/server/catalog/<area>.ts`, khai báo 
 - **Phụ thuộc:** T031, T032 · **Độ lớn/rủi ro:** S / thấp.
 
 #### T034. Bằng chứng "bỏ khóa thì test đỏ"
-- **Mục tiêu:** chứng minh thủ công một lần rằng tạm bỏ `withLocationLock` thì NFR-007 (c2) và VC-9 đỏ (trạng thái trộn / ca ngoài giờ mở cửa). Thay đổi bỏ khóa chỉ làm trên nhánh cục bộ tạm, **không commit**; xóa nhánh tạm sau khi chạy.
+- **Mục tiêu:** chứng minh thủ công một lần rằng tạm bỏ `withLocationLock` thì NFR-007 (c2) và VC-9 đỏ (trạng thái trộn / ca ngoài giờ mở cửa). Thay đổi bỏ khóa **sửa trực tiếp trong working tree** của `feat/6-catalog`, **không tạo nhánh, không commit, không stash** phần bỏ khóa; khôi phục bằng `git checkout -- <file>` (quyết định G3).
 - **Yêu cầu:** NFR-007 (c2), (d), VC-9, ADR-0002 "Kiểm thử bắt buộc (d)", RP-2.
 - **Cách làm cho bằng chứng đủ chặt (review kiểm thử):**
+  - **Trước khi sửa:** `git status` phải sạch (không có thay đổi chưa commit), để `git checkout -- <file>` chỉ bỏ đúng phần bỏ khóa và không làm mất việc khác. Ghi SHA của `HEAD`. Không sạch thì dừng và báo.
   - "Bỏ khóa" nghĩa là đổi đúng một chỗ: câu `SELECT ... FROM location ... FOR UPDATE` trong `withLocationLock` thành `SELECT` không khóa, **giữ nguyên** giao dịch, thứ tự bước và mọi móc. Không xóa cả helper (xóa cả helper làm hỏng giao dịch, test đỏ vì lý do khác, không chứng minh gì).
   - Chạy trước trên đúng commit gốc: (c2), VC-9 (50x và hai ca xác định), `rp02-lock-required` xanh. Sau khi bỏ khóa: kỳ vọng VC-9 đỏ (ca ngoài giờ mở cửa hoặc cả hai cùng ok), (c2) đỏ (trạng thái trộn), `rp02-lock-required` đỏ cho mọi hàm dùng `withLocationLock`. Ghi số lần đỏ / 50 cho từng test.
   - Nếu (c2) **vẫn xanh** khi đã bỏ khóa: đó là dấu hiệu còn khóa khác tuần tự hóa (hàng `barber` ở bước 6/9, xem T025 và QT-4), tức (c2) chưa chứng minh được khóa cơ sở. Ghi vào báo cáo là **phát hiện**, không ghi là đạt; báo lại trước khi sửa.
   - Đối chứng thứ hai (độ nhạy của test): bỏ barrier/độ trễ trong khi vẫn bỏ khóa, ghi số lần đỏ / 50, để thấy vai trò của barrier (giải thích vì sao barrier là bắt buộc).
-  - Khôi phục bằng `git checkout`/xóa nhánh tạm; chạy lại `bash scripts/check.sh` xanh; ghi SHA trước/sau và `git status` sạch.
-- **File chạm:** `docs/reports/6-catalog/lock-removal-evidence.md` (lệnh đã chạy, commit gốc, đoạn diff tạm đã áp, số lần đỏ / 50 cho (c2), VC-9 và kết quả `rp02-lock-required`, ví dụ trạng thái trộn, kết quả đối chứng không barrier, xác nhận đã khôi phục và test xanh lại).
+  - Chạy các test bỏ khóa bằng `CONCURRENCY_RUNS=50` (tương đương `--full`) để số lần đỏ / 50 có nghĩa.
+  - Lưu `git diff` của phần bỏ khóa vào báo cáo **trước** khi khôi phục. Khôi phục bằng `git checkout -- src/server/db/tx.ts` (đúng file đã sửa); kiểm `git status` sạch và `git diff` rỗng; `HEAD` vẫn là SHA đã ghi; chạy lại `bash scripts/check.sh` xanh.
+- **File chạm:** `docs/reports/6-catalog/lock-removal-evidence.md` (lệnh đã chạy, commit gốc, đoạn diff tạm đã áp (chỉ dán vào báo cáo, không commit vào code), số lần đỏ / 50 cho (c2), VC-9 và kết quả `rp02-lock-required`, ví dụ trạng thái trộn, kết quả đối chứng không barrier, xác nhận đã khôi phục và test xanh lại).
 - **Test cần viết:** không viết test mới; chạy `tests/integration/concurrency/template.test.ts`, `exceptions.test.ts` và `tests/integration/write-ops/rp02-lock-required.test.ts` trong hai trạng thái có khóa / không khóa. Phần chứng minh liên tục (mỗi lần chạy `check.sh`) do `rp02-lock-required` (T013) đảm nhận; T034 chỉ là bằng chứng một lần rằng các test đồng thời nhạy với việc mất khóa.
 - **Tiêu chí xong:** DoD-T (check.sh xanh trên `feat/6-catalog` sau khi quay lại); báo cáo có số liệu cụ thể; docs: báo cáo ở `docs/reports/6-catalog/`.
 - **Phụ thuộc:** T025, T026 · **Độ lớn/rủi ro:** S / thấp.
@@ -547,16 +576,17 @@ Mỗi màn hình: Server Actions mỏng (parse, gọi lớp dịch vụ, `revali
   - `FR-016 (3) owner opens a form, context.clearCookies(), submits → "Vui lòng đăng nhập", DB unchanged`.
   - `FR-004 (3) page.evaluate appends <input name="locationId" value=B2> to the rename form, submits → validation error, barber still in B1`.
   - `QĐ-G2-1 hidden expectedVersion removed from the form → "Thiếu thông tin phiên bản dữ liệu, vui lòng tải lại trang", DB unchanged`.
-  - Phạm vi bằng chứng NFR-002 "gửi thẳng tới máy chủ": tuyến chính là integration gọi thẳng lớp dịch vụ (T013, T033) và integration gọi thẳng hàm Server Action (`admin-actions.test.ts`, T035); các ca e2e trên chỉ chứng minh đường HTTP thật cũng chặn, không thay hai lớp kia.
+  - Phạm vi bằng chứng NFR-002 "gửi thẳng tới máy chủ": tuyến chính là integration gọi thẳng lớp dịch vụ (T013b, T033) và integration gọi thẳng hàm Server Action (`admin-actions.test.ts`, T035); các ca e2e trên chỉ chứng minh đường HTTP thật cũng chặn, không thay hai lớp kia.
 - **Tiêu chí xong:** DoD-T; `npm run test:e2e` xanh; docs: không cần.
 - **Phụ thuộc:** T041 · **Độ lớn/rủi ro:** M / thấp-TB (đã bỏ phần phát lại request thô; còn phụ thuộc quy ước hidden input ở T035).
 
 #### T043. Đo NFR-005
 - **Mục tiêu:** sinh dữ liệu mẫu theo A1 (3 cơ sở, 4 thợ/cơ sở, mỗi thợ có mẫu tuần, vài ngoại lệ và ngày nghỉ trong 30 ngày); bộ đo 100 lần mỗi loại: đọc danh mục (`publicCatalog`, danh sách quản trị), tính khả dụng và mốc khả dĩ của mọi thợ một cơ sở cho 30 ngày, lưu thay đổi gồm `setOpeningHours` có kiểm D19; báo p50/p95.
+- **Cách đo (quyết định G3 cho QT-1):** script đo **gọi thẳng lớp dịch vụ** (`src/server/catalog`) với `Actor` owner tạo trong script, **không qua giao diện và không qua đăng nhập** (không dùng `AUTH_DEV_STUB`, không dev-login, không HTTP). Chạy hai lần với cùng bộ đo: (1) DB local; (2) **DB staging**, chuỗi kết nối do chủ dự án cung cấp qua biến môi trường lúc chạy (không ghi vào file, không in ra log, không commit). Agent không tự dựng staging. Script seed chỉ chạy trên DB rỗng hoặc DB có tiền tố/đánh dấu dữ liệu perf, và từ chối chạy khi thiếu cờ xác nhận rõ ràng để tránh ghi nhầm DB.
 - **Yêu cầu:** NFR-005, D13, G-4, RP-4.
 - **File chạm:** `tests/perf/seed-a1.ts`, `tests/perf/nfr005.perf.ts` (Vitest, chạy riêng bằng `npm run test:perf`, đọc chuỗi kết nối từ biến môi trường, không đưa vào `check.sh`), `package.json` (script `test:perf`), `docs/reports/6-catalog/nfr-005-perf.md`.
 - **Test cần viết (perf):** `NFR-005 p95 < 1000 ms for catalog read`; `NFR-005 p95 < 1000 ms for 30-day availability of all barbers of one location`; `NFR-005 p95 < 1000 ms for setOpeningHours incl. D19 check`.
-- **Tiêu chí xong:** DoD-T; kết quả đo local ghi ở báo cáo; phần đo trên staging chờ Câu hỏi mở QT-1; docs: báo cáo ở `docs/reports/6-catalog/`.
+- **Tiêu chí xong:** DoD-T; kết quả đo local và đo trên DB staging ghi ở báo cáo (ghi rõ đo ở lớp dịch vụ, không gồm thời gian render và mạng tới trình duyệt; có lần đo đầu tiên sau khi DB staging nghỉ để thấy RP-4); docs: báo cáo ở `docs/reports/6-catalog/`.
 - **Phụ thuộc:** T031, T023 · **Độ lớn/rủi ro:** M / TB (RP-4 chỉ thấy được trên Neon).
 
 #### T044. Cập nhật tài liệu (giao agent `tech-writer`)
@@ -572,11 +602,11 @@ Phương án đơn giản nhất cho các điểm nhỏ; chủ dự án duyệt 
 
 | ID | Giả định |
 | --- | --- |
-| GT-1 | **Nhánh và commit:** mọi task commit trên `feat/6-catalog` (đúng quy tắc "mỗi issue một nhánh" của `CLAUDE.md`), mỗi task một commit nhỏ ghi ID task. Không tạo nhánh con. Một PR vào `main` ở G4. Nếu chủ dự án muốn review từng phần, có thể mở PR nháp theo mốc A..H; không đổi danh sách task. |
+| GT-1 | **Nhánh và commit:** mọi task commit trên `feat/6-catalog` (đúng quy tắc "mỗi issue một nhánh" của `CLAUDE.md`), mỗi task một commit nhỏ ghi ID task. Không tạo nhánh con. **Quyết định G3:** một PR nháp duy nhất `feat/6-catalog` → `main` mở ngay sau T003; các commit sau đẩy lên cùng PR; chuyển "ready for review" ở G4; chỉ chủ dự án merge. Không mở PR nháp riêng theo mốc A..H. |
 | GT-2 | GA-6 nói "sửa ngày nghỉ = xóa + thêm trong một giao dịch". Bảng API của plan chỉ có `add`/`delete`, nên thêm hai hàm `updateLocationClosure`, `updateBarberTimeOff` làm đúng việc đó (T027, T028) và đưa vào danh mục VC-14 (T033). Không đổi quy tắc nào của plan. |
 | GT-3 | Không cài `drizzle-kit` (ADR-0001 cho phép bỏ): migration là file SQL viết tay `NNNN_*.up.sql`/`.down.sql`, chạy bằng `scripts/migrate.mjs` dùng `postgres`; `schema.ts` của Drizzle viết tay khớp SQL. |
 | GT-4 | Không cài `tsx`: script ngoài `src/` viết `.mjs`; code TypeScript chạy qua Next.js và Vitest. |
-| GT-5 | `scripts/check.sh` chạy lint, typecheck, unit và integration (cần Docker Postgres local). E2E (`test:e2e`), smoke TH-1 (`test:smoke`) chạy ở CI qua bước thêm ở T003 và chạy tay trước G4; perf (`test:perf`) chạy tay. Lý do: hook Stop gọi `check.sh` sau mỗi lượt, build Next.js mỗi lần quá chậm. Test integration thiếu DB thì **đỏ**, không tự bỏ qua. |
+| GT-5 | `scripts/check.sh` chạy lint, typecheck, unit và integration (cần Docker Postgres local). Test đồng thời trong integration lặp **5 lần** ở chế độ mặc định (hook Stop) và **50 lần** với `check.sh --full`; CI gọi `check.sh --full` (T003). Ngân sách `check.sh` mặc định tối đa 2 phút (quyết định G3, QT-3). E2E (`test:e2e`), smoke TH-1 (`test:smoke`) chạy ở CI qua bước thêm ở T003 và chạy tay trước G4; perf (`test:perf`) chạy tay. Lý do: hook Stop gọi `check.sh` sau mỗi lượt, build Next.js mỗi lần quá chậm. Test integration thiếu DB thì **đỏ**, không tự bỏ qua. |
 | GT-6 | Bản giả `getActor()` đọc cookie `dev_actor` (vai trò, `locationId`, tên) do trang `/admin/dev-login` đặt; trang và cookie chỉ có tác dụng khi `NODE_ENV !== 'production'` và `AUTH_DEV_STUB=1`. E2E chạy trên `next dev` vì `next start` luôn là production và sẽ bị `assertSafeRuntimeConfig` chặn. |
 | GT-7 | F1 không làm trang khách (plan cho phép "chỉ cung cấp hàm đọc"). FR-016 (5) kiểm trên kết quả `publicCatalog` (T031) và trang chủ giữ chỗ không hiện dữ liệu danh mục (T014). |
 | GT-8 | Mỗi file test integration dùng một DB nhân bản từ DB mẫu đã migrate (`CREATE DATABASE ... TEMPLATE`), để không phải `TRUNCATE` (trigger nhật ký chặn `TRUNCATE`) và để test song song không giẫm nhau. |
@@ -585,9 +615,19 @@ Phương án đơn giản nhất cho các điểm nhỏ; chủ dự án duyệt 
 | GT-11 | Image Docker `postgres:17` (chính thức) dùng ở local (T004) và CI (T003) được coi là một phần của ADR-0001 ("Docker local", "service container"), không xin phép riêng ngoài T003. |
 | GT-12 | (Review kiểm thử) D19 tính cả ca của **thợ đang ngừng** thuộc cơ sở: spec không loại họ, và ca của họ có lại tác dụng khi kích hoạt lại (FR-006 (6)), nên để chúng nằm ngoài giờ mở cửa sẽ phá bất biến "không ca nào ngoài giờ mở cửa". Kiểm ở T023. |
 | GT-13 | (Review kiểm thử) Form quản trị truyền id thực thể và `expectedVersion` bằng hidden input, không qua `action.bind`, để test giả mạo ở T042 và test gọi thẳng Server Action ở T035 làm được mà không phụ thuộc giao thức nội bộ của Next.js. |
-| GT-14 | (Review kiểm thử) Test đồng thời 50x nằm trong `npm test` mặc định, tức chạy trong `check.sh` và CI; không có cờ giảm số lần. Nhờ barrier + độ trễ ≤ 50 ms, ước tính mỗi test 5-15 s, toàn bộ nhóm khoảng 1-2 phút tuần tự, ít hơn khi các file chạy song song. Nếu thực tế vượt ngân sách thì xem QT-3. |
+| GT-14 | (Review kiểm thử, sửa theo quyết định G3 cho QT-3) Test đồng thời nằm trong `npm test`, tức luôn chạy trong `check.sh` và CI, không tách ra lệnh riêng. Số lần lặp do `check.sh` đặt qua `CONCURRENCY_RUNS`: **5** mặc định, **50** ở `--full` và CI; chỉ nhận hai giá trị này; không đặt thì 50. Không có cờ bỏ qua hay giảm dưới 5. Ngân sách: `check.sh` mặc định tối đa 2 phút; ở `--full` mỗi test 50x khoảng 5-15 s (barrier + độ trễ ≤ 50 ms). Đo thật ở T025; vượt ngân sách thì báo lại. |
 
 ## Câu hỏi mở
+Quyết định của chủ dự án ở review G3 (2026-11-29), đã áp vào các task nêu trong ngoặc:
+- **QT-1:** T043 đo bằng script gọi lớp dịch vụ trên DB staging, không qua giao diện đăng nhập (T043).
+- **QT-3:** `check.sh` mặc định chạy 5 lần mỗi cặp; 50 lần chỉ ở CI và `check.sh --full`; ngân sách `check.sh` mặc định tối đa 2 phút (quy ước test đồng thời mục 7, GT-5, GT-14, T002, T003, T011b, T014, T025).
+- **QT-4:** móc `skipVersionCheck` chỉ bỏ so version và khóa hàng `barber`, không được đụng `withLocationLock`; móc vẫn nằm sau TH-1 (T025).
+- **GT-1:** một PR nháp mở sau T003 (quy ước chung, GT-1, T003).
+- **QT-2:** chưa quyết, trả lời khi duyệt T001.
+- Ngoài ra: tách T011 → T011b + T011, T013 → T013 + T013b; T034 sửa thẳng working tree rồi `git checkout -- <file>`; T004 ghi tiền đề Docker Desktop và Node >= 24.
+
+Bảng dưới giữ nguyên câu hỏi gốc để truy vết.
+
 | ID | Câu hỏi | Vì sao khó đảo ngược / cần chủ dự án | Đề xuất |
 | --- | --- | --- | --- |
 | QT-1 | **NFR-005 đo "trên staging"**: staging (Render Free + nhánh Neon) chưa có và việc dựng/triển khai là của P6 (`release-engineer`, chủ dự án duyệt). Có chấp nhận T043 đo ở local trong P4, còn lần đo staging làm khi staging sẵn sàng (trước G4 hoặc ở P5) không? | Tiêu chí NFR-005 ghi rõ staging; RP-4 (cold start Neon) chỉ thấy được trên Neon. Không đo staging thì G4 thiếu bằng chứng | Đo local ở T043; chủ dự án cho phép dựng staging không công khai (đúng NFR-008) trước G4 để chạy lại cùng bộ đo |
@@ -617,14 +657,14 @@ Câu hỏi mở Q1 của plan (pháp lý hosting) không chặn F1, không cần
 | FR-013 | **Chuyển F3**, không có task chức năng. F1 chỉ chừa: `UNIQUE (id, location_id)` trên `barber` ở **T005** (cho FK kép của `appointment`), ánh xạ `23503` từ bảng khác `barber` → "chỉ có thể ngừng hoạt động" ở **T009** (kiểm bằng bảng tham chiếu chỉ có trong test ở T009, T016) |
 | FR-014 | T029, T030 |
 | FR-015 | T030, T031 |
-| FR-016 | T012, T013, T015-T028 (dòng quyền của từng hàm), T031 (5), T032, T033, T035 (gọi thẳng Server Action), T038, T042 (1)(3)(5) |
+| FR-016 | T012, T013b, T015-T028 (dòng quyền của từng hàm), T031 (5), T032, T033, T035 (gọi thẳng Server Action), T038, T042 (1)(3)(5) |
 | NFR-001 | T008, T009, T014, T035-T042 |
-| NFR-002 | T005, T006, T013, T015-T028, T033, T042 |
+| NFR-002 | T005, T006, T013b, T015-T028, T033, T042 |
 | NFR-003 | T002, T008, T011, T023, T026, T027, T041 |
 | NFR-004 | T014, T015, T017, T022, T030, T031, T035 |
 | NFR-005 | T023, T030, T043 (đo staging: QT-1) |
 | NFR-006 | T005 (kiểm cột `barber`), T007 (không cột dữ liệu khách ở mọi bảng F1); rà dữ liệu thật ở G4 |
-| NFR-007 (1) chung | T005, T006, T011, T013 (`rp02-lock-required`), T019, T021, T025, T026, T034 |
+| NFR-007 (1) chung | T005, T006, T011b (`race.ts`, số lần lặp QT-3), T011, T013 (`rp02-lock-required`), T019, T021, T025, T026, T034 |
 | NFR-007 (a) | T005 (UNIQUE tên), T006 (`23P01` ca chồng lấn, ngày nghỉ) |
 | NFR-007 (b) | T011 (mức helper), T025 (cụ thể giờ mở cửa ↔ ca) |
 | NFR-007 (c1) | T025 |
@@ -633,12 +673,12 @@ Câu hỏi mở Q1 của plan (pháp lý hosting) không chặn F1, không cần
 | NFR-007 (2) | Chuyển F3 (F3-6), không có task |
 | NFR-008 | T010, T012, T014, T003 (smoke ở CI); kế hoạch phát hành gộp F2 kiểm ở G5 (ngoài P4) |
 | TH-1 | T010 (unit `assertSafeRuntimeConfig`, `testHooks.run`), T014 (instrumentation + smoke bản build production), T003 (bước CI) |
-| QĐ-G2-1 | T005 (cột version), T010 (schema), T011 (khóa hàng version), T013 (khung test), T015-T028, T033 |
-| QĐ-G2-2 | T005 (UUID v4), T012 (trình tự 404 → 403), T013 (dòng 404 trước 403 cho mọi hàm), T019 (VC-8 (1)(2)) |
+| QĐ-G2-1 | T005 (cột version), T010 (schema), T011 (khóa hàng version), T013 (`versionUnit`), T013b (khung test), T015-T028, T033 |
+| QĐ-G2-2 | T005 (UUID v4), T012 (trình tự 404 → 403), T013b (dòng 404 trước 403 cho mọi hàm), T019 (VC-8 (1)(2)) |
 | VC-1 | T019 |
 | VC-2 | T017 |
-| VC-3 | T013 (khung), dòng ở T015-T028, chốt ở T033 |
-| VC-4 | T010 (schema), T013 (khung), dòng ở T015-T028, chốt ở T033 |
+| VC-3 | T013b (khung), dòng ở T015-T028, chốt ở T033 |
+| VC-4 | T010 (schema), T011b (`query-spy`), T013b (khung), dòng ở T015-T028, chốt ở T033 |
 | VC-5 | (a) T019, (b) T022, (c) T025, (d) T020 |
 | VC-6 | T016 (xóa cơ sở), T018 (ngừng dịch vụ), T020 (kích hoạt lại, xóa thợ) |
 | VC-7 | T022 |
@@ -647,11 +687,11 @@ Câu hỏi mở Q1 của plan (pháp lý hosting) không chặn F1, không cần
 | VC-10 | T026, T040 |
 | VC-11 | T011 (mức helper), T019 (`renameBarber`) |
 | VC-12 | T017 (`updateService`), T019 (`renameBarber`), T024 (`saveTemplateDay`) |
-| VC-13 | T013 (khung (b)), T017 ((a)(c)(d) dịch vụ), T019 ((c) "minh" → "Minh"), dòng (b) ở T015, T016, T018, T020-T028 |
-| VC-14 | T013 (khung, đỏ ngay khi hàm xuất ra chưa khai báo), T033 (chốt danh sách hàm ghi đầy đủ) |
+| VC-13 | T013b (khung (b)), T017 ((a)(c)(d) dịch vụ), T019 ((c) "minh" → "Minh"), dòng (b) ở T015, T016, T018, T020-T028 |
+| VC-14 | T013 (`defineWriteOp`, `READ_OPS`, `CREATE_OPS`), T013b (khung, đỏ ngay khi hàm xuất ra chưa khai báo), T033 (chốt danh sách hàm ghi đầy đủ) |
 
 ### Tiêu chí chấp nhận → test (bổ sung ở review kiểm thử P3)
-Ký hiệu loại: **U** unit, **I** integration (Postgres thật), **E** e2e, **S** smoke, **P** perf. Tên file rút gọn theo thư mục của task. Mỗi ô chỉ nêu test chính; các test tham số hóa VC-3/VC-4/VC-13/FR-016/RP-2 (T013) áp thêm cho mọi hàm ghi.
+Ký hiệu loại: **U** unit, **I** integration (Postgres thật), **E** e2e, **S** smoke, **P** perf. Tên file rút gọn theo thư mục của task. Mỗi ô chỉ nêu test chính; các test tham số hóa VC-3/VC-4/VC-13/FR-016 (T013b) và RP-2 (T013) áp thêm cho mọi hàm ghi.
 
 | Yêu cầu | Tiêu chí → test |
 | --- | --- |
@@ -670,22 +710,22 @@ Ký hiệu loại: **U** unit, **I** integration (Postgres thật), **E** e2e, *
 | FR-013 | Chuyển F3. Phần F1 chừa: I T005 (`UNIQUE (id, location_id)`), I T009 + I T016 (ánh xạ `23503` → "chỉ có thể ngừng hoạt động" bằng bảng chỉ có trong test) |
 | FR-014 | (1)-(6) U T029 đúng từng ví dụ số + biên; I T030 (qua DB, khớp hàm thuần; mốc rỗng khi T không đủ điều kiện) |
 | FR-015 | (1) I T030. (2) I T031 |
-| FR-016 | (1) U T012; I T013 `fr016-permissions` (mọi hàm ghi và đọc); I từng task E (dòng quyền); I T035 `admin-actions`; E T038; E T042 (sửa DOM). (2) U T012; I T013; I T015, T017; E T037. (3) U T012; I T013 (null → 401); I T035; E T035, E T042 (xóa cookie). (4) U T012; I T013; I T024. (5) I T031 (JSON), E T042 (HTML trang công khai) |
+| FR-016 | (1) U T012; I T013b `fr016-permissions` (mọi hàm ghi và đọc); I từng task E (dòng quyền); I T035 `admin-actions`; E T038; E T042 (sửa DOM). (2) U T012; I T013b; I T015, T017; E T037. (3) U T012; I T013b (null → 401); I T035; E T035, E T042 (xóa cookie). (4) U T012; I T013b; I T024. (5) I T031 (JSON), E T042 (HTML trang công khai) |
 | NFR-001 | (1) E T035-T042, E T042 (denylist + ảnh chụp cho rà tay G4). (2) U T008 |
-| NFR-002 | I T013 (VC-3/VC-4/FR-016 gọi thẳng lớp dịch vụ, DB không đổi); I T033 `nfr002-checklist` (mọi ID ràng buộc có ca vi phạm); I T035 (gọi thẳng Server Action); E T042 |
+| NFR-002 | I T013b (VC-3/VC-4/FR-016 gọi thẳng lớp dịch vụ, DB không đổi); I T033 `nfr002-checklist` (mọi ID ràng buộc có ca vi phạm); I T035 (gọi thẳng Server Action); E T042 |
 | NFR-003 | (1) U T008 (`TZ=UTC`); E T041 (hai `timezoneId`). (2) I T011 `todayVN`; I T023, T026, T027 (23:30Z ngày 09/12) |
 | NFR-004 | I T015 (1)(6), T017 (7), T030 (FR-002 (8)), T031 (giá, tên ngay sau khi lưu) |
 | NFR-005 | P T043 (local); staging chờ QT-1 |
 | NFR-006 | I T005 (cột `barber`), I T007 (không cột dữ liệu khách ở mọi bảng F1); rà dữ liệu thật ở G4 |
-| NFR-007 (1) | (a) I T005, T006 (DB trực tiếp). (b) I T011 (helper), I T025 (giờ mở cửa ↔ ca), quan sát chờ khóa. (c1) I T025 50x. (c2) I T025 50x + điều kiện tiên quyết (QT-4); I T026 (ngoại lệ). (d) U T010 (móc), I T025/T026; bằng chứng bỏ khóa T034. Liên tục: I T013 `rp02-lock-required`. Khác: tên thợ trùng, xóa cơ sở ↔ thêm thợ (T019), gán ↔ ngừng dịch vụ (T021, thứ tự xác định) |
+| NFR-007 (1) | (a) I T005, T006 (DB trực tiếp). (b) I T011 (helper), I T025 (giờ mở cửa ↔ ca), quan sát chờ khóa. (c1) I T025 50x. (c2) I T025 50x + điều kiện tiên quyết (QT-4); I T026 (ngoại lệ). (d) U T010 (móc), I T025/T026; bằng chứng bỏ khóa T034. Nền: I T011b (self-test `race.ts`, số lần lặp 5/50). Liên tục: I T013 `rp02-lock-required`. Khác: tên thợ trùng, xóa cơ sở ↔ thêm thợ (T019), gán ↔ ngừng dịch vụ (T021, thứ tự xác định) |
 | NFR-008 | U T010 `runtime-config`, `test-hooks`; U T012 `actor`; U T014 `instrumentation`; S T014 `th1-prod-start` (CI qua T003); kế hoạch phát hành ở G5 |
 | TH-1 | U T010, U T014, S T014; U T014 `tooling` (script `test:smoke` tồn tại) |
-| VC-1..VC-14 | VC-1 I T019; VC-2 I T017; VC-3 I T013 + dòng T015-T028; VC-4 U T010 + I T013 (query-spy + `onTxAttempt` + ca đối chứng); VC-5 (a) T019, (b) T022, (c) T025, (d) T020 (50x + hai thứ tự xác định); VC-6 I T016, T018, T020; VC-7 I T022; VC-8 (1)(2) I T019, (3) I T025, (4) I T020, T022; VC-9 I T025 (hai thứ tự xác định + 50x), T034; VC-10 I T026, E T040; VC-11 I T011, T019; VC-12 I T017, T019, T024; VC-13 I T013 + T017, T019; VC-14 I T013, T033 |
+| VC-1..VC-14 | VC-1 I T019; VC-2 I T017; VC-3 I T013b + dòng T015-T028; VC-4 U T010 + I T013b (query-spy của T011b + `onTxAttempt` + ca đối chứng); VC-5 (a) T019, (b) T022, (c) T025, (d) T020 (50x + hai thứ tự xác định); VC-6 I T016, T018, T020; VC-7 I T022; VC-8 (1)(2) I T019, (3) I T025, (4) I T020, T022; VC-9 I T025 (hai thứ tự xác định + 50x), T034; VC-10 I T026, E T040; VC-11 I T011, T019; VC-12 I T017, T019, T024; VC-13 I T013b + T017, T019; VC-14 I T013b, T033 |
 
 ### Threat model, giả định và rủi ro của plan → task (tham khảo)
 | Mục | Task |
 | --- | --- |
-| TM-03 | T012, T013, T032, T033 |
+| TM-03 | T012, T013b, T032, T033 |
 | TM-04 | T012 |
 | TM-05 | T012, T035 |
 | TM-06 | T010, T012, T014 |
@@ -706,7 +746,7 @@ Ký hiệu loại: **U** unit, **I** integration (Postgres thật), **E** e2e, *
 | GA-9 | Đề xuất cho F3, không có task |
 | GA-10 / GA-11 | T008, T015, T031 / T012, T035 |
 | GA-12 | Hosting, thuộc P6, không có task |
-| RP-1 / RP-2 / RP-3 / RP-4 | T029 / T011, T013, T033, T034, T044 / T004, T008, T015 / T043 |
+| RP-1 / RP-2 / RP-3 / RP-4 | T029 / T011b, T011, T013, T033, T034, T044 / T004, T008, T015 / T043 |
 | RP-7, RP-11 / RP-8 / RP-10 | T010, T014 / T003 / T026, T033 |
 
 ### Task → yêu cầu (kiểm chiều ngược)
@@ -722,9 +762,11 @@ Ký hiệu loại: **U** unit, **I** integration (Postgres thật), **E** e2e, *
 | T008 | NFR-001, NFR-003, FR-001, FR-002, GA-1..GA-4, GA-10 |
 | T009 | FR-007, FR-013 (ánh xạ `23503`), NFR-001, TM-14 |
 | T010 | TH-1, NFR-008, QĐ-G2-1, VC-4 |
+| T011b | NFR-007 (1) (quy ước test đồng thời, số lần lặp QT-3), VC-4 (`query-spy`), RP-2 |
 | T011 | NFR-007 (b), QĐ-G2-1, VC-11, NFR-003 |
 | T012 | FR-016, QĐ-G2-2, TM-03, TM-04, TM-06 |
-| T013 | VC-3, VC-4, VC-13, VC-14, FR-016, NFR-002, NFR-007 / RP-2 (`rp02-lock-required`), QĐ-G2-1, QĐ-G2-2 |
+| T013 | NFR-007 / RP-2 (`rp02-lock-required`), VC-14 (nền), QĐ-G2-1 (`versionUnit`), TM-30 |
+| T013b | VC-3, VC-4, VC-13, VC-14, FR-016, NFR-002, QĐ-G2-1, QĐ-G2-2 |
 | T014 | TH-1, NFR-008, NFR-001, NFR-004 |
 | T015 | FR-001, FR-016, NFR-002, NFR-004 |
 | T016 | FR-006, FR-007, VC-6 |
@@ -757,4 +799,4 @@ Ký hiệu loại: **U** unit, **I** integration (Postgres thật), **E** e2e, *
 | T043 | NFR-005 |
 | T044 | DoD (tài liệu), ADR-0001 |
 
-Kết quả kiểm: mọi FR-001..FR-016 (FR-013 chuyển F3, có ghi rõ phần F1 chừa sẵn), mọi NFR-001..NFR-008 (NFR-007 (2) chuyển F3), NFR-007 (a)/(b)/(c1)/(c2), VC-1..VC-14, TH-1, QĐ-G2-1, QĐ-G2-2 đều có ít nhất một task. Mọi task T001..T044 đều trỏ về ít nhất một yêu cầu, quyết định hoặc chính sách. Review kiểm thử P3 (test-engineer, 2026-11-28) đã đối chiếu từng tiêu chí đánh số của FR-001..FR-016 và NFR-001..NFR-008 với test cụ thể (bảng "Tiêu chí chấp nhận → test"): mọi tiêu chí có ít nhất một test có loại; các chỗ còn thiếu trước review (FR-003 (1) định dạng thời điểm, FR-003 (3) khách, FR-008 (1) qua lịch tuần, FR-008 (2)-(4) gọi thẳng, FR-009 (5) qua DB, FR-010 cho ngoại lệ, FR-011 (4) phần "sửa" và biên "hôm nay", NFR-003 (2) cho ngày nghỉ, NFR-006 cột dữ liệu khách, FR-016 (5) trên HTML) đã được bổ sung vào task tương ứng. Chi tiết: `docs/reports/6-catalog/P3-test-review.md`. Hai yêu cầu chỉ phủ một phần trong P4: NFR-005 (đo staging, QT-1) và NFR-006/NFR-008 (phần rà dữ liệu thật ở G4, kế hoạch phát hành ở G5), vì đó là bước kiểm ở cổng sau, không phải việc cài đặt.
+Kết quả kiểm: mọi FR-001..FR-016 (FR-013 chuyển F3, có ghi rõ phần F1 chừa sẵn), mọi NFR-001..NFR-008 (NFR-007 (2) chuyển F3), NFR-007 (a)/(b)/(c1)/(c2), VC-1..VC-14, TH-1, QĐ-G2-1, QĐ-G2-2 đều có ít nhất một task. Mọi task (46 task: T001..T044 cùng T011b, T013b) đều trỏ về ít nhất một yêu cầu, quyết định hoặc chính sách. Review kiểm thử P3 (test-engineer, 2026-11-28) đã đối chiếu từng tiêu chí đánh số của FR-001..FR-016 và NFR-001..NFR-008 với test cụ thể (bảng "Tiêu chí chấp nhận → test"): mọi tiêu chí có ít nhất một test có loại; các chỗ còn thiếu trước review (FR-003 (1) định dạng thời điểm, FR-003 (3) khách, FR-008 (1) qua lịch tuần, FR-008 (2)-(4) gọi thẳng, FR-009 (5) qua DB, FR-010 cho ngoại lệ, FR-011 (4) phần "sửa" và biên "hôm nay", NFR-003 (2) cho ngày nghỉ, NFR-006 cột dữ liệu khách, FR-016 (5) trên HTML) đã được bổ sung vào task tương ứng. Chi tiết: `docs/reports/6-catalog/P3-test-review.md`. Hai yêu cầu chỉ phủ một phần trong P4: NFR-005 (đo trên DB staging cần chủ dự án cung cấp chuỗi kết nối, QT-1) và NFR-006/NFR-008 (phần rà dữ liệu thật ở G4, kế hoạch phát hành ở G5), vì đó là bước kiểm ở cổng sau, không phải việc cài đặt.
