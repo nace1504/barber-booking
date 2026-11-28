@@ -1,0 +1,22 @@
+{
+  "name": "barber-booking",
+  "version": "1.0.0",
+  "description": "<Mô tả 1-2 câu.>",
+  "main": "index.js",
+  "directories": {
+    "doc": "docs"
+  },
+  "scripts": {},
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/nace1504/barber-booking.git"
+  },
+  "keywords": [],
+  "author": "",
+  "license": "ISC",
+  "type": "commonjs",
+  "bugs": {
+    "url": "https://github.com/nace1504/barber-booking/issues"
+  },
+  "homepage": "https://github.com/nace1504/barber-booking#readme"
+}
