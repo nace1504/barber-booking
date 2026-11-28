@@ -8,16 +8,21 @@ const db = useFreshDb();
 
 class Rollback extends Error {}
 
-/** Code points that matter for the rule, plus a spread sample of the rest of Unicode. */
+/**
+ * Code points that matter for the rule (White_Space, Cc, Cf, lone surrogates Cs, private use Co),
+ * plus a spread sample of the rest of Unicode. String.fromCodePoint of U+D800-U+DFFF yields a
+ * lone surrogate, which normalizeName must reject.
+ */
 function candidateCodePoints(): number[] {
-  const special = /[\p{White_Space}\p{Cc}\p{Cf}]/u;
+  const special = /[\p{White_Space}\p{Cc}\p{Cf}\p{Cs}\p{Co}]/u;
   const points: number[] = [];
   for (let cp = 0; cp <= 0x10ffff; cp += 1) {
-    if (cp >= 0xd800 && cp <= 0xdfff) continue; // surrogates are not characters
     if (special.test(String.fromCodePoint(cp)) || cp % 251 === 0) points.push(cp);
   }
   return points;
 }
+
+const FORBIDDEN = /[\p{Cc}\p{Cf}\p{Cs}\p{Co}]/u;
 
 describe('normalizeName vs database CHECK', () => {
   it('T008 every value accepted by normalizeName satisfies the name CHECK of location, service and barber', async () => {
@@ -34,6 +39,8 @@ describe('normalizeName vs database CHECK', () => {
     // The sample really exercises both branches.
     expect(accepted.length).toBeGreaterThan(1000);
     expect(rejected).toBeGreaterThan(500);
+    // No accepted value carries a Cc, Cf, lone surrogate or private-use character.
+    expect(accepted.filter((v) => FORBIDDEN.test(v))).toEqual([]);
     const unique = [...new Set(accepted)];
 
     const sql = db().client('runtime').sql;

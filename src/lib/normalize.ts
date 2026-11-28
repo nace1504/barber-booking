@@ -4,8 +4,10 @@
 import { z } from 'zod';
 
 const EDGE_WHITE_SPACE = /^\p{White_Space}+|\p{White_Space}+$/gu;
-// Control (Cc: tab, LF, CR, NEL, ...) and format (Cf: ZWSP, BOM, bidi marks, ...) characters.
-const CONTROL_OR_FORMAT = /[\p{Cc}\p{Cf}]/u;
+// Control (Cc: tab, LF, CR, NEL, ...), format (Cf: ZWSP, BOM, bidi marks, ...), lone surrogate
+// (Cs: half of a UTF-16 pair; a valid pair such as an emoji is one code point and not Cs) and
+// private-use (Co: U+E000-U+F8FF, planes 15-16) characters. Owner decision 2026-11-29 adds Cs, Co.
+const FORBIDDEN_CHARACTER = /[\p{Cc}\p{Cf}\p{Cs}\p{Co}]/u;
 
 /** Maximum name lengths in characters (code points), measured on the normalized value (GA-2). */
 export const NAME_MAX_LENGTH = { location: 100, service: 100, barber: 50 } as const;
@@ -29,14 +31,17 @@ function trimWhiteSpace(value: string): string {
  * Normalizes a location, service or barber name:
  * 1. Unicode NFC;
  * 2. strips leading/trailing `\p{White_Space}` (space, NBSP, U+0085, U+2003, U+3000, tab, ...);
- * 3. rejects the result if it is empty or contains any `\p{Cc}` or `\p{Cf}` character anywhere.
+ * 3. rejects the result if it is empty or contains any `\p{Cc}`, `\p{Cf}`, `\p{Cs}` (lone
+ *    surrogate) or `\p{Co}` (private use) character anywhere.
  * U+0085 is both White_Space and Cc, so it is stripped at either end but rejected in the middle.
+ * A well-formed surrogate pair (emoji such as U+1F600) is a single code point, not Cs, so it is
+ * accepted unless the name also contains a Cc/Cf (for example the ZWJ U+200D of emoji sequences).
  * Length is not checked here (see {@link nameSchema}).
  */
 export function normalizeName(raw: string): NormalizeNameResult {
   const value = trimWhiteSpace(raw.normalize('NFC'));
   if (value === '') return { ok: false, reason: 'empty' };
-  if (CONTROL_OR_FORMAT.test(value)) return { ok: false, reason: 'invalid_character' };
+  if (FORBIDDEN_CHARACTER.test(value)) return { ok: false, reason: 'invalid_character' };
   return { ok: true, value };
 }
 

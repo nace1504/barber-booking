@@ -90,6 +90,42 @@ describe('normalizeName', () => {
     }
   });
 
+  it('T008 normalizeName rejects lone surrogates (Cs) at start, middle and end', () => {
+    for (const ch of ['\uD800', '\uDBFF', '\uDC00', '\uDFFF']) {
+      for (const raw of [`${ch}Minh`, `Mi${ch}nh`, `Minh${ch}`, ch, ` ${ch} `]) {
+        expect(normalizeName(raw), JSON.stringify(raw)).toEqual({
+          ok: false,
+          reason: 'invalid_character',
+        });
+      }
+    }
+    // A high and a low surrogate in the wrong order are two lone surrogates, not a pair.
+    expect(normalizeName('Minh\uDE00\uD83D').ok).toBe(false);
+  });
+
+  it('T008 normalizeName accepts a valid surrogate pair (emoji U+1F600) without Cc/Cf', () => {
+    // A well-formed pair is one code point (So), not Cs: accepted at any position.
+    expect(accepted('😀Minh')).toBe('😀Minh');
+    expect(accepted('Minh 😀 Barber')).toBe('Minh 😀 Barber');
+    expect(accepted('Minh😀')).toBe('Minh😀');
+    expect(accepted('😀')).toBe('😀');
+    // Still rejected when the emoji sequence carries a Cf (ZWJ U+200D) or sits next to a Cc.
+    expect(normalizeName('Minh 👨‍💻').ok).toBe(false);
+    expect(normalizeName('Minh\t😀').ok).toBe(false);
+  });
+
+  it('T008 normalizeName rejects private-use characters (Co) U+E000, U+F8FF, U+F0000 anywhere', () => {
+    for (const ch of ['', '', String.fromCodePoint(0xf0000)]) {
+      for (const raw of [`${ch}Minh`, `Mi${ch}nh`, `Minh${ch}`, ch]) {
+        expect(normalizeName(raw), JSON.stringify(raw)).toEqual({
+          ok: false,
+          reason: 'invalid_character',
+        });
+      }
+    }
+    expect(normalizeName(`Minh${String.fromCodePoint(0x10fffd)}`).ok).toBe(false);
+  });
+
   it('normalizeName keeps ordinary spaces in the middle and Vietnamese diacritics', () => {
     expect(accepted('Cơ sở  Quận   1')).toBe('Cơ sở  Quận   1');
     const vi = 'Đặng Thị Ngọc Ánh – Gội đầu dưỡng sinh';
