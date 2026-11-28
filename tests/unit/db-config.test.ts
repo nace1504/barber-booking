@@ -96,20 +96,18 @@ describe('db config', () => {
   it('R3-1 outside a production build the NODE_ENV allowlist decides, as before', () => {
     buildMode.useReal = false;
     buildMode.production = false;
-    for (const nodeEnv of ['test', 'development']) {
-      for (const name of NAMES) {
-        expect(resolveDatabaseUrl(name, { NODE_ENV: nodeEnv })).toBe(LOCAL_DEFAULT_URLS[name]);
-      }
-    }
     const SENTINEL = 'nodeenv-sentinel-r3-1';
-    for (const env of [{ NODE_ENV: 'production' }, { NODE_ENV: SENTINEL }, { NODE_ENV: '' }, {}]) {
+    for (const nodeEnv of ['test', 'development', 'production', SENTINEL, '', undefined]) {
+      const allowed = nodeEnv === 'test' || nodeEnv === 'development';
+      const env = nodeEnv === undefined ? {} : { NODE_ENV: nodeEnv };
       for (const name of NAMES) {
-        expect(() => resolveDatabaseUrl(name, env)).toThrow(DbConfigError);
-        try {
-          resolveDatabaseUrl(name, env);
-        } catch (error) {
-          expect((error as Error).message).not.toContain(SENTINEL);
+        const where = `NODE_ENV=${String(nodeEnv)}, ${name}`;
+        if (allowed) {
+          expect(resolveDatabaseUrl(name, env), where).toBe(LOCAL_DEFAULT_URLS[name]);
+          continue;
         }
+        expect(() => resolveDatabaseUrl(name, env), where).toThrow(DbConfigError);
+        expect(() => resolveDatabaseUrl(name, env), where).not.toThrow(SENTINEL);
       }
     }
   });
