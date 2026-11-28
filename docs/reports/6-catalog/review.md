@@ -93,3 +93,31 @@ Không có.
 
 ### Bất đồng
 Không có.
+
+## Đợt 4: sửa sau review đợt 3 (phần code, 2026-11-29)
+Phạm vi: `737c64c` (R3-1), `52aaf12` (R3-2), `681dcda` (R3-G4), `0dea0f0` (R3-G5), `2ce084a` (R3-G7), `ccb0eb6` (R3-G8). Commit docs `f4611c0` (OPERATIONS.md), `ef1ed6a` (plan, threat-model, TĐ-1/TĐ-2), `9f237d9` (tasks, báo cáo) không thuộc phạm vi review code. Hai reviewer xác nhận các mục đợt 3 làm đúng quyết định; bản build production không còn đường dùng chuỗi kết nối local; `NEXT_RUNTIME` được thay hằng trong bundle nodejs.
+
+### Phải sửa
+Không có.
+
+### Nên sửa
+| # | Nguồn | Vị trí | Vấn đề | Xử lý |
+| --- | --- | --- | --- | --- |
+| R4-1 | code | `tests/smoke/th1-prod-start.mjs:171-172` | Handler tín hiệu đăng ký bằng `once`: Ctrl+C lần hai trong lúc dọn thì Node thoát mặc định, bỏ lại thư mục tạm và junction. | Đề xuất: `process.on` kèm cờ `stopping`. Làm ở đợt sửa kế. |
+| R4-2 | code | `th1-prod-start.mjs:245-253` | Ctrl+C lúc `next build` cho mã thoát 1 thay vì 130/143 (chưa có thư mục tạm, không nuốt lỗi). | Đề xuất: thoát theo `build.signal`, hoặc ghi giới hạn ở comment đầu file. |
+| R4-3 | security | `th1-prod-start.mjs:49-58, 204, 276, 293` | Smoke truyền gần như toàn bộ env của máy cho `next build`/`next start` và in nguyên output khi fail; nếu sau này output có chứa giá trị env thì lọt vào log CI. Hiện không có lỗ hổng. | Đề xuất: allowlist env cho process con; khi fail chỉ in vài dòng cuối hoặc dòng `startup.unsafe_runtime_config`. |
+
+### Gợi ý
+| # | Nguồn | Vấn đề | Xử lý |
+| --- | --- | --- | --- |
+| R4-G1 | security | `scripts/migrate.mjs:154`: `--local` nhận cả khi `NODE_ENV` không đặt hoặc lạ, chưa theo allowlist C5. | Đề xuất đổi sang allowlist, kèm test. |
+| R4-G2 | security | Khi T035 có route dùng DB: thêm ca smoke `next start` với `NODE_ENV=development`, không `DATABASE_URL`, gọi route → `INTERNAL_ERROR`, không kết nối `localhost:5432`. | Ghi vào T035 cùng R3-G2. |
+| R4-G3 | security | Thiếu `DATABASE_URL` chỉ phát hiện ở request đầu tiên. | Đề xuất gọi `readDbConfig()` trong kiểm lúc khởi động (sẵn sàng vận hành). |
+| R4-G4 | security | Race rất nhỏ: PID bị cấp lại giữa `isRunning()` và `taskkill /T /F`. | Đề xuất chấp nhận, ghi chú. |
+| R4-G5 | code | `resolveDatabaseUrl` giờ đọc thêm `process.env.NODE_ENV` toàn cục qua `isProductionBuild()`. | Đề xuất một dòng JSDoc. |
+| R4-G6 | code | `define-op.ts:169`: `!isProductionBuild() &&` không đổi hành vi lúc chạy, chỉ là lớp ghim bằng test. | Không cần sửa. |
+| R4-G7 | code | Comment ngắt dòng lệch ở `instrumentation.ts:10`; test R3-1 thứ hai gần trùng hành vi mặc định. | Thẩm mỹ, làm khi tiện. |
+| R4-G8 | code | Thông báo `DbConfigError` tiếng Anh: dành cho người vận hành, không phải lỗi người dùng thấy, không vi phạm C3. | Chờ chủ dự án xác nhận (giữ tiếng Anh). |
+
+### Bất đồng
+Không có.
