@@ -9,6 +9,7 @@
 // before resolving the target (403 leaks before 404) and must be reported.
 import { beforeAll, describe, expect, it } from 'vitest';
 import type { Actor } from '../../../src/server/auth/actor';
+import { ACTION_RULES } from '../../../src/server/auth/authorize';
 import type { DbClient } from '../../../src/server/db/client';
 import { useFreshDb } from '../helpers/db';
 import { TARGETLESS_CREATE_OPS, TEST_OWNER, WRITE_CASES, type WriteCase } from './cases';
@@ -187,6 +188,13 @@ async function checkReadRow(row: ReadCase): Promise<void> {
 }
 
 describe('FR-016 every write and read op follows matrix D1', () => {
+  it('R2-G8 the hand-written D1 table names exactly the actions of ACTION_RULES (names only)', () => {
+    // Only the key sets are compared, never the rules: the expected rule of each action still
+    // comes from the hand-written table, not from authorize().
+    const sorted = (keys: string[]) => [...keys].sort();
+    expect(sorted(Object.keys(D1))).toEqual(sorted(Object.keys(ACTION_RULES)));
+  });
+
   it('the hand-written D1 table names every action used by the tables', () => {
     const actions = [
       ...WRITE_CASES.map((row) => row.op.writeOp.action as string),
