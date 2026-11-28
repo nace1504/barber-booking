@@ -24,7 +24,12 @@ beforeEach(() => {
   // Start from a known environment whatever the shell running the tests has set.
   vi.stubEnv('AUTH_DEV_STUB', undefined);
   vi.stubEnv('TEST_HOOKS', undefined);
+  vi.stubEnv('DATABASE_URL', undefined);
+  vi.stubEnv('DB_LOCK_TIMEOUT_MS', undefined);
 });
+
+// Syntactically valid, never connected to (startup only reads it); not a secret.
+const FAKE_DATABASE_URL = 'postgres://app_runtime:not-a-secret@127.0.0.1:1/unit';
 
 afterEach(() => {
   vi.unstubAllEnvs();
@@ -77,13 +82,58 @@ describe('instrumentation register()', () => {
     expect(stderr.join('')).toContain('AUTH_DEV_STUB');
   });
 
-  it('register() passes with NODE_ENV=production and no flags', async () => {
+  it('register() passes with NODE_ENV=production, no flags and DATABASE_URL set', async () => {
     vi.stubEnv('NEXT_RUNTIME', 'nodejs');
     vi.stubEnv('NODE_ENV', 'production');
+    vi.stubEnv('DATABASE_URL', FAKE_DATABASE_URL);
     await register();
     expect(assertSpy).toHaveBeenCalledTimes(1);
     expect(exitSpy).not.toHaveBeenCalled();
     expect(stderr).toEqual([]);
+  });
+
+  // Vitest does not replace process.env.NODE_ENV, so NODE_ENV=production here makes
+  // isProductionBuild() true, as in a `next build` output.
+  it('R4-G3 a production build without DATABASE_URL exits non-zero at startup', async () => {
+    vi.stubEnv('NEXT_RUNTIME', 'nodejs');
+    vi.stubEnv('NODE_ENV', 'production');
+    for (const value of [undefined, '', '   ']) {
+      exitSpy.mockClear();
+      stderr = [];
+      vi.stubEnv('DATABASE_URL', value);
+      await register();
+      const where = `DATABASE_URL=${JSON.stringify(value)}`;
+      expect(exitSpy, where).toHaveBeenCalledTimes(1);
+      expect(exitSpy, where).toHaveBeenCalledWith(1);
+      const line = stderr.join('');
+      expect(line, where).toContain('"event":"startup.invalid_db_config"');
+      expect(line, where).toContain('DATABASE_URL is not set');
+      expect(line, where).not.toContain('local-dev-only');
+    }
+  });
+
+  it('R4-G3 the DB config refusal never contains a value of the environment (sentinels)', async () => {
+    vi.stubEnv('NEXT_RUNTIME', 'nodejs');
+    vi.stubEnv('NODE_ENV', 'production');
+    const sentinel = 'sentinel-r4-g3-db-password-5e21';
+    vi.stubEnv('DATABASE_URL', `mysql://app:${sentinel}@db.example:3306/app`);
+    await register();
+    expect(exitSpy).toHaveBeenCalledWith(1);
+    const output = stderr.join('');
+    expect(output).toContain('"event":"startup.invalid_db_config"');
+    expect(output).toContain('DATABASE_URL');
+    expect(output).not.toContain(sentinel);
+    expect(output).not.toContain('mysql://');
+  });
+
+  it('R4-G3 outside a production build a missing DATABASE_URL keeps the local default', async () => {
+    vi.stubEnv('NEXT_RUNTIME', 'nodejs');
+    for (const nodeEnv of ['development', 'test']) {
+      vi.stubEnv('NODE_ENV', nodeEnv);
+      await register();
+      expect(exitSpy, nodeEnv).not.toHaveBeenCalled();
+      expect(stderr, nodeEnv).toEqual([]);
+    }
   });
 
   it('R2-5 register() skips the check only when NEXT_RUNTIME is exactly "edge" (fail closed)', async () => {

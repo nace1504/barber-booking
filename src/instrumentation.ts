@@ -9,7 +9,9 @@
 //   AUTH_DEV_STUB or TEST_HOOKS in any `next build` output whatever NODE_ENV is at run time
 //   (R2-1, src/server/build-mode.ts). A
 //   production build with either flag declared therefore never serves a request (smoke test
-//   tests/smoke/th1-prod-start.mjs).
+//   tests/smoke/th1-prod-start.mjs). It then runs readDbConfig() without connecting (R4-G3), so a
+//   production build without DATABASE_URL also exits with code 1 at startup instead of failing on
+//   the first request.
 // - edge runtime: nothing. F1 has no edge routes or middleware, and the edge sandbox has neither
 //   the full process environment nor process.exit. When self-hosted, edge code runs inside the
 //   nodejs server process, which the nodejs branch has already checked. Next replaces

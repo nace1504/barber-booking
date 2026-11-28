@@ -13,6 +13,11 @@
 // Controls: the same probe against a plain HTTP server does see a response, and `next start` of
 // the same build without any flag answers (not vacuous).
 //
+// DATABASE_URL (R4-G3): register() also runs readDbConfig(), so a production build without
+// DATABASE_URL exits at startup; one case checks exactly that. Every other case passes
+// FAKE_DATABASE_URL: valid syntax, port 1 on 127.0.0.1, never connected to (no route of the build
+// touches the database yet, and startup only reads the variable); not a secret.
+//
 // Isolation from local env files: Next loads `.env*` from the directory it serves. Every
 // `next start` here serves a throw-away copy of the build (`.next` without its cache,
 // package.json, next.config.ts, and a link to node_modules) in a temp directory that has no
@@ -315,6 +320,8 @@ if (build.status !== 0) {
 }
 console.log('  # next build done');
 
+const FAKE_DATABASE_URL = 'postgres://app_runtime:not-a-secret@127.0.0.1:1/smoke';
+
 const refused = [
   ['production', 'TEST_HOOKS declared but empty', 'TEST_HOOKS', { TEST_HOOKS: '' }],
   ['production', 'TEST_HOOKS=1', 'TEST_HOOKS', { TEST_HOOKS: '1' }],
@@ -329,7 +336,7 @@ const appDir = isolatedAppDir();
 active.appDir = appDir;
 try {
   // Control: the same isolated build without any flag starts and answers a request.
-  const control = await startBuild(appDir, 'production', {});
+  const control = await startBuild(appDir, 'production', { DATABASE_URL: FAKE_DATABASE_URL });
   check(
     'control: next start of the isolated build without any flag answers a request',
     control.seen.has('response') && refusalLine(control.output) === undefined,
@@ -339,7 +346,7 @@ try {
   console.log(`  # probes seen: ${[...control.seen].join(', ')}`);
 
   for (const [nodeEnv, label, flag, extraEnv] of refused) {
-    const run = await startBuild(appDir, nodeEnv, extraEnv);
+    const run = await startBuild(appDir, nodeEnv, { DATABASE_URL: FAKE_DATABASE_URL, ...extraEnv });
     const refusal = refusalLine(run.output);
     check(
       `TH-1 production build with NODE_ENV=${nodeEnv} and ${label} exits with non-zero code ` +
@@ -351,6 +358,27 @@ try {
         refusal !== undefined &&
         refusal.includes(flag) &&
         !refusal.includes(otherFlag[flag]),
+      `  exit=${JSON.stringify(run.exit)} probes=${[...run.seen].join(',')}\n` +
+        outputTail(run.output),
+    );
+    console.log(`  # exit=${JSON.stringify(run.exit)} probes seen: ${[...run.seen].join(', ')}`);
+  }
+
+  // R4-G3: no flag, no DATABASE_URL: refused at startup, before any request is answered.
+  {
+    const run = await startBuild(appDir, 'production', {});
+    const dbLine = run.output
+      .split('\n')
+      .find((line) => line.includes('"event":"startup.invalid_db_config"'));
+    check(
+      'R4-G3 production build without DATABASE_URL exits with non-zero code and never answers ' +
+        'a request',
+      run.exit !== undefined &&
+        run.exit.signal === null &&
+        run.exit.code !== 0 &&
+        !run.seen.has('response') &&
+        dbLine !== undefined &&
+        dbLine.includes('DATABASE_URL is not set'),
       `  exit=${JSON.stringify(run.exit)} probes=${[...run.seen].join(',')}\n` +
         outputTail(run.output),
     );
