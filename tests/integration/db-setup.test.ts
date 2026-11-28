@@ -6,7 +6,18 @@ import { fileURLToPath } from 'node:url';
 import { describe, expect, inject, it } from 'vitest';
 import { appliedVersions, migrateDown, migrateUp } from '../../scripts/migrate.mjs';
 import vitestConfig from '../../vitest.config';
-import { adminUrl, dropLeftoverTestDatabases, TEST_DB_PREFIX } from './global-setup';
+import {
+  acquireRunLock,
+  adminUrl,
+  DEFAULT_RUN_LOCK_TIMEOUT_MS,
+  dropLeftoverTestDatabases,
+  readRunLockTimeoutMs,
+  RUN_LOCK_APP_NAME,
+  RUN_LOCK_KEY,
+  RUN_LOCK_TIMEOUT_ENV,
+  RunLockBusyError,
+  TEST_DB_PREFIX,
+} from './global-setup';
 import {
   freshDb,
   openConnectionCount,
@@ -22,6 +33,69 @@ async function databaseExists(name: string): Promise<boolean> {
   return withAdmin(async (admin) => {
     const rows = await admin`SELECT 1 FROM pg_database WHERE datname = ${name}`;
     return rows.length === 1;
+  });
+}
+
+/**
+ * Runs a nested Vitest integration run (with its own globalSetup) and extra environment
+ * variables. VITEST* variables of the current run are not inherited.
+ */
+function runNestedIntegration(extraEnv: NodeJS.ProcessEnv): {
+  status: number | null;
+  output: string;
+} {
+  const env: NodeJS.ProcessEnv = {};
+  for (const [key, value] of Object.entries(process.env)) {
+    if (!key.startsWith('VITEST')) env[key] = value;
+  }
+  Object.assign(env, extraEnv);
+  const run = spawnSync(
+    process.execPath,
+    [
+      path.join(root, 'node_modules', 'vitest', 'vitest.mjs'),
+      'run',
+      '--project',
+      'integration',
+      'tests/integration/db-setup.test.ts',
+    ],
+    { cwd: root, env, encoding: 'utf8', timeout: 90_000 },
+  );
+  return { status: run.status, output: `${run.stdout}\n${run.stderr}` };
+}
+
+/** Polls (bounded) until `check` is true: a conditional wait, not a fixed sleep. */
+async function waitUntil(check: () => Promise<boolean>, timeoutMs = 10_000): Promise<void> {
+  const deadline = Date.now() + timeoutMs;
+  while (!(await check())) {
+    if (Date.now() > deadline) throw new Error('waitUntil: condition not met in time');
+    await new Promise((resolve) => setTimeout(resolve, 25));
+  }
+}
+
+type LockRow = { granted: boolean; app: string };
+
+/** Sessions holding or waiting for the advisory lock `key` on the admin database. */
+async function advisoryLockRows(key: number): Promise<LockRow[]> {
+  return withAdmin(async (admin) => {
+    const rows = await admin`
+      SELECT l.granted, a.application_name AS app
+      FROM pg_locks l JOIN pg_stat_activity a ON a.pid = l.pid
+      WHERE l.locktype = 'advisory' AND l.classid = 0 AND l.objid = ${key} AND l.objsubid = 1
+        AND l.database = (SELECT oid FROM pg_database WHERE datname = current_database())
+      ORDER BY l.granted DESC`;
+    return rows.map((r) => ({ granted: Boolean(r.granted), app: String(r.app) }));
+  });
+}
+
+/** Holders of the real run lock; other runs may be queued behind it (granted = false). */
+async function runLockHolders(): Promise<string[]> {
+  return (await advisoryLockRows(RUN_LOCK_KEY)).filter((r) => r.granted).map((r) => r.app);
+}
+
+async function testDatabaseNames(): Promise<string[]> {
+  return withAdmin(async (admin) => {
+    const rows = await admin`SELECT datname FROM pg_database WHERE datname LIKE ${'bb\\_test\\_%'}`;
+    return rows.map((r) => String(r.datname));
   });
 }
 
@@ -121,29 +195,87 @@ describe('db setup', () => {
     // A nested Vitest run with an unreachable DATABASE_ADMIN_URL must exit non-zero from
     // globalSetup, explain how to fix it, and never print the password.
     const password = 'not-the-real-password-7f3a';
-    const env: NodeJS.ProcessEnv = {};
-    for (const [key, value] of Object.entries(process.env)) {
-      if (!key.startsWith('VITEST')) env[key] = value;
-    }
-    env.DATABASE_ADMIN_URL = `postgres://postgres:${password}@127.0.0.1:1/postgres`;
-    const run = spawnSync(
-      process.execPath,
-      [
-        path.join(root, 'node_modules', 'vitest', 'vitest.mjs'),
-        'run',
-        '--project',
-        'integration',
-        'tests/integration/db-setup.test.ts',
-      ],
-      { cwd: root, env, encoding: 'utf8', timeout: 90_000 },
-    );
-    const output = `${run.stdout}\n${run.stderr}`;
+    const run = runNestedIntegration({
+      DATABASE_ADMIN_URL: `postgres://postgres:${password}@127.0.0.1:1/postgres`,
+    });
+    const output = run.output;
     expect(run.status, output).not.toBe(0);
     expect(output).toContain('could not connect with DATABASE_ADMIN_URL (127.0.0.1:1');
     expect(output).toContain('docker compose up -d');
     expect(output).not.toContain(password);
     expect(output).not.toMatch(/\d+ passed/);
   }, 120_000);
+
+  it('T004 test database names carry the run id and the run lock is held for the whole run', async () => {
+    const runId = inject('dbRunId');
+    expect(runId).toMatch(/^[a-z0-9]+$/);
+    expect(inject('dbTemplate')).toBe(`${TEST_DB_PREFIX}${runId}_tpl`);
+    expect(db().name.startsWith(`${TEST_DB_PREFIX}${runId}_`)).toBe(true);
+    expect(await runLockHolders()).toEqual([`${RUN_LOCK_APP_NAME}:${runId}`]);
+  });
+
+  it('T004 a second run waits for the run lock, then fails clearly without touching any database', async () => {
+    const runId = inject('dbRunId');
+    // A leftover of an older run: a run without the lock must not clean it up.
+    const decoy = `${TEST_DB_PREFIX}decoy0run_leftover`;
+    await withAdmin(async (admin) => {
+      await admin.unsafe(`DROP DATABASE IF EXISTS ${decoy}`);
+      await admin.unsafe(`CREATE DATABASE ${decoy}`);
+    });
+    try {
+      const run = runNestedIntegration({ [RUN_LOCK_TIMEOUT_ENV]: '1500' });
+      expect(run.status, run.output).not.toBe(0);
+      expect(run.output).toContain('Đang có lượt check khác chạy');
+      expect(run.output).toContain('chờ lượt kia xong');
+      expect(run.output).not.toContain(new URL(adminUrl()).password);
+      expect(run.output).not.toMatch(/\d+ passed/);
+
+      // Every database of this run is intact and the second run created none of its own.
+      expect(await databaseExists(inject('dbTemplate'))).toBe(true);
+      expect(await databaseExists(db().name)).toBe(true);
+      expect(await databaseExists(decoy)).toBe(true);
+      const foreign = (await testDatabaseNames()).filter(
+        (name) => name !== decoy && !name.startsWith(`${TEST_DB_PREFIX}${runId}_`),
+      );
+      expect(foreign).toEqual([]);
+      expect(await runLockHolders()).toEqual([`${RUN_LOCK_APP_NAME}:${runId}`]);
+    } finally {
+      await withAdmin((admin) => admin.unsafe(`DROP DATABASE IF EXISTS ${decoy}`));
+    }
+  }, 120_000);
+
+  it('T004 a waiting run gets the lock once the holder releases it, and gives up after its timeout', async () => {
+    // Same code path as globalSetup, on another key so the real run lock is not involved.
+    const key = RUN_LOCK_KEY + 1000;
+    const url = adminUrl();
+    const holder = await acquireRunLock(url, { timeoutMs: 5_000, key });
+    let acquired: Awaited<ReturnType<typeof acquireRunLock>> | undefined;
+    try {
+      await expect(acquireRunLock(url, { timeoutMs: 200, key })).rejects.toBeInstanceOf(
+        RunLockBusyError,
+      );
+
+      const waiter = acquireRunLock(url, { timeoutMs: 20_000, key });
+      await waitUntil(async () => (await advisoryLockRows(key)).some((row) => !row.granted));
+      await holder.release();
+      acquired = await waiter;
+      expect((await advisoryLockRows(key)).map((r) => r.granted)).toEqual([true]);
+    } finally {
+      await holder.release();
+      await acquired?.release();
+    }
+    expect(await advisoryLockRows(key)).toEqual([]);
+  });
+
+  it('T004 run lock wait defaults to 120 s and can be lowered for tests only', () => {
+    expect(DEFAULT_RUN_LOCK_TIMEOUT_MS).toBe(120_000);
+    expect(readRunLockTimeoutMs({})).toBe(120_000);
+    expect(readRunLockTimeoutMs({ [RUN_LOCK_TIMEOUT_ENV]: '1500' })).toBe(1500);
+    expect(() => readRunLockTimeoutMs({ [RUN_LOCK_TIMEOUT_ENV]: '0' })).toThrow('positive integer');
+    expect(() => readRunLockTimeoutMs({ [RUN_LOCK_TIMEOUT_ENV]: 'abc' })).toThrow(
+      'positive integer',
+    );
+  });
 
   it('T004 admin URL must point to a local host', () => {
     expect(() =>
@@ -213,9 +345,9 @@ describe('db setup', () => {
 
     const [setting] = await a`SHOW max_connections`;
     const maxConnections = Number(setting?.max_connections);
-    // Every worker holds at most PER_WORKER_CONNECTION_LIMIT; globalSetup holds 1 and has
-    // released it before tests start, but count it anyway.
-    const worstCase = integrationMaxWorkers() * PER_WORKER_CONNECTION_LIMIT + 1;
+    // Every worker holds at most PER_WORKER_CONNECTION_LIMIT; globalSetup keeps 1 (the run lock)
+    // and a nested run started by a test opens at most 1 while it waits for that lock.
+    const worstCase = integrationMaxWorkers() * PER_WORKER_CONNECTION_LIMIT + 1 + 1;
     expect(worstCase).toBeLessThan(maxConnections);
 
     // The budget is enforced, not just documented.

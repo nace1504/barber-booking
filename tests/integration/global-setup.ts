@@ -1,6 +1,10 @@
 // Integration test bootstrap (T004, GT-8, GT-10): creates the application roles, a template
 // database migrated with scripts/migrate.mjs, and drops test databases left by interrupted runs.
 // Each test file then clones the template (tests/integration/helpers/db.ts).
+//
+// Two runs on one machine are serialized by a session advisory lock on the admin database
+// (RUN_LOCK_KEY), held by a dedicated connection for the whole run. Nothing is created or dropped
+// before the lock is held; if the process dies, PostgreSQL releases the lock with the connection.
 import { randomBytes } from 'node:crypto';
 import postgres, { type Sql } from 'postgres';
 import type { TestProject } from 'vitest/node';
@@ -25,6 +29,21 @@ const TEST_ROLE_PASSWORD = 'local-dev-only';
 
 export type AppRole = 'app_migrator' | 'app_runtime';
 export const APP_ROLES: readonly AppRole[] = ['app_migrator', 'app_runtime'];
+
+/** Session advisory lock key held by a run for its whole duration (admin database). */
+export const RUN_LOCK_KEY = 7_340_003;
+
+/** application_name of the connection holding the run lock (suffixed with the run id). */
+export const RUN_LOCK_APP_NAME = 'bb-test-run-lock';
+
+/** Default wait for the run lock; fits the 2-minute budget of scripts/check.sh. */
+export const DEFAULT_RUN_LOCK_TIMEOUT_MS = 120_000;
+
+/**
+ * Test-only override of the run lock wait (milliseconds), so that tests of the concurrent-run case
+ * do not wait two minutes. Not an application setting.
+ */
+export const RUN_LOCK_TIMEOUT_ENV = 'BB_TEST_RUN_LOCK_TIMEOUT_MS';
 
 const LOCAL_HOSTS = new Set(['localhost', '127.0.0.1', '[::1]', '::1']);
 const DB_NAME = /^[a-z0-9_]{1,63}$/;
@@ -58,12 +77,17 @@ function describeTarget(url: string): string {
  * Opens an admin pool and proves it works. Fails loudly (never skips, POLICIES P5) with a hint,
  * without echoing the connection string or its password.
  */
-export async function connectAdmin(url: string, max = 1): Promise<Sql> {
+export async function connectAdmin(
+  url: string,
+  max = 1,
+  options: postgres.Options<Record<string, never>> = {},
+): Promise<Sql> {
   const sql = postgres(url, {
-    max,
     connect_timeout: 5,
     onnotice: () => {},
     connection: { application_name: 'bb-test-admin' },
+    ...options,
+    max,
   });
   try {
     await sql`SELECT 1`;
@@ -80,6 +104,72 @@ export async function connectAdmin(url: string, max = 1): Promise<Sql> {
       { cause: error },
     );
   }
+}
+
+export function readRunLockTimeoutMs(
+  env: Readonly<Record<string, string | undefined>> = process.env,
+): number {
+  const raw = env[RUN_LOCK_TIMEOUT_ENV]?.trim();
+  if (!raw) return DEFAULT_RUN_LOCK_TIMEOUT_MS;
+  if (!/^[1-9][0-9]*$/.test(raw)) {
+    throw new Error(`${RUN_LOCK_TIMEOUT_ENV} must be a positive integer (milliseconds).`);
+  }
+  return Number(raw);
+}
+
+export class RunLockBusyError extends Error {
+  constructor(timeoutMs: number) {
+    super(
+      `Đang có lượt check khác chạy (bash scripts/check.sh hoặc npm run test:integration) trên ` +
+        `cùng DB quản trị; đã chờ ${Math.round(timeoutMs / 1000)} s mà chưa lấy được khóa. ` +
+        'Hãy chờ lượt kia xong rồi chạy lại. Lượt này không tạo hay xóa DB test nào.',
+    );
+    this.name = 'RunLockBusyError';
+  }
+}
+
+export type RunLock = {
+  /** Releases the lock and closes its dedicated connection. Safe to call twice. */
+  release(): Promise<void>;
+};
+
+/**
+ * Takes the session advisory lock `key` on a dedicated admin connection, waiting at most
+ * `timeoutMs` (server-side `lock_timeout`, no polling). Throws RunLockBusyError on timeout.
+ * The connection never expires on its own (`max_lifetime`/`idle_timeout` off), so the lock is
+ * held until release() or until the process dies.
+ */
+export async function acquireRunLock(
+  url: string,
+  { timeoutMs, key = RUN_LOCK_KEY, runId }: { timeoutMs: number; key?: number; runId?: string },
+): Promise<RunLock> {
+  const holder = await connectAdmin(url, 1, {
+    max_lifetime: null,
+    idle_timeout: null,
+    // The run id in application_name lets tests tell which run holds the lock.
+    connection: { application_name: runId ? `${RUN_LOCK_APP_NAME}:${runId}` : RUN_LOCK_APP_NAME },
+  });
+  try {
+    await holder.unsafe(`SET lock_timeout = ${Math.trunc(timeoutMs)}`);
+    await holder`SELECT pg_advisory_lock(${key})`;
+    await holder`SET lock_timeout = 0`;
+  } catch (error) {
+    await holder.end({ timeout: 1 }).catch(() => {});
+    if ((error as { code?: unknown }).code === '55P03') throw new RunLockBusyError(timeoutMs);
+    throw error;
+  }
+  let released = false;
+  return {
+    async release() {
+      if (released) return;
+      released = true;
+      try {
+        await holder`SELECT pg_advisory_unlock(${key})`;
+      } finally {
+        await holder.end({ timeout: 5 });
+      }
+    },
+  };
 }
 
 /** Connection string for an application role on a given database, on the admin's server. */
@@ -138,6 +228,34 @@ export default async function setup(project: TestProject): Promise<() => Promise
   const runId = `${Date.now().toString(36)}${randomBytes(3).toString('hex')}`;
   const template = assertDbName(`${TEST_DB_PREFIX}${runId}_tpl`);
 
+  // Wait for any other run first: nothing below may run before the lock is held.
+  const runLock = await acquireRunLock(url, { timeoutMs: readRunLockTimeoutMs(), runId });
+  try {
+    await prepareTemplate(url, runId, template);
+  } catch (error) {
+    await runLock.release().catch(() => {});
+    throw error;
+  }
+
+  project.provide('dbRunId', runId);
+  project.provide('dbTemplate', template);
+
+  return async () => {
+    try {
+      const teardownAdmin = await connectAdmin(url);
+      try {
+        await dropRunDatabases(teardownAdmin, runId);
+      } finally {
+        await teardownAdmin.end({ timeout: 5 });
+      }
+    } finally {
+      await runLock.release();
+    }
+  };
+}
+
+/** Runs only while holding the run lock: no other run can be using test databases. */
+async function prepareTemplate(url: string, runId: string, template: string): Promise<void> {
   const admin = await connectAdmin(url);
   try {
     await dropLeftoverTestDatabases(admin, runId);
@@ -157,16 +275,4 @@ export default async function setup(project: TestProject): Promise<() => Promise
   } finally {
     await admin.end({ timeout: 5 });
   }
-
-  project.provide('dbRunId', runId);
-  project.provide('dbTemplate', template);
-
-  return async () => {
-    const teardownAdmin = await connectAdmin(url);
-    try {
-      await dropRunDatabases(teardownAdmin, runId);
-    } finally {
-      await teardownAdmin.end({ timeout: 5 });
-    }
-  };
 }
