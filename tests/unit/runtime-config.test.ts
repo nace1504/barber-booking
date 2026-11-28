@@ -4,7 +4,9 @@
 import { describe, expect, it } from 'vitest';
 import { UnsafeRuntimeConfigError, assertSafeRuntimeConfig } from '../../src/server/runtime-config';
 
-const SECRET_URL = 'postgres://app_runtime:very-secret-password@db.example:5432/app';
+/** Common prefix of every sentinel value below; it must never appear in a message (R2-G5). */
+const SENTINEL = 'sentinel-5c1e8b7a';
+const SECRET_URL = `postgres://app_runtime:${SENTINEL}-db-password-0f42@db.example:5432/app`;
 
 type Env = Record<string, string | undefined>;
 
@@ -79,25 +81,17 @@ describe('assertSafeRuntimeConfig (TH-1, allowlist)', () => {
   });
 
   it('TH-1 error message names the flags and the allowed NODE_ENV values only, never a value', () => {
-    for (const nodeEnv of ['production', 'staging-secret-env', 'Production']) {
+    for (const nodeEnv of ['production', `${SENTINEL}-node-env-staging-77d3`, 'Production']) {
       const error = errorOf({
         NODE_ENV: nodeEnv,
-        TEST_HOOKS: 'hook-value-xyz',
-        AUTH_DEV_STUB: 'stub-value-abc',
+        TEST_HOOKS: `${SENTINEL}-test-hooks-value-a9e1`,
+        AUTH_DEV_STUB: `${SENTINEL}-auth-dev-stub-value-3b6c`,
         DATABASE_URL: SECRET_URL,
       });
       const message = (error as Error).message;
       expect(message).toContain('AUTH_DEV_STUB, TEST_HOOKS');
       expect(message).toContain('"development" or "test"');
-      for (const value of [
-        'very-secret-password',
-        'db.example',
-        'hook-value-xyz',
-        'stub-value-abc',
-        'staging-secret-env',
-        'Production',
-        'production',
-      ]) {
+      for (const value of [SENTINEL, 'db.example', 'Production', 'production']) {
         expect(message, `${nodeEnv}: ${value}`).not.toContain(value);
       }
     }

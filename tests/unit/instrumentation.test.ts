@@ -47,8 +47,25 @@ describe('instrumentation register()', () => {
       const line = stderr.join('');
       expect(line).toContain('"event":"startup.unsafe_runtime_config"');
       expect(line).toContain('TEST_HOOKS');
-      expect(line).not.toContain(process.env.DATABASE_URL ?? '\u0000');
     }
+  });
+
+  it('TH-1 the refusal log never contains a value of the environment (long sentinel values, R2-G5)', async () => {
+    const sentinels = {
+      TEST_HOOKS: 'sentinel-7f3a9c2e-test-hooks-value-41d8',
+      AUTH_DEV_STUB: 'sentinel-7f3a9c2e-auth-dev-stub-value-b6e0',
+      DATABASE_URL: 'postgres://app:sentinel-7f3a9c2e-db-password-93c1@db.example:5432/app',
+    };
+    vi.stubEnv('NEXT_RUNTIME', 'nodejs');
+    vi.stubEnv('NODE_ENV', 'production');
+    for (const [name, value] of Object.entries(sentinels)) vi.stubEnv(name, value);
+    await register();
+    expect(exitSpy).toHaveBeenCalledWith(1);
+    const output = stderr.join('');
+    expect(output).toContain('"event":"startup.unsafe_runtime_config"');
+    expect(output).toContain('AUTH_DEV_STUB, TEST_HOOKS');
+    expect(output).not.toContain('sentinel-7f3a9c2e');
+    for (const value of Object.values(sentinels)) expect(output).not.toContain(value);
   });
 
   it('TH-1 register() exits non-zero when NODE_ENV=production and AUTH_DEV_STUB=1', async () => {
