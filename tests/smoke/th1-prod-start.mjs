@@ -19,6 +19,18 @@
 // `.env*` file, so the outcome depends only on the environment set below. The repository's env
 // files are never read, changed or renamed by this script.
 //
+// Interruption (R3-G7): on SIGINT/SIGTERM (Ctrl+C) the script stops the running `next start` and
+// removes the temp directory before exiting. `next start` (Next.js 16.4) serves in its own process
+// and spawns no long-lived child (the only child_process use in start-server.js is a short
+// `lsof`/`netstat` lookup after EADDRINUSE); stopChild() still ends the whole tree on Windows with
+// the built-in `taskkill /T /F` in case a later Next version adds one. Limits: a signal that
+// arrives during `next build` (spawnSync) or while the build is being copied is handled only when
+// that synchronous step returns (Ctrl+C reaches `next build` directly through the console); a hard
+// kill of this script (SIGKILL, closing the terminal, Task Manager) runs no handler and may leave a
+// `th1-smoke-*` directory with a node_modules junction in the temp folder: remove the junction
+// first (`rmdir` of the node_modules link on Windows, `unlink` elsewhere; never a recursive delete
+// through it), then the directory.
+//
 // Run with `npm run test:smoke` (CI step from T003; not part of check.sh, GT-5).
 import { spawn, spawnSync } from 'node:child_process';
 import fs from 'node:fs';
@@ -137,6 +149,49 @@ function removeAppDir(dir) {
   fs.rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
 }
 
+/** The `next start` process and temp directory in use, for the signal handler (R3-G7). */
+const active = { child: undefined, appDir: undefined };
+
+function isRunning(child) {
+  return child.exitCode === null && child.signalCode === null;
+}
+
+/** Stops `child` and, on Windows, any process it started (`taskkill /T`, built into Windows). */
+function stopChild(child) {
+  if (!isRunning(child)) return;
+  if (process.platform === 'win32') {
+    const result = spawnSync('taskkill', ['/pid', String(child.pid), '/T', '/F'], {
+      stdio: 'ignore',
+    });
+    if (result.status === 0) return;
+  }
+  child.kill();
+}
+
+for (const signal of ['SIGINT', 'SIGTERM']) {
+  process.once(signal, () => {
+    console.error(`# ${signal}: stopping next start and removing the temp app dir`);
+    let done = false;
+    const finish = () => {
+      if (done) return;
+      done = true;
+      if (active.appDir !== undefined) {
+        try {
+          removeAppDir(active.appDir);
+        } catch (error) {
+          console.error(`could not remove ${active.appDir}: ${error.message}`);
+        }
+      }
+      process.exit(signal === 'SIGINT' ? 130 : 143);
+    };
+    const child = active.child;
+    if (child === undefined || !isRunning(child)) return finish();
+    child.once('exit', finish);
+    stopChild(child);
+    setTimeout(finish, 5000).unref();
+  });
+}
+
 /**
  * Starts `next start` on `appDir` with NODE_ENV=`nodeEnv` and `extraEnv`, probes it until it
  * exits, answers or times out, then stops it if it is still running.
@@ -149,6 +204,7 @@ async function startBuild(appDir, nodeEnv, extraEnv) {
     env: { ...baseEnv(), NODE_ENV: nodeEnv, ...extraEnv },
     stdio: ['ignore', 'pipe', 'pipe'],
   });
+  active.child = child;
   let output = '';
   child.stdout.on('data', (chunk) => (output += chunk));
   child.stderr.on('data', (chunk) => (output += chunk));
@@ -157,8 +213,9 @@ async function startBuild(appDir, nodeEnv, extraEnv) {
     child.once('exit', (code, signal) => resolve((exit = { code, signal }))),
   );
   const seen = await probeUntil(port, () => exit !== undefined, Date.now() + EXIT_TIMEOUT_MS);
-  if (exit === undefined) child.kill();
+  if (exit === undefined) stopChild(child);
   await exited;
+  active.child = undefined;
   return { exit, seen, output };
 }
 
@@ -209,6 +266,7 @@ const refused = [
 const otherFlag = { AUTH_DEV_STUB: 'TEST_HOOKS', TEST_HOOKS: 'AUTH_DEV_STUB' };
 
 const appDir = isolatedAppDir();
+active.appDir = appDir;
 try {
   // Control: the same isolated build without any flag starts and answers a request.
   const control = await startBuild(appDir, 'production', {});
@@ -238,6 +296,7 @@ try {
   }
 } finally {
   removeAppDir(appDir);
+  active.appDir = undefined;
 }
 
 if (failures.length > 0) {
