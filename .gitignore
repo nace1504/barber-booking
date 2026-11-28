@@ -41,3 +41,7 @@ data/raw/
 .next/
 test-results/
 playwright-report/
+
+# typescript / next generated
+*.tsbuildinfo
+next-env.d.ts

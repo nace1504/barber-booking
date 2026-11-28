@@ -1,5 +1,5 @@
 import { spawnSync } from 'node:child_process';
-import { readFileSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { ESLint } from 'eslint';
@@ -27,7 +27,8 @@ function runCheckSh(args: string[], env: NodeJS.ProcessEnv = process.env) {
  * database (the integration globalSetup) fails loudly instead of silently using it.
  */
 function nestedVitestEnv(): NodeJS.ProcessEnv {
-  const env: NodeJS.ProcessEnv = {};
+  // Cast: Next.js types declare NODE_ENV as required in ProcessEnv (T014).
+  const env = {} as NodeJS.ProcessEnv;
   for (const [key, value] of Object.entries(process.env)) {
     if (!key.startsWith('VITEST')) env[key] = value;
   }
@@ -197,6 +198,25 @@ describe('tooling', () => {
       }
     },
   );
+
+  it('P5 package.json defines test:smoke', () => {
+    // The CI step (T003) runs `npm run test:smoke --if-present`: renaming or removing the script
+    // would silently skip the TH-1 smoke test.
+    const pkg = JSON.parse(readFileSync(path.join(root, 'package.json'), 'utf8')) as {
+      scripts: Record<string, string>;
+    };
+    expect(pkg.scripts['test:smoke']).toBe('node tests/smoke/th1-prod-start.mjs');
+    expect(existsSync(path.join(root, 'tests', 'smoke', 'th1-prod-start.mjs'))).toBe(true);
+    const ci = readFileSync(path.join(root, '.github', 'workflows', 'ci.yml'), 'utf8');
+    expect(ci).toMatch(/^\s*- run: npm run test:smoke --if-present\s*$/m);
+  });
+
+  it('QT-3 .github/workflows/ci.yml runs "bash scripts/check.sh --full"', () => {
+    // Read only: CI must run the concurrency tests 50 times, not the default 5.
+    const ci = readFileSync(path.join(root, '.github', 'workflows', 'ci.yml'), 'utf8');
+    expect(ci).toMatch(/^\s*- run: bash scripts\/check\.sh --full\s*$/m);
+    expect(ci).not.toMatch(/^\s*- run: bash scripts\/check\.sh\s*$/m);
+  });
 
   it('QT-3 check.sh sets CONCURRENCY_RUNS=5 by default and 50 with --full; unknown argument exits non-zero', () => {
     // An inherited value must not leak through: check.sh always decides.

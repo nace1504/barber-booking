@@ -82,7 +82,10 @@ async function readRequestCookie(name: string): Promise<string | undefined> {
 /**
  * The current actor, or null when not signed in. Development stub: null unless NODE_ENV is exactly
  * "development" or "test" and AUTH_DEV_STUB is exactly "1"; then the `dev_actor` cookie decides.
- * Startup additionally refuses AUTH_DEV_STUB outside development/test (assertSafeRuntimeConfig).
+ * Startup check (TH-1): src/instrumentation.ts register() runs assertSafeRuntimeConfig in the
+ * nodejs runtime and exits the process when AUTH_DEV_STUB is declared outside development/test.
+ * With `next start` the port opens just before register() runs, but no request is answered
+ * before the process exits (tests/smoke/th1-prod-start.mjs). This check here is the second layer.
  */
 export async function getActor(source: ActorSource = {}): Promise<Actor | null> {
   if (!devStubEnabled(source.env ?? process.env)) return null;

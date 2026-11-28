@@ -41,11 +41,12 @@ async function databaseExists(name: string): Promise<boolean> {
  * Runs a nested Vitest integration run (with its own globalSetup) and extra environment
  * variables. VITEST* variables of the current run are not inherited.
  */
-function runNestedIntegration(extraEnv: NodeJS.ProcessEnv): {
+function runNestedIntegration(extraEnv: Readonly<Record<string, string>>): {
   status: number | null;
   output: string;
 } {
-  const env: NodeJS.ProcessEnv = {};
+  // Cast: Next.js types declare NODE_ENV as required in ProcessEnv (T014).
+  const env = {} as NodeJS.ProcessEnv;
   for (const [key, value] of Object.entries(process.env)) {
     if (!key.startsWith('VITEST')) env[key] = value;
   }
