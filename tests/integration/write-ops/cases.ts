@@ -63,6 +63,7 @@ export function writeCase<F, I>(row: WriteCase<F, I>): WriteCase {
  * createLocation and createService have no row to lock (name uniqueness is enforced by UNIQUE in
  * the database). createBarber is not exempt: it locks the location it joins. Kept here (not in a
  * test file) so that rp02-lock-required and vc14-registry (T013b) import the same list.
+ * Not the same list as TARGETLESS_CREATE_OPS on purpose (R3-G5, see there).
  */
 export const LOCK_EXEMPT_OPS: readonly string[] = ['createLocation', 'createService'];
 
@@ -70,6 +71,11 @@ export const LOCK_EXEMPT_OPS: readonly string[] = ['createLocation', 'createServ
  * Creations without a target (review R2-2, owner decision): no existing row is named by the input,
  * so FR-016 has no "missing id → 404 before 403" check for them. Every other op, createBarber
  * included (its target is the location it joins), must have missingInput and is checked.
+ *
+ * Deliberately separate from LOCK_EXEMPT_OPS even though both hold the same two names today
+ * (R3-G5): this list is about permissions (FR-016, 404 before 403), LOCK_EXEMPT_OPS is about
+ * locking (RP-2). A future op may need a lock but have no target, or the reverse, so the lists may
+ * diverge; do not merge them.
  */
 export const TARGETLESS_CREATE_OPS: readonly string[] = ['createLocation', 'createService'];
 
