@@ -1,0 +1,17 @@
+# generated / dependencies
+node_modules/
+package-lock.json
+.next/
+dist/
+coverage/
+test-results/
+playwright-report/
+
+# governance and docs: not reformatted by tooling (edited by hand, protected paths)
+.claude/
+.github/
+.devcontainer/
+docs/
+*.md
+.mcp.example.json
+.pre-commit-config.yaml

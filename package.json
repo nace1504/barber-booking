@@ -6,7 +6,14 @@
   "directories": {
     "doc": "docs"
   },
-  "scripts": {},
+  "scripts": {
+    "lint": "eslint .",
+    "typecheck": "tsc --noEmit",
+    "format": "prettier --write .",
+    "test": "vitest run",
+    "test:unit": "vitest run --project unit",
+    "test:integration": "vitest run --project integration"
+  },
   "repository": {
     "type": "git",
     "url": "git+https://github.com/nace1504/barber-booking.git"
@@ -14,11 +21,14 @@
   "keywords": [],
   "author": "",
   "license": "ISC",
-  "type": "commonjs",
+  "type": "module",
   "bugs": {
     "url": "https://github.com/nace1504/barber-booking/issues"
   },
   "homepage": "https://github.com/nace1504/barber-booking#readme",
+  "engines": {
+    "node": ">=24"
+  },
   "dependencies": {
     "drizzle-orm": "0.45.4",
     "next": "16.4.6",

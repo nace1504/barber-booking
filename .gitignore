@@ -36,3 +36,8 @@ coverage/
 # log / dữ liệu lớn
 *.log
 data/raw/
+
+# next / playwright
+.next/
+test-results/
+playwright-report/
