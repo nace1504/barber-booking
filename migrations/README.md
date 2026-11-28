@@ -16,5 +16,11 @@ File SQL viết tay, chạy bằng `scripts/migrate.mjs` (không dùng drizzle-k
   - Tạo role **trước** khi chạy `0003_audit_roles` (GRANT tới role chưa có thì migration lỗi và rollback). Gợi ý: `CREATE ROLE app_migrator LOGIN PASSWORD '...'`, `CREATE ROLE app_runtime LOGIN PASSWORD '...'` (không SUPERUSER, CREATEDB, CREATEROLE), `CREATE DATABASE <tên> OWNER app_migrator`. Mật khẩu thật để trong kho secret của môi trường, không ghi vào repo.
   - `app_migrator` cần quyền tạo extension `btree_gist` (extension "trusted", chủ DB tạo được) cho `0001_catalog`.
   - `app_runtime` không được có quyền `CREATE` trên schema `public` hay trên DB. PostgreSQL 15 trở lên mặc định đã như vậy; test `TM-24` kiểm điều này trên DB test.
-- Quyền của `app_runtime` (`0003_audit_roles`): `SELECT, INSERT, UPDATE, DELETE` trên các bảng danh mục và lịch; chỉ `SELECT, INSERT` trên `service_audit`; không sở hữu bảng nào, không DDL. Bảng mới ở migration sau phải tự `GRANT` cho `app_runtime` trong chính migration đó (không dùng `ALTER DEFAULT PRIVILEGES`).
-- `service_audit` chỉ thêm: trigger chặn `UPDATE`/`DELETE`/`TRUNCATE` với mọi role, kể cả `app_migrator`.
+- Quyền của `app_runtime` (`0003_audit_roles`): `SELECT, INSERT, UPDATE, DELETE` trên các bảng danh mục và lịch; chỉ `SELECT, INSERT` trên `service_audit`; không có quyền nào trên `schema_migrations` và trên sequence identity `service_audit_id_seq` (giá trị identity do server cấp, không cần GRANT); không sở hữu bảng nào, không DDL.
+- `service_audit` chỉ thêm đối với `app_runtime` và mã ứng dụng: runtime không có quyền `UPDATE`/`DELETE`/`TRUNCATE`, và trigger chặn mọi lệnh `UPDATE`/`DELETE`/`TRUNCATE` thông thường của bất kỳ role nào (kể cả `app_migrator`). Owner của bảng (`app_migrator`) hoặc superuser vẫn có thể tắt hoặc xóa trigger; đó là thay đổi DDL, chỉ làm qua migration.
+
+## Quy tắc GRANT cho bảng mới
+- Mỗi migration tạo bảng (hoặc view, sequence dùng trực tiếp) phải tự `GRANT` cho `app_runtime` **quyền tối thiểu** mà ứng dụng cần, ngay trong chính migration đó; file down tương ứng `REVOKE` các quyền đó (hoặc `DROP` đối tượng). Không cần quyền nào thì không GRANT.
+- **Không dùng `ALTER DEFAULT PRIVILEGES`**: quyền phải thấy được ngay trong migration tạo bảng.
+- Ngoại lệ đã có: bảng của `0001_catalog` và `0002_schedule` được cấp quyền gộp ở `0003_audit_roles` (T007), trước khi có quy tắc này. Quy tắc áp cho mọi migration từ `0004` trở đi.
+- Test `TM-24` trong `tests/integration/db/audit-roles.test.ts` so quyền thực tế của `app_runtime` trên **mọi** bảng và sequence của schema `public` với một bảng kỳ vọng viết tay, và kiểm `pg_default_acl` không có dòng nào cho `app_runtime`. Thêm bảng mới thì phải thêm dòng vào bảng kỳ vọng đó, nếu không test đỏ.

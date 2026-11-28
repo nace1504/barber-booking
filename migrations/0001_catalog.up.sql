@@ -29,7 +29,8 @@ CREATE TABLE location (
   created_at timestamptz NOT NULL DEFAULT now(),
   updated_at timestamptz NOT NULL DEFAULT now(),
   CONSTRAINT location_pkey PRIMARY KEY (id),
-  CONSTRAINT location_name_check CHECK (name = btrim(name) AND name <> ''),
+  -- Not empty, no whitespace of any kind (space, tab, newline, ...) at either end.
+  CONSTRAINT location_name_check CHECK (name ~ '^\S(.*\S)?$'),
   CONSTRAINT location_name_key_unique UNIQUE (name_key),
   CONSTRAINT location_phone_check CHECK (phone ~ '^0[0-9]{9,10}$'),
   CONSTRAINT location_version_check CHECK (version > 0),
@@ -48,7 +49,7 @@ CREATE TABLE service (
   created_at timestamptz NOT NULL DEFAULT now(),
   updated_at timestamptz NOT NULL DEFAULT now(),
   CONSTRAINT service_pkey PRIMARY KEY (id),
-  CONSTRAINT service_name_check CHECK (name = btrim(name) AND name <> ''),
+  CONSTRAINT service_name_check CHECK (name ~ '^\S(.*\S)?$'),
   CONSTRAINT service_name_key_unique UNIQUE (name_key),
   CONSTRAINT service_duration_min_check
     CHECK (duration_min BETWEEN 30 AND 240 AND duration_min % 30 = 0),
@@ -72,7 +73,7 @@ CREATE TABLE barber (
   -- D20 / FR-007 (2): a location with barbers (active or not) cannot be deleted.
   CONSTRAINT barber_location_id_fkey FOREIGN KEY (location_id)
     REFERENCES location (id) ON DELETE RESTRICT,
-  CONSTRAINT barber_display_name_check CHECK (display_name = btrim(display_name) AND display_name <> ''),
+  CONSTRAINT barber_display_name_check CHECK (display_name ~ '^\S(.*\S)?$'),
   -- FR-004 (4)(5): unique per location, the same name is allowed at another location.
   CONSTRAINT barber_location_name_key_unique UNIQUE (location_id, name_key),
   -- Reserved for F3 (FR-013): appointment(barber_id, location_id) references this pair.

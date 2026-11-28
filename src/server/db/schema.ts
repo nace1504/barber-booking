@@ -50,7 +50,7 @@ export const location = pgTable(
   },
   (t) => [
     primaryKey({ name: 'location_pkey', columns: [t.id] }),
-    check('location_name_check', sql`${t.name} = btrim(${t.name}) AND ${t.name} <> ''`),
+    check('location_name_check', sql`${t.name} ~ '^\\S(.*\\S)?$'`),
     unique('location_name_key_unique').on(t.nameKey),
     check('location_phone_check', sql`${t.phone} ~ '^0[0-9]{9,10}$'`),
     check('location_version_check', sql`${t.version} > 0`),
@@ -75,7 +75,7 @@ export const service = pgTable(
   },
   (t) => [
     primaryKey({ name: 'service_pkey', columns: [t.id] }),
-    check('service_name_check', sql`${t.name} = btrim(${t.name}) AND ${t.name} <> ''`),
+    check('service_name_check', sql`${t.name} ~ '^\\S(.*\\S)?$'`),
     unique('service_name_key_unique').on(t.nameKey),
     check(
       'service_duration_min_check',
@@ -112,10 +112,7 @@ export const barber = pgTable(
       columns: [t.locationId],
       foreignColumns: [location.id],
     }).onDelete('restrict'),
-    check(
-      'barber_display_name_check',
-      sql`${t.displayName} = btrim(${t.displayName}) AND ${t.displayName} <> ''`,
-    ),
+    check('barber_display_name_check', sql`${t.displayName} ~ '^\\S(.*\\S)?$'`),
     unique('barber_location_name_key_unique').on(t.locationId, t.nameKey),
     // Reserved for F3 (FR-013): appointment(barber_id, location_id) references this pair.
     unique('barber_id_location_id_unique').on(t.id, t.locationId),

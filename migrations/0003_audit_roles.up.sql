@@ -22,8 +22,11 @@ CREATE TABLE service_audit (
 -- The log is read per service, newest first.
 CREATE INDEX service_audit_service_id_idx ON service_audit (service_id, id);
 
--- FR-003 (4): nobody changes or removes entries, not even the owner role. Raised with the
--- stable name service_audit_append_only.
+-- FR-003 (4): entries are append-only for app_runtime and application code. app_runtime has no
+-- UPDATE, DELETE or TRUNCATE privilege, and these triggers reject every ordinary UPDATE, DELETE
+-- or TRUNCATE whatever the role, raised with the stable name service_audit_append_only. The
+-- table owner (app_migrator) or a superuser can still disable or drop the triggers: that is a
+-- DDL change, made in a migration, never by the application.
 CREATE FUNCTION service_audit_block_change() RETURNS trigger
 LANGUAGE plpgsql AS $$
 BEGIN

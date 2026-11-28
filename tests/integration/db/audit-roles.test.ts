@@ -180,6 +180,74 @@ describe('0003_audit_roles', () => {
     expect(owners.map((r) => r.tableowner)).toEqual(['app_migrator']);
   });
 
+  it('TM-24 app_runtime privileges on every relation of public match the hand-written table exactly', async () => {
+    // Every table of the schema must be listed here: a new table without an entry, a listed
+    // table that is gone, a missing or an extra privilege all fail. schema_migrations is listed
+    // with no privilege (the runtime role never reads it).
+    const DML = ['DELETE', 'INSERT', 'SELECT', 'UPDATE'];
+    const expectedTables: Record<string, string[]> = {
+      barber: DML,
+      barber_service: DML,
+      barber_time_off: DML,
+      location: DML,
+      location_closure: DML,
+      opening_hours: DML,
+      schema_migrations: [],
+      service: DML,
+      service_audit: ['INSERT', 'SELECT'],
+      shift_exception: DML,
+      shift_template: DML,
+    };
+    // The identity sequence of service_audit needs no grant (identity values are drawn by the
+    // server); app_runtime gets nothing on any sequence.
+    const expectedSequences: Record<string, string[]> = { service_audit_id_seq: [] };
+
+    const s = migrator();
+    const [version] = await s`SELECT current_setting('server_version_num')::int AS n`;
+    // MAINTAIN exists from PostgreSQL 17.
+    const tablePrivileges = ['SELECT', 'INSERT', 'UPDATE', 'DELETE', 'TRUNCATE', 'REFERENCES']
+      .concat(['TRIGGER'], Number(version!.n) >= 170000 ? ['MAINTAIN'] : [])
+      .sort();
+    // has_*_privilege gives the effective privileges (direct, through PUBLIC or a member role).
+    const actual = async (kinds: string[], fn: string, privileges: string[]) => {
+      const rows = await s.unsafe(
+        `SELECT c.relname AS name, p.privilege
+         FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
+         LEFT JOIN unnest($2::text[]) AS p(privilege)
+           ON ${fn}('app_runtime', c.oid, p.privilege)
+         WHERE n.nspname = 'public' AND c.relkind::text = ANY ($1::text[])
+         ORDER BY c.relname, p.privilege`,
+        [kinds, privileges],
+      );
+      const result: Record<string, string[]> = {};
+      for (const row of rows) {
+        const list = (result[String(row.name)] ??= []);
+        if (row.privilege !== null) list.push(String(row.privilege));
+      }
+      return result;
+    };
+    const sorted = (map: Record<string, string[]>) =>
+      Object.fromEntries(
+        Object.entries(map).map(([name, privs]) => [name, [...privs].sort()] as const),
+      );
+    // Tables, partitioned tables, views, materialized views, foreign tables.
+    expect(await actual(['r', 'p', 'v', 'm', 'f'], 'has_table_privilege', tablePrivileges)).toEqual(
+      sorted(expectedTables),
+    );
+    expect(await actual(['S'], 'has_sequence_privilege', ['SELECT', 'UPDATE', 'USAGE'])).toEqual(
+      sorted(expectedSequences),
+    );
+  });
+
+  it('TM-24 no default privileges are set for or granted to app_runtime', async () => {
+    const [row] = await migrator()`
+      SELECT count(*)::int AS n FROM pg_default_acl d
+      WHERE d.defaclrole = 'app_runtime'::regrole
+         OR EXISTS (SELECT 1 FROM aclexplode(d.defaclacl) a
+                    WHERE a.grantee = 'app_runtime'::regrole)`;
+    expect(row?.n).toBe(0);
+  });
+
   it('NFR-006 after all F1 migrations: no column named customer_* or containing customer data; phone exists only on location', async () => {
     const rows = await migrator()`
       SELECT table_name || '.' || column_name AS col FROM information_schema.columns

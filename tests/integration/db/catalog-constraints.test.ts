@@ -119,6 +119,45 @@ describe('0001_catalog constraints', () => {
     await expectPgError(insertBarber(s, loc, ''), '23514', 'barber_display_name_check');
   });
 
+  it('FR-001/FR-002/FR-004 CHECK name: no whitespace of any kind at either end, not empty', async () => {
+    const s = sql();
+    const loc = await insertLocation(s);
+    // Plain SQL per column: [constraint, INSERT of one row with the given name].
+    const columns: [string, (name: string) => Promise<unknown>][] = [
+      ['location_name_check', (name) => insertLocation(s, { name })],
+      ['service_name_check', (name) => insertService(s, { name })],
+      ['barber_display_name_check', (name) => insertBarber(s, loc, name)],
+    ];
+    const invalid: [string, string][] = [
+      ['leading tab', '\tMinh'],
+      ['trailing tab', 'Minh\t'],
+      ['leading newline', '\nMinh'],
+      ['trailing newline', 'Minh\n'],
+      ['trailing CRLF', 'Minh\r\n'],
+      ['empty', ''],
+      ['spaces only', '   '],
+      ['whitespace only', ' \t\r\n '],
+    ];
+    for (const [constraint, insert] of columns) {
+      for (const [label, name] of invalid) {
+        await expectPgError(insert(name), '23514', constraint).catch((error: unknown) => {
+          throw new Error(`${constraint}: ${label} ${JSON.stringify(name)}`, { cause: error });
+        });
+      }
+      const suffix = randomBytes(2).toString('hex');
+      for (const name of [
+        // One character (single-character names are unique per table in this file).
+        'Ợ',
+        `Cắt  tóc\tgội ${suffix}`,
+        `Nguyễn Văn Ánh ${suffix}`,
+      ]) {
+        await expect(insert(name), `${constraint}: ${JSON.stringify(name)}`).resolves.toBeTypeOf(
+          'string',
+        );
+      }
+    }
+  });
+
   it('FR-002 (4)(6) CHECK duration/price; FR-002 (3) 30 and 240 are accepted', async () => {
     const s = sql();
     for (const durationMin of [0, 15, 270, -30, 45]) {
