@@ -9,15 +9,18 @@ NFR-007 yêu cầu: hai thao tác ghi đồng thời mà cùng thành công thì
    - Ca không chồng lấn trong cùng thợ/ngày (FR-010).
    - Tên không trùng (FR-001, FR-002, FR-004; G-5).
    - Ngày nghỉ không chồng nhau.
-   - Ngoại lệ thay toàn bộ ca của ngày đó (D21).
-2. **Ràng buộc giữa nhiều bảng:**
+2. **Ràng buộc trên nhiều hàng, không khai báo được ở DB:**
+   - "Thay toàn bộ": `saveTemplateDay` và `saveException` thay toàn bộ ca của (thợ, thứ) hoặc (thợ, ngày) (D21). Kết quả phải đúng bằng một danh sách người dùng đã gửi.
+3. **Ràng buộc giữa nhiều bảng:**
    - Ca nằm trong giờ mở cửa (D5), và đổi giờ mở cửa bị chặn khi có ca vướng (D19).
    - Không xóa cơ sở còn thợ (D20).
    - Chỉ tạo thợ ở cơ sở đang hoạt động (FR-004).
    - Chỉ gán dịch vụ đang hoạt động (FR-005).
    - Xóa kéo theo dữ liệu con (FR-007).
 
-Ở mức cô lập mặc định READ COMMITTED, kiểu "đọc, kiểm, rồi ghi" ở ứng dụng bị race. Ví dụ ca 09:00-12:00 và 11:00-14:00 cùng được kiểm là "không trùng", rồi cùng được lưu. Hoặc đổi giờ mở cửa thấy "không có ca vướng" đúng lúc người khác thêm ca ngoài giờ mới (write skew).
+Ở mức cô lập mặc định READ COMMITTED, kiểu "đọc, kiểm, rồi ghi" ở ứng dụng bị race. Ví dụ:
+- **Thay toàn bộ bị trộn.** Hai lần `saveTemplateDay` cho cùng (T, Thứ Hai) chạy cùng lúc, một gửi [09:00-12:00], một gửi [13:00-15:00]. Mỗi giao dịch `DELETE` các ca cũ nhưng không thấy hàng chưa commit của bên kia, rồi `INSERT` danh sách của mình. Kết quả là {09:00-12:00, 13:00-15:00}: trạng thái trộn, không phải ý định của ai, sai ngữ nghĩa "thay toàn bộ". Hai danh sách không chồng nhau nên `EXCLUDE` không chặn; chỉ khóa (Q2) mới chặn được. Nếu hai danh sách chồng nhau ([09:00-12:00] và [11:00-14:00]) thì `EXCLUDE` đã chặn bằng `23P01`, nên cặp đó không dùng để chứng minh khóa.
+- **Write skew giữa bảng.** Đổi giờ mở cửa thấy "không có ca vướng" đúng lúc người khác lưu ca nằm ngoài giờ mới. Hai bên ghi vào hai bảng khác nhau, nên không ràng buộc khai báo nào bắt được.
 
 F3 sẽ gặp đúng vấn đề này ở quy mô lớn hơn: hai khách đặt cùng thợ cùng giờ, hoặc đặt lịch song song với khai báo ngày nghỉ (F3-6).
 
@@ -80,7 +83,8 @@ Extension `btree_gist` do migration đầu tiên của F1 tạo.
   - Sửa, ngừng, xóa dịch vụ: khóa `service ... FOR UPDATE`.
   - Gán dịch vụ cho thợ: khóa `service ... FOR SHARE` (sau khi đã khóa cơ sở), rồi kiểm `active`. Nhờ vậy "gán" và "ngừng dịch vụ" không chạy chéo nhau. Khóa `FOR KEY SHARE` tự động của khóa ngoại không đủ vì nó không xung đột với `UPDATE` cột thường.
 - **Thứ tự khóa cố định để tránh deadlock:** `location` → `service` (tăng dần theo id nếu nhiều) → hàng con. Giao dịch đang giữ khóa `service` không được xin khóa `location`.
-- **Giới hạn chờ:** mỗi giao dịch ghi đặt `SET LOCAL lock_timeout = '3s'` và `statement_timeout = '5s'`. Lỗi `55P03` (hết thời gian chờ khóa), `40P01` (deadlock), `40001` được thử lại tự động tối đa 2 lần, sau đó trả "Hệ thống đang bận, vui lòng thử lại".
+- **Giới hạn chờ:** mỗi giao dịch ghi đặt `SET LOCAL lock_timeout = '3s'` và `statement_timeout = '5s'`. Lỗi `55P03` (hết thời gian chờ khóa), `40P01` (deadlock), `40001`: ROLLBACK toàn bộ giao dịch, chạy lại từ đầu, tối đa 2 lần thử lại (tổng 3 lần). Vẫn lỗi thì trả 503 `BUSY` "Hệ thống đang bận, vui lòng thử lại". Không ghi gì, version không tăng (plan VC-11).
+- **Bị xóa giữa chừng:** nếu lệnh khóa (`location`, `service`, hoặc hàng mang version ở Q5) ra 0 hàng sau khi đã tìm thấy thực thể, thì thực thể vừa bị xóa bởi giao dịch khác. Trả 404 `NOT_FOUND`, không phải 409 (plan VC-8 (4)).
 - **Một helper duy nhất** `withLocationLock(locationId, fn)` (và `withServiceLock`) ở `src/server/db/`. Lớp dịch vụ không tự mở giao dịch ghi theo cách khác. Code review và test kiểm điều này.
 
 ### Q3. Thông báo lỗi
@@ -124,19 +128,30 @@ Extension `btree_gist` do migration đầu tiên của F1 tạo.
 
   Lý do đặt ở hàng cha và gộp: các bảng con được sửa theo kiểu "thay toàn bộ" hoặc là tập hàng thêm/xóa. "Thứ đóng cửa" hay "tập dịch vụ rỗng" không có hàng nào để mang version. Người dùng quyết định dựa trên cả màn hình (lịch của thợ, giờ của cơ sở), nên bất kỳ thay đổi nào trên màn hình đó đều làm bản đọc cũ đi. Chi tiết từng bảng ở `docs/features/6-catalog/plan.md`, mục "Kiểm phiên bản".
 - Tạo mới cơ sở/dịch vụ/thợ không cần version. Mọi thao tác khác đều kiểm: sửa, **ngừng, kích hoạt lại, xóa**, thêm/sửa/xóa dữ liệu con.
-- Ghi bằng `UPDATE <cha> SET <cột> = <cột> + 1 ... WHERE id = $id AND <cột> = $expected` (xóa thì `DELETE ... WHERE id AND version`). 0 hàng (sau khi đã biết thực thể tồn tại) thì ROLLBACK và trả 409 `VERSION_CONFLICT` "Dữ liệu đã bị người khác thay đổi, vui lòng tải lại". Không ghi gì, kể cả nhật ký.
-- Thiếu hoặc sai kiểu version thì 400 `VERSION_REQUIRED`. Thành công thì trả `newVersion`.
+- Sau khi lấy khóa Q2, đọc hàng mang version bằng `SELECT ... FOR UPDATE`:
+  - 0 hàng (thực thể bị xóa giữa chừng) → 404 `NOT_FOUND`.
+  - Version lệch (nhỏ hơn hay lớn hơn) → ROLLBACK, 409 `VERSION_CONFLICT` "Dữ liệu đã bị người khác thay đổi, vui lòng tải lại". Không ghi gì, kể cả nhật ký.
+- Ghi bằng `UPDATE <cha> SET <cột> = <cột> + 1 ... WHERE id = $id AND <cột> = $expected` (xóa thì `DELETE ... WHERE id AND version`). Điều kiện version ở đây là phòng thủ chiều sâu: đã khóa thì 0 hàng không thể xảy ra; nếu vẫn xảy ra thì 409.
+- Thiếu version, hoặc version không phải số nguyên 1..2.147.483.647 → 400 `VERSION_REQUIRED`. Thành công thì trả `newVersion`.
+- **Không đổi gì** (so input đã chuẩn hóa với dữ liệu đang lưu; áp cho mọi hàm sửa, định nghĩa ở plan) → trả `ok` với version hiện tại, không tăng version, không ghi nhật ký.
 - **Thứ tự kiểm:**
   1. Xác thực (401).
   2. Validate gồm có version (400/422).
   3. Tìm thực thể và `location_id` (404).
   4. Kiểm quyền (403).
-  5. Lấy khóa Q2.
-  6. Kiểm và tăng version (409 `VERSION_CONFLICT`).
-  7. Quy tắc nghiệp vụ (409 `RULE_VIOLATION`/422; rollback nên version không tăng).
-  8. Ghi, commit.
+  5. Lấy khóa Q2 (0 hàng → 404).
+  6. Khóa hàng mang version, so version (0 hàng → 404; lệch → 409 `VERSION_CONFLICT`).
+  7. Không đổi gì → `ok`, không ghi.
+  8. Quy tắc nghiệp vụ (409 `RULE_VIOLATION`/422; rollback nên version không tăng).
+  9. Ghi (tăng version), commit.
+
+  Bất kỳ bước nào gặp `55P03`/`40P01`/`40001` thì thử lại cả giao dịch, hết lượt thì 503 `BUSY`.
 
   Kiểm quyền trước version để người không có quyền không dò được trạng thái dữ liệu. Version sau khóa để so trên dữ liệu đã khóa, và để báo "tải lại" trước khi báo lỗi nghiệp vụ dựa trên bản cũ.
+- **404 trước 403 (QĐ-G2-2 trong plan):** giữ bước 3 trước bước 4.
+  - Lý do: mọi id lộ ra client là UUID v4 ngẫu nhiên nên rủi ro dò id thấp, và phân biệt 404/403 giúp chẩn đoán.
+  - Tồn dư: người đã có một UUID biết được nó tồn tại ở cơ sở khác. Mức thấp, vì UUID của thực thể đang hoạt động vốn công khai qua `publicCatalog`.
+  - Phương án "404 cho cả hai" đã cân nhắc, không chọn vì lợi ích nhỏ mà làm khó chẩn đoán.
 
 **Quan hệ với khóa (Q2):** hai cơ chế bổ sung nhau, không thay thế nhau.
 - **Khóa hàng cơ sở** giữ **ràng buộc nhiều bảng** khi hai thao tác ghi vào **hai đơn vị khác nhau**. Ví dụ đổi giờ mở cửa (`location.schedule_version`) song song thêm ca (`barber.schedule_version`): version của mỗi bên đều đúng, nên chỉ khóa mới tuần tự hóa được để D5/D19 đúng.
@@ -155,12 +170,22 @@ Extension `btree_gist` do migration đầu tiên của F1 tạo.
 - **Khó hơn:**
   - Mọi đường ghi mới phải đi qua helper. Một đường ghi quên khóa chỉ làm hỏng được bất biến giữa bảng (ca ngoài giờ mở cửa), không hỏng được bất biến trong bảng.
   - Có truy vấn kiểm bất biến (mục "Kiểm thử") chạy trong test và có thể chạy định kỳ ở production để phát hiện.
-  - Q5: mọi form và hàm ghi phải mang `expectedVersion`. Có thêm một loại lỗi người dùng phải xử lý (tải lại). Đơn vị thô (`barber.schedule_version`) có thể gây xung đột giả hiếm gặp. Hàm ghi mới quên tăng version thì mất tác dụng Q5; test VC-3/VC-4 tham số hóa trên mọi hàm để phát hiện.
+  - Q5: mọi form và hàm ghi phải mang `expectedVersion`. Có thêm một loại lỗi người dùng phải xử lý (tải lại). Đơn vị thô (`barber.schedule_version`) có thể gây xung đột giả hiếm gặp. Hàm ghi mới quên tăng version thì mất tác dụng Q5. Phát hiện bằng test VC-3/VC-4/VC-13 tham số hóa trên mọi hàm, cộng VC-14 tự liệt kê hàm ghi xuất ra và đỏ nếu có hàm chưa nằm trong bảng.
   - Q5 tạo hành vi ngoài spec F1. Chủ dự án quyết định chấp nhận như quyết định G2 hay bổ sung NFR vào spec (xem plan, mục "Ảnh hưởng tới spec F1").
 - **Kiểm thử bắt buộc** (chi tiết ở `docs/features/6-catalog/plan.md`, mục Chiến lược kiểm thử):
   - (a) Test ràng buộc DB trực tiếp, bỏ qua lớp dịch vụ.
   - (b) Test tuần tự hóa xác định bằng hai kết nối: T1 giữ khóa, T2 bị chặn, T1 commit, T2 thấy dữ liệu mới và bị từ chối.
   - (c) Test dồn dập: 50 lần gửi song song từng cặp thao tác xung đột, rồi kiểm bất biến sau mỗi lần.
-  - (d) Test có chèn độ trễ giữa "kiểm" và "ghi" (móc chỉ bật trong môi trường test) để mở rộng cửa sổ race. Chứng minh được một lần (thủ công) rằng bỏ khóa thì test (c)/(d) đỏ.
-  - (e) Q5: ca VC-1..VC-9 trong plan: hai người cùng version; version cũ; thiếu version; song song 50 lần; ngừng/xóa có kiểm; đơn vị tách biệt; thứ tự kiểm; khóa và version cùng hoạt động.
+    - Để chứng minh khóa cho ngữ nghĩa "thay toàn bộ", dùng hai danh sách ca **không chồng nhau** ([09:00-12:00] và [13:00-15:00]) và bỏ kiểm version bằng móc. Kỳ vọng tập ca cuối bằng đúng một danh sách, không trộn.
+    - Cặp chồng nhau chỉ dùng cho tiêu chí spec NFR-007 (1), vì `EXCLUDE` luôn chặn nó.
+  - (d) Test có chèn độ trễ giữa "kiểm" và "ghi" để mở rộng cửa sổ race. Chứng minh được một lần (thủ công, tạm bỏ khóa trên nhánh cục bộ không commit) rằng bỏ khóa thì (c) biến thể không chồng nhau và VC-9 đỏ.
+  - **Móc chỉ có trong test** (độ trễ, bỏ kiểm version, đếm lần thử lại):
+    - Chỉ chạy khi `NODE_ENV=test` và `TEST_HOOKS=1`.
+    - App từ chối khởi động nếu `NODE_ENV=production` mà `TEST_HOOKS` (hoặc `AUTH_DEV_STUB`) có khai báo (`assertSafeRuntimeConfig`), có test TH-1 trong plan; xem TM-06.
+  - (e) Q5: ca VC-1..VC-14 trong plan:
+    - Hai người cùng version; version cũ, lớn hơn, vượt kiểu; thiếu version.
+    - Song song 50 lần, gồm xóa ↔ đổi tên.
+    - Ngừng/xóa có kiểm; đơn vị tách biệt; thứ tự kiểm, gồm bị xóa giữa chừng → 404.
+    - Khóa giữ D5/D19; xung đột giả chấp nhận; hết thời gian chờ khóa → 503 `BUSY`.
+    - Lưu liên tiếp bằng `newVersion`; không đổi gì thì không ghi; không sót hàm ghi.
 - **Cần test Postgres thật** (không dùng mock hay SQLite), cả local lẫn CI.

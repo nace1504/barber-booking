@@ -32,6 +32,7 @@ Hệ thống là một app Next.js (TypeScript, Node runtime) kèm một Postgre
 | Danh mục và giờ làm | `src/server/catalog/` | Cơ sở, dịch vụ (+ nhật ký), thợ, gán dịch vụ, giờ mở cửa, ca, ngoại lệ, ngày nghỉ, lịch tuần; `availability.ts` (thời gian khả dụng, mốc khả dĩ, thợ đủ điều kiện); `public-read.ts` (DTO công khai) | `server/auth`, `server/db`, `lib` | F1 |
 | Đặt lịch | `src/server/booking/` | Khung giờ trống, tạo lịch hẹn, chống đặt ảo | `server/catalog` (availability), `server/db` | F3 |
 | Lịch cơ sở | `src/server/appointments/` | Xem, nhập, hủy, dời lịch hẹn | `server/auth`, `server/db` | F4 |
+| Móc test | `src/server/test-hooks/` | Móc chỉ chạy khi `NODE_ENV=test` và `TEST_HOOKS=1` (độ trễ, bỏ kiểm version, đếm lần thử lại); ngoài điều kiện đó là no-op | - | F1 |
 | Truy cập dữ liệu | `src/server/db/` | Schema, kết nối, giao dịch có khóa (`withLocationLock`, `withServiceLock`), thử lại khi deadlock/hết thời gian chờ khóa, ánh xạ lỗi ràng buộc ra thông báo tiếng Việt | PostgreSQL | F1 |
 | Migration | `migrations/` | DDL, `CHECK`, `EXCLUDE`, trigger, role/GRANT | - | Mọi feature |
 | Tiện ích | `src/lib/` | Định dạng VN (giá, giờ, ngày), chuyển HH:mm sang số phút, chuẩn hóa tên (NFC, trim) và SĐT | - | F1 |
@@ -71,8 +72,11 @@ Chi tiết ở `docs/features/6-catalog/plan.md`, mục "Mô hình dữ liệu".
 - **Kiểm phiên bản (ADR-0002 Q5):**
   - Mọi thao tác ghi trừ tạo mới gửi `expectedVersion` của đơn vị phiên bản: `location.version`, `location.schedule_version`, `service.version`, `barber.version`, `barber.services_version`, `barber.schedule_version`.
   - Máy chủ ghi kèm `WHERE id = ? AND version = ?`. Lệch thì 409 `VERSION_CONFLICT` "Dữ liệu đã bị người khác thay đổi, vui lòng tải lại"; thiếu thì 400 `VERSION_REQUIRED`.
-  - Thứ tự kiểm: xác thực → validate → tồn tại → quyền → khóa → version → quy tắc nghiệp vụ → ghi.
+  - Thứ tự kiểm: xác thực → validate → tồn tại (404, QĐ-G2-2: 404 trước 403) → quyền → khóa (0 hàng: 404) → version (0 hàng: 404; lệch: 409) → không đổi gì thì không ghi → quy tắc nghiệp vụ → ghi.
+  - Hết lượt thử lại do khóa/deadlock thì 503 `BUSY`.
   - Khóa giữ ràng buộc nhiều bảng; version chặn mất cập nhật.
+  - Test: VC-1..VC-14 trong plan F1.
+- **Cờ chỉ dành cho dev/test:** `AUTH_DEV_STUB` và `TEST_HOOKS` (móc test trong `src/server/test-hooks/`). App từ chối khởi động ở production nếu có cờ (`assertSafeRuntimeConfig`).
 - Giờ trong ngày lưu bằng số phút (`smallint`, bội số 30); ngày lưu bằng `date`; thứ theo ISO 1-7. "Hôm nay" tính ở DB theo `Asia/Ho_Chi_Minh`. Hiển thị luôn đặt `timeZone: 'Asia/Ho_Chi_Minh'`.
 - Dữ liệu công khai đi qua DTO allowlist; không trả nguyên hàng DB ra ngoài.
 - Không cache dữ liệu danh mục (NFR-004).

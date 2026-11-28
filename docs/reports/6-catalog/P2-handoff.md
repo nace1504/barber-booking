@@ -29,7 +29,26 @@
   - Các bảng được sửa có cột `version`. Lưu với version cũ thì trả 409 `VERSION_CONFLICT` và không ghi gì; thiếu version thì trả 400.
   - Đơn vị phiên bản: `location.version`, `location.schedule_version`, `service.version`, `barber.version`, `barber.services_version`, `barber.schedule_version`.
   - Thứ tự kiểm: quyền → khóa → version → quy tắc nghiệp vụ.
-  - Đã cập nhật plan (trục so sánh 4, ca kiểm thử VC-1..VC-9), ADR-0002 (mục Q5), threat model (TM-30), architecture.
+  - Đã cập nhật plan (trục so sánh 4, ca kiểm thử VC-1..VC-14), ADR-0002 (mục Q5), threat model (TM-30), architecture.
+
+## Sửa theo review P2 của chủ dự án (5 nhóm)
+1. **Test NFR-007 (c):**
+   - Tách thành (c1), giữ tiêu chí spec với hai danh sách ca chồng nhau.
+   - Và (c2), chứng minh khóa với hai danh sách không chồng nhau 09:00-12:00 / 13:00-15:00. Kỳ vọng: không bao giờ ra trạng thái trộn.
+   - Ví dụ race trong ADR-0002 viết lại theo ngữ nghĩa "thay toàn bộ".
+2. **Móc chỉ có trong test:**
+   - Cờ `TEST_HOOKS` chỉ có hiệu lực khi `NODE_ENV=test`.
+   - `assertSafeRuntimeConfig` làm app từ chối khởi động ở production nếu `TEST_HOOKS` hoặc `AUTH_DEV_STUB` có khai báo.
+   - Test TH-1 kiểm hành vi này. RP-11, TM-06 cập nhật.
+3. **QĐ-G2-2:** giữ 404 trước 403. Id lộ ra client là UUID v4. Rủi ro tồn dư thấp, ghi ở TM-03.
+4. Khóa `FOR UPDATE` ra 0 hàng thì trả 404 `NOT_FOUND`. Test ở VC-8 (4).
+5. **Bảng VC:**
+   - Sửa VC-3, VC-4, VC-5, VC-9.
+   - Thêm VC-10..VC-14.
+   - Bảng mã lỗi có thêm 503 `BUSY`.
+   - Quy tắc "không đổi gì thì không ghi" áp cho mọi hàm sửa.
+
+Lưu ý: lỗi `BUSY` có thể mất khoảng 10 giây (3 lần × `lock_timeout` 3 giây). Lỗi này chỉ xảy ra khi khóa bị giữ bất thường, nên không ảnh hưởng p95 của NFR-005.
 - **Ảnh hưởng spec:** đây là hành vi mới ("Dữ liệu đã bị người khác thay đổi, vui lòng tải lại") nhưng không mâu thuẫn FR/NFR nào. Chủ dự án chọn một trong hai:
   - (a) chấp nhận như quyết định thiết kế ở G2 (architect đề xuất cách này);
   - (b) thêm NFR mới vào spec, khi đó phải qua lại G1.

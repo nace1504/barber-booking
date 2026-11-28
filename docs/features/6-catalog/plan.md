@@ -69,6 +69,22 @@ authorize(actor, action, targetLocationId | null): void  // ném lỗi Forbidden
 - Trước khi có F2, `getActor()` dùng một bản giả **chỉ bật khi `NODE_ENV !== 'production'` và có cờ `AUTH_DEV_STUB=1`**. App từ chối khởi động nếu cờ này bật ở production. F2 thay bản giả này. Không triển khai công khai trước F2 (NFR-008, threat TM-06).
 - Mặc định là từ chối: action nào không có trong ma trận thì bị từ chối.
 
+### Cờ chỉ dành cho dev/test và chặn khởi động ở production
+Hai loại cờ chỉ được tồn tại ngoài production:
+- **`AUTH_DEV_STUB=1`:** bật bản giả `getActor()` (ở trên).
+- **`TEST_HOOKS=1`:** bật các móc chỉ dùng trong test. Gồm: chèn độ trễ giữa "kiểm" và "ghi" (ADR-0002 test (d)); bỏ qua kiểm phiên bản (biến thể NFR-007 (c)); chèn độ trễ giữa bước tìm thực thể và bước khóa (VC-8 (4)); đếm số lần thử lại (VC-11).
+  - Mã móc nằm trong một module duy nhất `src/server/test-hooks/`. Mọi điểm gọi đi qua `testHooks.run(name)`, và hàm này là no-op trừ khi `NODE_ENV === 'test'` **và** `TEST_HOOKS=1`.
+
+Chặn khởi động:
+- Hàm `assertSafeRuntimeConfig(env)` chạy đầu tiên khi app khởi động (instrumentation hook của Next.js, trước khi nhận yêu cầu).
+- Nếu `NODE_ENV === 'production'` mà `AUTH_DEV_STUB` hoặc `TEST_HOOKS` có giá trị bất kỳ (kể cả `0`/rỗng nhưng có khai báo), thì app ghi một dòng lỗi (không in giá trị biến khác) rồi thoát với mã khác 0. Nền tảng hosting thấy app không khỏe và giữ bản cũ.
+- Staging cũng chạy `NODE_ENV=production`, nên móc không chạy được ở staging. Test có móc chỉ chạy ở local/CI với `NODE_ENV=test`.
+
+Test (dòng TH-1 ở Chiến lược kiểm thử):
+- Unit test `assertSafeRuntimeConfig` theo bảng: production + `TEST_HOOKS=1` ném lỗi; production + `AUTH_DEV_STUB=1` ném lỗi; production + cả hai đã khai báo nhưng rỗng ném lỗi; production không có cờ thì qua; `NODE_ENV=test` + `TEST_HOOKS=1` thì qua.
+- Unit test `testHooks.run` là no-op khi `NODE_ENV=production` dù có cờ.
+- Một smoke test khởi động bản build production với `TEST_HOOKS=1` và kiểm tiến trình thoát với mã khác 0.
+
 ### Luồng dữ liệu
 **Ghi (mọi thao tác trong ma trận D1):**
 ```text
@@ -79,12 +95,13 @@ Trình duyệt nhân viên --(Server Action, cookie session)--> Next.js
        BEGIN (READ COMMITTED); SET LOCAL lock_timeout, statement_timeout
        resolve targetLocationId từ DB (không tin client)   -> 404 nếu không tồn tại
        authorize(actor, op, targetLocationId)            -> 403
-       SELECT location FOR UPDATE   [service FOR SHARE/UPDATE nếu cần]
-       UPDATE <đơn vị phiên bản> SET version = version + 1 WHERE id = ? AND version = ?
-         0 hàng -> ROLLBACK, 409 VERSION_CONFLICT      (xem "Kiểm phiên bản")
+       SELECT location FOR UPDATE   [service FOR SHARE/UPDATE nếu cần]   -> 0 hàng: 404 (bị xóa giữa chừng)
+       SELECT <hàng đơn vị> ... FOR UPDATE                -> 0 hàng: 404 ; version lệch: 409 VERSION_CONFLICT
+       so input đã chuẩn hóa với dữ liệu hiện tại          -> không đổi gì: trả ok, newVersion = version hiện tại, không ghi
        kiểm quy tắc nghiệp vụ (dữ liệu mới nhất)          -> 409 RULE_VIOLATION / 422 + thông báo tiếng Việt
-       INSERT/UPDATE/DELETE ; [INSERT service_audit cho dịch vụ]
-       COMMIT ; lỗi ràng buộc DB -> ánh xạ thông báo ; 40P01/55P03 -> thử lại tối đa 2 lần
+       UPDATE <đơn vị> SET ..., version = version + 1 WHERE id = ? AND version = ?   (0 hàng: không thể xảy ra khi đã khóa; nếu có thì 409)
+       INSERT/UPDATE/DELETE dữ liệu con ; [INSERT service_audit cho dịch vụ]
+       COMMIT ; lỗi ràng buộc DB -> ánh xạ thông báo ; 40P01/55P03/40001 -> thử lại tối đa 2 lần, rồi 503 BUSY
   -> revalidate trang liên quan (NFR-004: không cache dữ liệu danh mục)
 ```
 
@@ -164,16 +181,57 @@ Thêm hàng con (ca, ngày nghỉ, gán dịch vụ) vẫn kiểm version của 
 **Giao thức trên máy chủ (thứ tự kiểm cố định):**
 1. Chưa đăng nhập → 401 `UNAUTHENTICATED`.
 2. Validate input. Thiếu `expectedVersion`, hoặc không phải số nguyên dương → 400 `VERSION_REQUIRED` ("Thiếu thông tin phiên bản dữ liệu, vui lòng tải lại trang"). Input sai khác → 422 `VALIDATION_ERROR`.
+   - "Số nguyên dương" nghĩa là số nguyên từ 1 đến 2.147.483.647 (giới hạn kiểu `integer` của cột). Giá trị 2.147.483.648 trở lên → 400.
 3. Mở giao dịch; tìm thực thể và `location_id` đích. Không có → 404 `NOT_FOUND` ("Dữ liệu không còn tồn tại, vui lòng tải lại").
-4. `authorize` → 403 `FORBIDDEN`. Kiểm quyền đứng trước kiểm phiên bản, để người không có quyền không dò được thực thể có đổi hay chưa.
-5. Khóa `location FOR UPDATE` (và `service` nếu cần), theo ADR-0002 Q2.
-6. `UPDATE <bảng đơn vị> SET <cột> = <cột> + 1 [, các trường sửa] WHERE id = $id AND <cột> = $expectedVersion`. 0 hàng → ROLLBACK, 409 `VERSION_CONFLICT` ("Dữ liệu đã bị người khác thay đổi, vui lòng tải lại"). Không ghi gì, kể cả nhật ký.
-7. Kiểm quy tắc nghiệp vụ (D5, D19, D20...) → 409 `RULE_VIOLATION` hoặc 422 kèm danh sách/thông báo. ROLLBACK, nên version vừa tăng ở bước 6 cũng không còn.
-8. Ghi dữ liệu con (nếu có), commit, trả `newVersion` để client dùng cho lần sửa sau mà không cần tải lại.
+4. `authorize` → 403 `FORBIDDEN`. Kiểm quyền đứng trước kiểm phiên bản, để người không có quyền không dò được thực thể có đổi hay chưa. Thứ tự 404 trước 403 là quyết định QĐ-G2-2 (ở dưới).
+5. Khóa `location FOR UPDATE` (và `service` nếu cần), theo ADR-0002 Q2. Lệnh khóa ra 0 hàng (cơ sở/dịch vụ bị xóa sau bước 3) → ROLLBACK, 404 `NOT_FOUND`.
+6. Khóa và đọc hàng mang đơn vị phiên bản: `SELECT <cột version>, <các trường> FROM <bảng> WHERE id = $id FOR UPDATE`.
+   - 0 hàng (thực thể bị xóa giữa chừng, ví dụ `deleteBarber` chạy xong trước khi ta lấy khóa) → ROLLBACK, 404 `NOT_FOUND`, **không phải** 409.
+   - Version khác `expectedVersion`, dù nhỏ hơn hay lớn hơn → ROLLBACK, 409 `VERSION_CONFLICT` ("Dữ liệu đã bị người khác thay đổi, vui lòng tải lại"). Không ghi gì, kể cả nhật ký.
+7. **Không đổi gì** (định nghĩa bên dưới) → COMMIT mà không ghi gì. Trả `ok`, `newVersion` = version hiện tại, không tăng version, không ghi nhật ký.
+8. Kiểm quy tắc nghiệp vụ (D5, D19, D20...) → 409 `RULE_VIOLATION` hoặc 422 kèm danh sách/thông báo. ROLLBACK, version không tăng.
+9. Ghi: `UPDATE <bảng đơn vị> SET <cột> = <cột> + 1 [, các trường sửa] WHERE id = $id AND <cột> = $expectedVersion`, hoặc `DELETE ... WHERE id = $id AND version = $expectedVersion` khi xóa. Ghi dữ liệu con, nhật ký (nếu là dịch vụ), commit, trả `newVersion` để client dùng cho lần sửa sau mà không cần tải lại.
+   - Điều kiện version ở bước này là phòng thủ chiều sâu: đã khóa ở bước 6 nên 0 hàng không thể xảy ra. Nếu vẫn xảy ra thì ROLLBACK, 409.
+10. Lỗi `55P03` (hết thời gian chờ khóa), `40P01` (deadlock), `40001` ở bất kỳ bước nào: ROLLBACK toàn bộ giao dịch và chạy lại từ bước 3, tối đa 2 lần thử lại (tổng 3 lần). Vẫn lỗi → 503 `BUSY`. Không ghi gì, version không tăng.
 
-Mã lỗi đề xuất:
-- Server Actions trả đối tượng `{ ok: false, code, status, message }`, dùng chung bảng mã với route handler (nếu có) để test và giao diện xử lý thống nhất.
-- 409 `VERSION_CONFLICT` khác 409 `RULE_VIOLATION` ở `code`. Giao diện hiện nút "Tải lại" cho `VERSION_CONFLICT`.
+**Định nghĩa "không đổi gì" (áp cho mọi hàm sửa, không chỉ dịch vụ):**
+- So **sau khi chuẩn hóa** input theo cùng quy tắc lúc lưu: tên NFC + bỏ khoảng trắng đầu cuối; SĐT chuẩn hóa (GA-1); mô tả/lý do bỏ khoảng trắng đầu cuối, chuỗi rỗng coi là `NULL`; giờ HH:mm đổi ra số phút.
+- Hàm sửa trường (`updateLocation`, `updateService`, `renameBarber`): mọi trường sau chuẩn hóa bằng giá trị đang lưu. So tên theo đúng chuỗi đã chuẩn hóa, không theo `name_key`. Ví dụ đổi "minh" thành "Minh" **là** thay đổi.
+- `setLocationActive`, `setServiceActive`, `setBarberActive`: trạng thái yêu cầu bằng trạng thái hiện tại.
+- Hàm thay toàn bộ (`saveTemplateDay`, `saveException`, `setBarberServices`): tập mới (sắp xếp chuẩn, ca theo `start_min`, dịch vụ theo id) bằng tập đang lưu. Riêng `saveException` cho ngày chưa có ngoại lệ thì luôn là thay đổi.
+- `setOpeningHours`: trạng thái đóng/khoảng giờ bằng hiện tại.
+- Các hàm xóa và thêm (xóa thực thể, thêm/xóa ngày nghỉ, xóa ngoại lệ) luôn là thay đổi. Nếu đối tượng cần xóa không còn thì trả 404.
+- Lý do áp cho mọi hàm: một quy tắc thống nhất dễ test (VC-13 tham số hóa) và tránh xung đột giả. Người A bấm "Lưu" mà không sửa gì sẽ không làm người B nhận 409.
+- Không ghi gì nhưng vẫn qua bước 6, nên gửi version cũ vẫn bị 409 (người dùng đang nhìn bản cũ).
+
+**Bảng mã lỗi.** Server Actions trả `{ ok: false, code, status, message }`; route handler (nếu có) dùng cùng mã và HTTP status.
+
+| HTTP | `code` | Khi nào | Thông báo (tiếng Việt) |
+| --- | --- | --- | --- |
+| 400 | `VERSION_REQUIRED` | Thiếu version, hoặc không phải số nguyên 1..2.147.483.647 | "Thiếu thông tin phiên bản dữ liệu, vui lòng tải lại trang" |
+| 401 | `UNAUTHENTICATED` | Chưa đăng nhập | "Vui lòng đăng nhập" |
+| 403 | `FORBIDDEN` | Không có quyền theo ma trận D1 | "Bạn không có quyền thực hiện thao tác này" |
+| 404 | `NOT_FOUND` | Thực thể không có, hoặc bị xóa giữa chừng (bước 3, 5, 6) | "Dữ liệu không còn tồn tại, vui lòng tải lại" |
+| 409 | `VERSION_CONFLICT` | Version lệch | "Dữ liệu đã bị người khác thay đổi, vui lòng tải lại" |
+| 409 | `RULE_VIOLATION` | Vi phạm quy tắc nghiệp vụ hoặc ràng buộc DB (trùng tên, trùng ca, D19, D20...) | Thông báo cụ thể, có thể kèm danh sách |
+| 422 | `VALIDATION_ERROR` | Input sai định dạng | Nêu đúng trường sai |
+| 503 | `BUSY` | Hết lượt thử lại do khóa/deadlock/tuần tự hóa | "Hệ thống đang bận, vui lòng thử lại" |
+
+Giao diện hiện nút "Tải lại" cho `VERSION_CONFLICT` và `NOT_FOUND`, nút "Thử lại" cho `BUSY`.
+
+Lưu ý về thời gian khi `BUSY`: tối đa 3 lần × `lock_timeout` 3 giây cộng chi phí, khoảng 10 giây. Trường hợp này vượt ngưỡng p95 1 giây, nhưng chỉ xảy ra khi có khóa bị giữ bất thường. Ở quy mô A1, khóa thường chỉ giữ vài mili giây, nên p95 (NFR-005) không bị ảnh hưởng.
+
+**QĐ-G2-2. Trả 404 trước 403 (giữ thứ tự hiện tại):**
+- **Quyết định:** bước 3 (thực thể tồn tại) chạy trước bước 4 (kiểm quyền). Id không tồn tại → 404; id tồn tại nhưng thuộc cơ sở khác → 403.
+- **Lý do:**
+  - (1) Mọi khóa chính trong thiết kế là UUID v4 ngẫu nhiên (`gen_random_uuid()`, 122 bit ngẫu nhiên; mục "Quy ước" của mô hình dữ liệu). Riêng `service_audit.id` là số tăng dần, nhưng không có thao tác nào nhận id này từ client; đọc nhật ký theo `service_id` và chỉ chủ thương hiệu được đọc. Vì vậy dò id gần như không khả thi.
+  - (2) Phân biệt 404 với 403 giúp chẩn đoán: giao diện gửi sai id (lỗi code) khác với kiểm quyền đúng chặn.
+  - (3) Quyết định: không dùng UUID v7 hay số tăng dần cho id lộ ra client, vì chúng lộ thứ tự/thời điểm tạo và dễ đoán hơn.
+- **Rủi ro tồn dư (thấp):** quản lý cơ sở B1 biết một UUID có tồn tại ở cơ sở khác (nhận 403 thay vì 404) nếu đã có UUID đó.
+  - UUID của cơ sở, dịch vụ, thợ đang hoạt động vốn đã công khai qua `publicCatalog` (khách cần id để đặt lịch), nên không lộ thêm gì.
+  - Với id không công khai (ca, ngoại lệ, ngày nghỉ, thợ đang ngừng), người đó phải lấy được UUID từ nguồn khác. Kể cả khi biết, 403 không lộ nội dung.
+  - Ghi ở TM-03 của threat model.
+- **Phương án đã cân nhắc, không chọn:** "404 cho cả hai" (không có quyền thì cũng 404, như GitHub với repo private). Ưu: không lộ việc id có tồn tại. Nhược: khó chẩn đoán lỗi quyền, và lợi ích nhỏ vì id khó đoán và id của thực thể đang hoạt động vốn đã công khai. Không tốt hơn rõ rệt nên giữ thứ tự hiện tại.
 
 Quan hệ với `withLocationLock` (chi tiết ở ADR-0002 Q5):
 - **Khóa** bảo đảm **ràng buộc nhiều bảng** đúng khi ghi đồng thời, ví dụ đổi giờ mở cửa (đơn vị `location.schedule_version`) song song thêm ca (đơn vị `barber.schedule_version`). Đây là hai đơn vị khác nhau nên version không bảo vệ được ràng buộc này; khóa thì có.
@@ -182,7 +240,7 @@ Quan hệ với `withLocationLock` (chi tiết ở ADR-0002 Q5):
 
 ### Thay đổi dữ liệu: mô hình dữ liệu
 Quy ước:
-- Khóa chính là `uuid` (`gen_random_uuid()`).
+- Khóa chính là `uuid` v4 ngẫu nhiên (`gen_random_uuid()`), trừ `service_audit.id`: số tăng dần, không bao giờ nhận từ client. Xem QĐ-G2-2.
 - Giờ trong ngày là `smallint` số phút từ 00:00, với `CHECK (x % 30 = 0)` (D4).
 - Ngày là `date`. Thứ trong tuần là `smallint` 1-7 theo ISO (1 = Thứ Hai, 7 = Chủ Nhật), khớp `extract(isodow ...)`.
 - `created_at`/`updated_at timestamptz` ở mọi bảng danh mục.
@@ -359,7 +417,8 @@ Tóm tắt từ `docs/reports/6-catalog/threat-model.md`. Phần thuộc F1:
   - Có test cho mọi hàm ghi với quản lý của cơ sở khác (FR-016, NFR-002).
 - **DTO công khai theo allowlist** (TM-11): không trả lý do nghỉ, trạng thái ngừng, nhật ký.
 - **Nhật ký append-only** ở DB (TM-10, TM-24); người thao tác lấy từ session.
-- **Bản giả `getActor()` không lọt lên production** (TM-06).
+- **Bản giả `getActor()` và móc chỉ có trong test (`TEST_HOOKS`) không chạy được ở production** (TM-06): `assertSafeRuntimeConfig` chặn khởi động, test TH-1.
+- **404 trước 403** (QĐ-G2-2): an toàn vì id là UUID v4 ngẫu nhiên; tồn dư ghi ở TM-03.
 - Truy vấn tham số hóa qua ORM. React escape mặc định, cấm `dangerouslySetInnerHTML`. Validate bằng zod (TM-08).
 - Log có cấu trúc, không ghi body request (TM-14). Secret qua biến môi trường (TM-15).
 - Đăng nhập (F2), dữ liệu khách và chống spam (F3) có trong threat model. F1 không làm, nhưng thiết kế dữ liệu đã chừa chỗ.
@@ -394,23 +453,40 @@ Tầng test:
 | NFR-004 | integration: ghi rồi đọc ngay qua cả đường quản trị và công khai; không dùng cache dữ liệu |
 | NFR-005 | script đo trên staging với dữ liệu mẫu A1, 100 lần mỗi loại yêu cầu, báo p95; ghi kết quả ở `docs/reports/6-catalog/` |
 | NFR-006 | Rà schema ở G2 (mục mô hình dữ liệu: `barber` chỉ có `display_name`; F1 không có bảng dữ liệu khách); rà dữ liệu thật ở G4 |
-| NFR-007 (1) | integration (ADR-0002): (a) DB trực tiếp: hai `INSERT` chồng lấn, cái thứ hai lỗi `23P01`; (b) tuần tự hóa xác định với hai kết nối; (c) 50 lần `Promise.all` thêm 09:00-12:00 và 11:00-14:00 (qua `saveTemplateDay`, chạy hai biến thể: cùng `expectedVersion`, nên version chặn; và bỏ qua kiểm version bằng móc chỉ có trong test, để chứng minh riêng khóa + `EXCLUDE` vẫn chặn), kiểm không lần nào cả hai thành công; tương tự cho tên thợ trùng, đổi giờ mở cửa ↔ thêm ca, xóa cơ sở ↔ thêm thợ, gán dịch vụ ↔ ngừng dịch vụ, hai lần lưu ngoại lệ cùng ngày; (d) móc chèn độ trễ (chỉ trong test). Sau mỗi test chạy truy vấn kiểm bất biến: không ca nào ngoài giờ mở cửa, không có thợ thuộc cơ sở đã xóa, không có gán dịch vụ đang ngừng được tạo sau khi ngừng |
-| NFR-008 | Kiểm ở G5: kế hoạch phát hành gộp F2; test khởi động thất bại khi bật `AUTH_DEV_STUB` ở production |
-| QĐ-G2-1 (kiểm phiên bản; truy vết tới NFR-007) | integration, ca VC-1..VC-9 ở bảng dưới |
+| NFR-007 (1) | integration (ADR-0002): (a) DB trực tiếp: hai `INSERT` chồng lấn, cái thứ hai lỗi `23P01`; (b) tuần tự hóa xác định với hai kết nối; (c) 50 lần `Promise.all` hai lần `saveTemplateDay` cùng (T, Thứ Hai), biến thể (c1) và (c2) mô tả dưới bảng; cũng làm cho tên thợ trùng, đổi giờ mở cửa ↔ thêm ca (VC-9), xóa cơ sở ↔ thêm thợ, gán dịch vụ ↔ ngừng dịch vụ, hai lần lưu ngoại lệ cùng ngày (dùng hai danh sách không chồng nhau như c2); (d) móc chèn độ trễ (chỉ khi `TEST_HOOKS=1`). Sau mỗi test chạy truy vấn kiểm bất biến: không ca nào ngoài giờ mở cửa, không có thợ thuộc cơ sở đã xóa, không có gán dịch vụ đang ngừng được tạo sau khi ngừng |
+| NFR-008 | Kiểm ở G5: kế hoạch phát hành gộp F2; TH-1 |
+| TH-1 (TM-06; NFR-008) | unit `assertSafeRuntimeConfig`: production + `AUTH_DEV_STUB` hoặc `TEST_HOOKS` (có giá trị hoặc chỉ khai báo) thì ném lỗi; production không cờ thì qua; `NODE_ENV=test` + `TEST_HOOKS=1` thì qua. Unit `testHooks.run` là no-op ở production. Smoke test: chạy bản build production với `TEST_HOOKS=1`, tiến trình thoát mã khác 0 trước khi mở cổng |
+| QĐ-G2-1 (kiểm phiên bản; truy vết tới NFR-007), QĐ-G2-2 (404 trước 403) | integration, ca VC-1..VC-14 ở bảng dưới |
 
-**Ca kiểm thử kiểm phiên bản.** Chạy integration trên Postgres thật. Mỗi ca kiểm cả phản hồi lẫn trạng thái DB sau đó.
+**Hai biến thể của NFR-007 (1)(c):**
+- **(c1) đúng tiêu chí spec:**
+  - Hai danh sách [09:00-12:00] và [11:00-14:00], cùng `expectedVersion`.
+  - Kiểm không lần nào cả hai được lưu. Người thua nhận 409 `VERSION_CONFLICT`, hoặc 409 `RULE_VIOLATION` nếu `EXCLUDE` chặn.
+- **(c2) chứng minh khóa:**
+  - Bật móc `skipVersionCheck` và móc chèn độ trễ giữa "xóa ca cũ" và "chèn ca mới"; cả hai chỉ có khi `NODE_ENV=test` và `TEST_HOOKS=1`.
+  - Dùng hai danh sách **không chồng nhau** [09:00-12:00] và [13:00-15:00], để `EXCLUDE` không can thiệp và chỉ còn khóa bảo vệ ngữ nghĩa "thay toàn bộ".
+  - Kỳ vọng: sau mỗi lần, tập ca của (T, Thứ Hai) bằng **đúng một** trong hai danh sách, không bao giờ là trạng thái trộn {09:00-12:00, 13:00-15:00}.
+  - Chứng minh thủ công một lần: tạm bỏ `withLocationLock` trên nhánh cục bộ (không commit) thì (c2) đỏ vì xuất hiện trạng thái trộn. Ghi kết quả vào `docs/reports/6-catalog/`.
+- Cặp ca chồng nhau không chứng minh được khóa, vì `EXCLUDE` luôn chặn bằng `23P01` dù có khóa hay không.
+
+**Ca kiểm thử kiểm phiên bản (VC-1..VC-14).** Chạy integration trên Postgres thật. Mỗi ca kiểm cả phản hồi lẫn trạng thái DB sau đó. Ca nào cần móc thì chạy với `NODE_ENV=test` và `TEST_HOOKS=1`.
 
 | ID | Ca kiểm thử | Kết quả mong đợi |
 | --- | --- | --- |
 | VC-1 | **Hai người đọc cùng version.** Chủ thương hiệu U1 và quản lý U2 cùng đọc thợ T (`version = 3`). U1 đổi tên thành "Minh A" với `expectedVersion = 3`. Sau đó U2 đổi tên thành "Minh B" với `expectedVersion = 3` | U1: thành công, `newVersion = 4`. U2: 409 `VERSION_CONFLICT`, thông báo "Dữ liệu đã bị người khác thay đổi, vui lòng tải lại". DB: tên "Minh A", `version = 4` (bản của U1) |
 | VC-2 | Như VC-1 cho `updateService` (đổi giá 100000 → 120000 rồi 100000 → 150000) | Người thứ hai 409. Giá 120000. Nhật ký có **đúng một** mục mới (của người thứ nhất), không có mục nào cho lần bị từ chối |
-| VC-3 | **Gửi version cũ.** Gửi `expectedVersion = 1` khi DB có `version = 5`, cho từng hàm có version ở bảng API (tham số hóa) | Mọi hàm 409 `VERSION_CONFLICT`. Dữ liệu và version không đổi. Với hàm thay toàn bộ (`saveTemplateDay`, `saveException`, `setBarberServices`) thì các hàng con không đổi |
-| VC-4 | **Gửi thiếu version**, hoặc `null`, `0`, `-1`, `"abc"`, `1.5`, cho từng hàm có version (tham số hóa, gọi thẳng lớp dịch vụ, bỏ qua giao diện) | 400 `VERSION_REQUIRED`. Dữ liệu không đổi |
-| VC-5 | **Song song.** 50 lần: hai yêu cầu cùng `expectedVersion` gửi bằng `Promise.all` trên hai kết nối, cho `renameBarber`, `setOpeningHours`, `saveTemplateDay` (ca 09:00-12:00 và 13:00-15:00, không chồng nhau, để cô lập riêng tác dụng của version) | Mỗi lần đúng một thành công, một 409. Version tăng đúng 1. Dữ liệu cuối bằng đúng bản của yêu cầu thành công (không trộn) |
-| VC-6 | **Ngừng / kích hoạt lại / xóa có kiểm version.** U1 đổi tên dịch vụ S (version 1 → 2). U2 (đọc version 1) ngừng S. Tương tự xóa thợ, xóa cơ sở với version cũ | 409. S vẫn đang hoạt động; thợ/cơ sở vẫn còn |
+| VC-3 | **Gửi version lệch.** Với từng hàm có version ở bảng API (tham số hóa theo danh mục hàm của VC-14), khi DB có `version = 5`: (a) gửi `expectedVersion = 1` (cũ); (b) gửi `6` (lớn hơn hiện tại); (c) gửi `2147483647` (biên hợp lệ của kiểu nhưng lệch) | Cả ba: 409 `VERSION_CONFLICT`. Dữ liệu và version không đổi. Với hàm thay toàn bộ (`saveTemplateDay`, `saveException`, `setBarberServices`) thì các hàng con không đổi. Không có mục nhật ký mới |
+| VC-4 | **Gửi thiếu version** hoặc sai kiểu: thiếu trường, `null`, `0`, `-1`, `"abc"`, `"5"`, `1.5`, `2147483648` (vượt kiểu `integer`), cho từng hàm có version (tham số hóa theo VC-14, gọi thẳng lớp dịch vụ, bỏ qua giao diện) | 400 `VERSION_REQUIRED`. Dữ liệu không đổi. Không mở giao dịch ghi (kiểm ở bước 2) |
+| VC-5 | **Song song.** 50 lần: hai yêu cầu cùng `expectedVersion` gửi bằng `Promise.all` trên hai kết nối, cho các cặp: (a) `renameBarber` × 2; (b) `setOpeningHours` × 2; (c) `saveTemplateDay` × 2 với [09:00-12:00] và [13:00-15:00] (không chồng nhau, để cô lập tác dụng của version); (d) `deleteBarber` và `renameBarber` trên cùng thợ | (a)-(c): mỗi lần đúng một thành công, một 409; version tăng đúng 1; dữ liệu cuối bằng đúng bản của yêu cầu thành công, không trộn. (d): đúng một thành công. Nếu xóa thắng thì đổi tên nhận 404 `NOT_FOUND` (thợ đã mất ở bước 6) hoặc 409, và thợ không còn trong DB. Nếu đổi tên thắng thì xóa nhận 409 và thợ còn với tên mới, `version` + 1. Không lần nào thợ vừa bị xóa vừa được đổi tên |
+| VC-6 | **Ngừng / kích hoạt lại / xóa có kiểm version.** U1 đổi tên dịch vụ S (version 1 → 2). U2 (đọc version 1) ngừng S. Tương tự kích hoạt lại thợ, xóa thợ, xóa cơ sở với version cũ | 409. S vẫn đang hoạt động; thợ/cơ sở vẫn còn, trạng thái không đổi |
 | VC-7 | **Đơn vị phiên bản tách biệt.** Đổi địa chỉ cơ sở B (`location.version` tăng). Sau đó lưu giờ mở cửa với `schedule_version` đã đọc trước đó | Lưu giờ mở cửa thành công (không xung đột giả giữa hai đơn vị khác nhau) |
-| VC-8 | **Thứ tự kiểm.** Quản lý cơ sở B2 gửi version cũ cho thợ của B1; gửi version cho thực thể không tồn tại; gửi version đúng nhưng vi phạm quy tắc (ca ngoài giờ mở cửa) | Lần lượt: 403 (không phải 409); 404; 409 `RULE_VIOLATION` và version không tăng |
-| VC-9 | **Khóa và version cùng hoạt động.** Đổi giờ mở cửa (`location.schedule_version`) song song với lưu ca vướng giờ mới (`barber.schedule_version`), cả hai version đều đúng, 50 lần | Không có lần nào cả hai cùng thành công (do khóa, không do version); truy vấn kiểm bất biến sạch |
+| VC-8 | **Thứ tự kiểm.** (1) Quản lý cơ sở B2 gửi version cũ cho thợ của B1. (2) Gửi version cho UUID không tồn tại. (3) Gửi version đúng nhưng vi phạm quy tắc (ca ngoài giờ mở cửa). (4) **Bị xóa giữa chừng:** dùng móc chèn độ trễ sau bước 3 (đã tìm thấy thực thể, trước khi khóa). Trong lúc chờ, một kết nối khác `deleteBarber` T rồi commit; yêu cầu `renameBarber` T tiếp tục. Biến thể: `setOpeningHours` của B trong khi `deleteLocation` B commit | (1) 403, không phải 409. (2) 404. (3) 409 `RULE_VIOLATION`, version không tăng. (4) 404 `NOT_FOUND` (không phải 409), không ghi gì; biến thể cơ sở cũng 404 (lệnh khóa `location` ra 0 hàng) |
+| VC-9 | **Khóa giữ ràng buộc nhiều bảng.** Cơ sở B mở Thứ Hai 08:00-20:00; T có mẫu Thứ Hai [13:00-18:00]. 50 lần song song: chủ thương hiệu đổi Thứ Hai thành 09:00-20:00 (`location.schedule_version` đúng); quản lý lưu mẫu Thứ Hai của T thành [08:00-12:00] (`barber.schedule_version` đúng). Version của cả hai đều đúng nên chỉ khóa quyết định kết quả | Mỗi lần **đúng một thành công, một bị từ chối đúng loại lỗi**: nếu giờ mở cửa thắng thì lưu ca nhận 409 `RULE_VIOLATION` theo D5 (ca ngoài giờ mở cửa); nếu lưu ca thắng thì đổi giờ nhận 409 `RULE_VIOLATION` theo D19 (liệt kê "T, Thứ Hai, 08:00-12:00"). Truy vấn kiểm bất biến sạch (không ca nào ngoài giờ mở cửa). **Ca này phải đỏ khi bỏ khóa:** chứng minh thủ công một lần bằng cách tạm bỏ `withLocationLock` trên nhánh cục bộ (không commit), kèm móc chèn độ trễ để mở rộng cửa sổ race; ghi kết quả vào `docs/reports/6-catalog/` |
+| VC-10 | **Xung đột giả được chấp nhận (RP-10).** U1 và U2 cùng đọc lịch của T (`schedule_version = 7`). U1 lưu ngoại lệ ngày 08/12/2026 với 7. Sau đó U2 lưu ngoại lệ ngày 15/12/2026 (ngày khác) với 7 | U1 thành công (`newVersion = 8`). U2 nhận 409 `VERSION_CONFLICT`, dù hai ngày khác nhau; đây là **hành vi chấp nhận** theo RP-10 (đơn vị `barber.schedule_version` bao cả lịch thợ). Ngoại lệ 15/12 không được tạo. U2 tải lại và lưu lại với 8 thì thành công |
+| VC-11 | **Hết thời gian chờ khóa.** Test đặt `lock_timeout` ngắn (ví dụ 200 ms, qua cấu hình `DB_LOCK_TIMEOUT_MS`). Một kết nối khác giữ `SELECT ... FROM location WHERE id = B FOR UPDATE` suốt ca test. Gửi `renameBarber` (thợ của B) với version đúng | Móc đếm thấy đúng 3 lần chạy (1 lần đầu + 2 lần thử lại). Phản hồi 503 `BUSY` "Hệ thống đang bận, vui lòng thử lại". DB không đổi, `version` không tăng. Nhả khóa rồi gửi lại **cùng** `expectedVersion` thì thành công (chứng minh version không bị tăng ngầm) |
+| VC-12 | **Lưu liên tiếp bằng `newVersion`.** `renameBarber` với `expectedVersion = 3`, nhận `newVersion = 4`; lần lưu kế tiếp chỉ dùng 4 (không đọc lại). Lặp tương tự cho `saveTemplateDay` và `updateService` | Cả hai lần thành công; version cuối = 5; dữ liệu là bản của lần thứ hai; với dịch vụ có đúng hai mục nhật ký |
+| VC-13 | **Không đổi gì thì không ghi.** (a) `updateService` gửi lại đúng giá trị đang lưu nhưng tên có khoảng trắng đầu cuối và ở dạng NFD, mô tả rỗng khi đang `NULL`. (b) Tham số hóa cho mọi hàm sửa theo định nghĩa "không đổi gì" (sửa trường, đặt trạng thái bằng trạng thái hiện tại, thay toàn bộ bằng đúng tập hiện tại theo thứ tự khác, giờ mở cửa như cũ). (c) Đổi "minh" thành "Minh". (d) Như (a) nhưng gửi version cũ | (a), (b): `ok`, `newVersion` = version hiện tại, version trong DB không tăng, không có mục nhật ký mới, `updated_at` không đổi. (c): là thay đổi, version tăng, (nếu là dịch vụ) có nhật ký. (d): 409 `VERSION_CONFLICT` |
+| VC-14 | **Không sót hàm ghi.** Mỗi hàm ghi của lớp dịch vụ khai báo qua `defineWriteOp({ name, versionUnit })`; `versionUnit = null` chỉ cho hàm tạo mới. Test liệt kê mọi hàm xuất ra từ `src/server/catalog/index.ts` và đối chiếu | Test đỏ nếu: (1) có hàm xuất ra không nằm trong danh sách hàm đọc (allowlist) và không khai báo qua `defineWriteOp`; (2) có hàm ghi có `versionUnit` mà không có trong bảng tham số hóa của VC-3/VC-4 (và VC-13 nếu là hàm sửa); (3) có hàm `versionUnit = null` không thuộc danh sách hàm tạo mới đã duyệt (`createLocation`, `createService`, `createBarber`). Cùng danh mục này dùng cho bảng quyền FR-016 |
 
 ## Giả định (chủ dự án duyệt cùng G2)
 Phương án đơn giản nhất cho các điểm ít ảnh hưởng thiết kế.
@@ -454,13 +530,14 @@ Ngoài Q1, không còn câu hỏi mở chặn F1.
 | RP-6 | Next.js thay đổi nhanh / lỗ hổng framework | TB | Ghim phiên bản; kiểm quyền ở lớp dịch vụ; Dependabot + `dependency-update` |
 | RP-7 | Bản giả đăng nhập lọt lên production | Cao (nếu xảy ra) | Chặn khởi động ở production; NFR-008; review bảo mật ở G4 |
 | RP-8 | CI chưa có Postgres nên test integration không chạy, hoặc bị tắt để "cho qua" (vi phạm P5) | TB | Xin chủ dự án cho phép sửa `ci.yml` ở P4 trước khi viết test integration |
-| RP-10 | Kiểm phiên bản: đơn vị thô (`barber.schedule_version`) gây xung đột "giả" khi hai người sửa hai ngày khác nhau của cùng thợ; một hàm ghi mới quên tăng version thì mất tác dụng chặn mất cập nhật | Thấp | Ít người sửa cùng lúc (một quản lý/cơ sở + chủ thương hiệu); hàm trả `newVersion` để không phải tải lại sau mỗi lần lưu của chính mình; helper ghi nhận `expectedVersion` bắt buộc; test VC-3/VC-4 tham số hóa trên mọi hàm |
+| RP-10 | Kiểm phiên bản: đơn vị thô (`barber.schedule_version`) gây xung đột "giả" khi hai người sửa hai ngày khác nhau của cùng thợ; một hàm ghi mới quên tăng version thì mất tác dụng chặn mất cập nhật | Thấp | Ít người sửa cùng lúc (một quản lý/cơ sở + chủ thương hiệu); hàm trả `newVersion` để không phải tải lại sau mỗi lần lưu của chính mình; helper ghi nhận `expectedVersion` bắt buộc; test VC-3/VC-4/VC-13 tham số hóa trên mọi hàm, VC-14 bắt hàm ghi bị sót; xung đột giả là hành vi chấp nhận (VC-10) |
+| RP-11 | Móc chỉ có trong test (`TEST_HOOKS`) hoặc bản giả đăng nhập (`AUTH_DEV_STUB`) chạy ở production: móc `skipVersionCheck` làm mất tác dụng QĐ-G2-1, móc độ trễ làm chậm hệ thống | Thấp | `assertSafeRuntimeConfig` chặn khởi động ở production; `testHooks.run` là no-op ở production; test TH-1; TM-06 |
 | RP-9 | Spec G-8 cho phép khoảng nghỉ không giới hạn. Dùng `daterange` nên không phát sinh nhiều dòng; không có rủi ro dữ liệu | Thấp | - |
 
 ## Ảnh hưởng tới spec F1 (đã duyệt G1, không sửa)
 Kiểm phiên bản (QĐ-G2-1) tạo hành vi người dùng thấy được mà spec F1 chưa có: một lần lưu có thể bị từ chối với "Dữ liệu đã bị người khác thay đổi, vui lòng tải lại", dù dữ liệu gửi lên hợp lệ.
 - Hành vi này không mâu thuẫn FR/NFR nào. Mọi tiêu chí chấp nhận của spec giả định một người thao tác trên dữ liệu mới nhất, nên vẫn đạt.
-- NFR-007 chỉ nói về vi phạm ràng buộc, không nói về mất cập nhật. Vì vậy ca VC-1..VC-9 không có ID yêu cầu gốc; plan truy vết tạm về NFR-007 như phần mở rộng và về QĐ-G2-1.
+- NFR-007 chỉ nói về vi phạm ràng buộc, không nói về mất cập nhật. Vì vậy ca VC-1..VC-14 không có ID yêu cầu gốc; plan truy vết tạm về NFR-007 như phần mở rộng và về QĐ-G2-1.
 - Chủ dự án chọn một trong hai:
   - (a) Chấp nhận như quyết định thiết kế duyệt ở G2, truy vết tới QĐ-G2-1. Không quay về G1. Đây là đề xuất của kiến trúc sư, vì không đổi phạm vi.
   - (b) Bổ sung một NFR mới vào spec F1 (ví dụ NFR-009 "Chặn mất cập nhật"). Đây là sửa spec, phải qua lại G1 theo WORKFLOW quy tắc 4.
@@ -496,5 +573,7 @@ Kiểm phiên bản (QĐ-G2-1) tạo hành vi người dùng thấy được mà
 | NFR-005 | Một lần nạp dữ liệu + hàm thuần; app/DB cùng vùng; RP-4 |
 | NFR-006 | `barber` chỉ `display_name`; `appointment` để F3 |
 | NFR-007 | ADR-0002 Q1-Q4 (ràng buộc + khóa) |
-| (Quyết định G2, ngoài spec) Chặn mất cập nhật | ADR-0002 Q5; mục "Kiểm phiên bản"; QĐ-G2-1. Gắn với NFR-007 như phần mở rộng: hai thao tác ghi đồng thời dựa trên cùng một bản đọc thì nhiều nhất một thành công |
+| (Quyết định G2, ngoài spec) Chặn mất cập nhật | ADR-0002 Q5; mục "Kiểm phiên bản"; QĐ-G2-1; test VC-1..VC-14. Gắn với NFR-007 như phần mở rộng: hai thao tác ghi đồng thời dựa trên cùng một bản đọc thì nhiều nhất một thành công |
+| (Quyết định G2) 404 trước 403 | QĐ-G2-2; VC-8; TM-03 |
+| NFR-008 (bổ sung) | Mục "Cờ chỉ dành cho dev/test"; TH-1; RP-11 |
 | NFR-008 | GA-11; TM-06 |
