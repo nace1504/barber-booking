@@ -1,0 +1,404 @@
+# Thiết kế: F1 Danh mục và giờ làm
+Spec: `spec.md` (đã duyệt G1 2026-11-28) · Trạng thái: Chờ duyệt G2 · Ngày: 2026-11-28
+Issue: #6 · Nhánh: `feat/6-catalog`
+ADR: `docs/adr/0001-tech-stack.md`, `docs/adr/0002-concurrent-write-consistency.md` (cả hai "Đề xuất")
+Threat model: `docs/reports/6-catalog/threat-model.md`
+
+## Phương án
+
+### 1. Stack cho toàn dự án (chi tiết ở ADR-0001)
+| | A: Next.js (TypeScript) + PostgreSQL được quản lý | B: Supabase (Postgres + Auth + RLS) + SPA | C: Laravel + MySQL shared hosting |
+| --- | --- | --- | --- |
+| Mô tả | Một app Next.js (Node runtime) chứa giao diện và lớp dịch vụ; Postgres (Neon, Singapore); app trên Render Starter (Singapore) | SPA tĩnh gọi thẳng API của Supabase; quyền bằng RLS; logic ghi bằng hàm RPC | App PHP truyền thống trên hosting trong nước |
+| Ưu | `EXCLUDE`/khoảng/FK/khóa hàng; một ngôn ngữ; test dễ; khóa nhà cung cấp thấp; khớp template Node | Đăng nhập có sẵn; free tier rộng; vẫn là Postgres | Rẻ nhất; dữ liệu ở Việt Nam |
+| Nhược | Tự làm đăng nhập (F2); hai nhà cung cấp; Neon Free có cold start | Logic rải ở RLS/RPC, khó test và review; bề mặt API lớn cho khách ẩn danh; prod cần Pro | Không có `EXCLUDE`; CI/CD kém; lệch template |
+| Chi phí prod/tháng | khoảng 8 USD (F1+F2); khoảng 13-33 USD (từ F3) | khoảng 26 USD | khoảng 3-6 USD |
+
+### 2. Cơ chế nhất quán khi ghi đồng thời (NFR-007; chi tiết ở ADR-0002)
+| | A: Ràng buộc DB + khóa hàng cơ sở (READ COMMITTED) | B: SERIALIZABLE + thử lại |
+| --- | --- | --- |
+| Mô tả | `UNIQUE`/`CHECK`/`EXCLUDE`/FK cho ràng buộc trong bảng. Mọi ghi thuộc cơ sở B khóa `location` B `FOR UPDATE` trước khi kiểm và ghi | Mọi giao dịch ghi chạy SERIALIZABLE. Postgres tự hủy giao dịch xung đột (`40001`), ứng dụng thử lại |
+| Ưu | Xác định, dễ test, thông báo lỗi rõ (D19 liệt kê ca), DB là tuyến cuối | Không phải nhớ khóa |
+| Nhược | Phải đi qua helper khóa ở mọi đường ghi | Dương tính giả khi quét theo dải; vòng thử lại khắp nơi; khó test xác định |
+
+### 3. Tính thời gian khả dụng (FR-014)
+| | A: Hàm thuần TypeScript trên dữ liệu nạp một lần | B: Truy vấn SQL (range, `generate_series`) |
+| --- | --- | --- |
+| Mô tả | Một truy vấn nạp giờ mở cửa, ngày nghỉ, mẫu tuần, ngoại lệ của cơ sở cho dải ngày; hàm thuần `computeAvailability()` tính | Tính trực tiếp bằng SQL |
+| Ưu | Unit test bằng đúng ví dụ số của spec (R1); F3 dùng lại; không phụ thuộc DB khi test | Ít dữ liệu truyền |
+| Nhược | Truyền nhiều dòng hơn (vẫn chỉ vài trăm dòng ở quy mô A1) | SQL khó đọc, khó test theo ví dụ, khó bảo trì |
+
+**Khuyến nghị:** chọn A ở cả ba mục. Lý do:
+- Stack A cho ràng buộc DB mạnh nhất với chi phí thấp nhất trong các phương án phù hợp template.
+- Cơ chế A đáp ứng NFR-007 một cách xác định và dùng lại được cho F3.
+- Cách tính A giảm rủi ro R1 nhờ test theo ví dụ.
+
+ADR: `docs/adr/0001-tech-stack.md`, `docs/adr/0002-concurrent-write-consistency.md`.
+
+## Thiết kế được chọn
+
+### Thành phần/module bị ảnh hưởng
+F1 là tính năng đầu tiên, nên tạo khung dự án. Bảng module đầy đủ ở `docs/architecture.md`.
+
+| Module | Đường dẫn | F1 làm gì |
+| --- | --- | --- |
+| Giao diện quản trị | `src/app/(admin)/admin/...` | Màn hình cơ sở, dịch vụ, nhật ký, thợ, giờ mở cửa, ca, ngày nghỉ, lịch tuần. Server Actions mỏng: parse input, gọi lớp dịch vụ, trả kết quả/thông báo |
+| Trang khách | `src/app/(public)/...` | Chỉ đọc "danh sách dành cho khách" (FR-015) để F3 dựng tiếp. F1 có thể chỉ cung cấp hàm đọc, chưa cần trang |
+| Lớp dịch vụ danh mục | `src/server/catalog/` | Toàn bộ quy tắc FR-001..FR-016: validate (zod), kiểm quyền, giao thức khóa, ghi nhật ký. `availability.ts` là hàm thuần (FR-014). `public-read.ts` trả DTO công khai (FR-015, FR-016(5)) |
+| Kiểm quyền | `src/server/auth/` | F1 định nghĩa giao diện `Actor` và `authorize()`. F2 cài đặt phần lấy `Actor` từ session |
+| Truy cập dữ liệu | `src/server/db/` | Schema Drizzle, kết nối, `withLocationLock`/`withServiceLock`, thử lại khi gặp `40P01`/`55P03`/`40001`, ánh xạ lỗi ràng buộc ra thông báo (ADR-0002 Q3) |
+| Migration | `migrations/` | SQL: bảng, `CHECK`, `EXCLUDE`, trigger, role/GRANT |
+| Tiện ích dùng chung | `src/lib/` | Định dạng VN (giá "1.500.000 đ", "HH:mm", "dd/mm/yyyy"), chuyển `HH:mm` sang số phút, chuẩn hóa tên (NFC, trim), chuẩn hóa SĐT |
+| Test | `tests/unit`, `tests/integration`, `tests/e2e` | Xem Chiến lược kiểm thử |
+
+### Giao diện với F2 (G-1)
+```text
+type Role = 'owner' | 'manager'
+type Actor = { userId: string; displayName: string; role: Role; locationId: string | null } // manager: locationId bắt buộc
+getActor(): Promise<Actor | null>   // F2 cài đặt từ session; null = chưa đăng nhập
+authorize(actor, action, targetLocationId | null): void  // ném lỗi Forbidden; F1 cài đặt theo ma trận D1
+```
+- Trước khi có F2, `getActor()` dùng một bản giả **chỉ bật khi `NODE_ENV !== 'production'` và có cờ `AUTH_DEV_STUB=1`**. App từ chối khởi động nếu cờ này bật ở production. F2 thay bản giả này. Không triển khai công khai trước F2 (NFR-008, threat TM-06).
+- Mặc định là từ chối: action nào không có trong ma trận thì bị từ chối.
+
+### Luồng dữ liệu
+**Ghi (mọi thao tác trong ma trận D1):**
+```text
+Trình duyệt nhân viên --(Server Action, cookie session)--> Next.js
+  -> getActor() (F2) ; null => 401
+  -> parse + validate input (zod; NFC, trim; độ dài; định dạng)
+  -> catalogService.<op>(actor, input)
+       BEGIN (READ COMMITTED); SET LOCAL lock_timeout, statement_timeout
+       resolve targetLocationId từ DB (không tin client)
+       authorize(actor, op, targetLocationId)            -> 403
+       SELECT location FOR UPDATE   [service FOR SHARE/UPDATE nếu cần]
+       kiểm quy tắc nghiệp vụ (dữ liệu mới nhất)          -> 409/422 + thông báo tiếng Việt
+       INSERT/UPDATE/DELETE ; [INSERT service_audit cho dịch vụ]
+       COMMIT ; lỗi ràng buộc DB -> ánh xạ thông báo ; 40P01/55P03 -> thử lại tối đa 2 lần
+  -> revalidate trang liên quan (NFR-004: không cache dữ liệu danh mục)
+```
+
+**Đọc quản trị:** `getActor()`, rồi `authorize(read)`. Quản lý chỉ đọc cơ sở mình (ma trận D1). Riêng danh sách dịch vụ toàn chuỗi thì quản lý đọc được (G-11).
+
+**Đọc công khai (khách):** hàm `publicCatalog()`, truy vấn chỉ chọn các cột công khai (allowlist) và chỉ lấy thực thể đang hoạt động (FR-015, FR-016(5)). Không bao giờ trả trạng thái ngừng, lý do nghỉ, nhật ký.
+
+**Tính khả dụng (F1 cung cấp, F3/F4 dùng):**
+```text
+loadScheduleData(locationId, fromDate, toDate)  -- 1 lần đọc: location, opening_hours, location_closure,
+                                                   barber (+active), shift_template, shift_exception, barber_time_off
+computeAvailability(data, barberId, date) -> Interval[]          (hàm thuần)
+possibleStarts(availability, durationMin) -> minute[]            (hàm thuần; FR-014 (4)-(6))
+eligibleBarbers(locationId, serviceId) -> barberId[]             (FR-015)
+```
+
+### Các luồng chính
+1. **Thêm/sửa ca mẫu tuần (FR-009, FR-010, NFR-007):**
+   - Khóa cơ sở của thợ.
+   - Kiểm định dạng.
+   - Kiểm ca nằm trong `opening_hours` của thứ đó (D5). Thứ đóng cửa thì từ chối, thông báo nêu giờ mở cửa.
+   - Kiểm chồng lấn với ca khác cùng thứ để có thông báo rõ.
+   - `INSERT`/`UPDATE`. `EXCLUDE` là tuyến cuối.
+2. **Lưu ngoại lệ ngày D (FR-009, D21):**
+   - Input là danh sách ca, không được rỗng.
+   - D ≥ hôm nay (giờ VN, tính ở DB).
+   - Khóa cơ sở, kiểm từng ca theo giờ mở cửa của thứ ứng với D, kiểm các ca trong danh sách không chồng nhau.
+   - `DELETE` mọi ca ngoại lệ của (thợ, D) rồi `INSERT` danh sách mới, trong cùng giao dịch.
+   - Xóa ngoại lệ = `DELETE` các dòng của (thợ, D).
+3. **Đổi giờ mở cửa thứ X (FR-008, D19, G-6):**
+   - Khóa cơ sở.
+   - Truy vấn mọi ca mẫu tuần thứ X của thợ thuộc cơ sở, cùng mọi ca ngoại lệ có `work_date ≥ hôm nay` và `isodow(work_date) = X`, nằm ngoài khoảng mới. Đổi sang "đóng cửa" thì mọi ca đó đều vướng.
+   - Có ca vướng thì rollback, trả một thông báo liệt kê tất cả, sắp theo tên thợ rồi theo ngày/giờ.
+   - Không có ca vướng thì upsert/xóa dòng `opening_hours`.
+4. **Ngày nghỉ (FR-011):**
+   - Khoảng ngày có `start ≥ hôm nay`.
+   - Khóa cơ sở, `INSERT` (khoảng `daterange` đóng hai đầu). `EXCLUDE` chặn chồng nhau.
+   - Xóa/sửa theo giả định GA-6.
+5. **Xóa cơ sở (FR-007, D20):**
+   - Chỉ chủ thương hiệu.
+   - Khóa cơ sở, đếm thợ. Còn thợ thì từ chối "phải xóa thợ trước".
+   - `DELETE`: giờ mở cửa và ngày nghỉ bị xóa theo nhờ `CASCADE`. FK `RESTRICT` từ `barber` là tuyến cuối khi có người thêm thợ song song.
+6. **Xóa thợ / dịch vụ (FR-007):** `DELETE`, `CASCADE` xóa phần gán, ca, ngoại lệ, ngày nghỉ. Từ F3, FK `RESTRICT` từ `appointment` làm lệnh xóa thất bại, và lỗi được ánh xạ thành "chỉ có thể ngừng hoạt động" (D8, F3-5).
+7. **Sửa dịch vụ (FR-002, FR-003):**
+   - Khóa `service FOR UPDATE`, đọc giá trị cũ.
+   - `UPDATE`.
+   - `INSERT service_audit` gồm các trường thực sự đổi, trong cùng giao dịch. Không đổi gì thì không ghi mục nào.
+
+### Thay đổi dữ liệu: mô hình dữ liệu
+Quy ước:
+- Khóa chính là `uuid` (`gen_random_uuid()`).
+- Giờ trong ngày là `smallint` số phút từ 00:00, với `CHECK (x % 30 = 0)` (D4).
+- Ngày là `date`. Thứ trong tuần là `smallint` 1-7 theo ISO (1 = Thứ Hai, 7 = Chủ Nhật), khớp `extract(isodow ...)`.
+- `created_at`/`updated_at timestamptz` ở mọi bảng danh mục.
+- F1 không có cột thời điểm cần đổi múi giờ.
+
+#### Phần F1 tạo
+```text
+EXTENSION btree_gist
+
+location
+  id uuid PK
+  name varchar(100) NOT NULL  CHECK (name = btrim(name) AND name <> '')
+  name_key text GENERATED ALWAYS AS (lower(name)) STORED  UNIQUE        -- G-5
+  address varchar(200) NOT NULL
+  phone varchar(11) NOT NULL  CHECK (phone ~ '^0[0-9]{9,10}$')          -- đã chuẩn hóa, xem GA-1
+  active boolean NOT NULL DEFAULT true
+
+service
+  id uuid PK
+  name varchar(100) NOT NULL, name_key ... UNIQUE                        -- G-5
+  description varchar(500) NULL
+  duration_min smallint NOT NULL CHECK (duration_min BETWEEN 30 AND 240 AND duration_min % 30 = 0)   -- D3
+  price_vnd integer NOT NULL CHECK (price_vnd > 0)                       -- D14
+  active boolean NOT NULL DEFAULT true
+
+service_audit                                -- FR-003, D12; append-only
+  id bigint GENERATED ALWAYS AS IDENTITY PK
+  service_id uuid NOT NULL                   -- KHÔNG có FK: nhật ký còn sau khi xóa dịch vụ (FR-003 (2))
+  service_name varchar(100) NOT NULL         -- tên tại thời điểm ghi
+  action text NOT NULL CHECK (action IN ('create','update','deactivate','reactivate','delete'))
+  changes jsonb NOT NULL                     -- [{field, before, after}], một mục mỗi thao tác
+  actor_user_id uuid NOT NULL                -- không FK tới bảng user của F2 (nhật ký giữ khi tài khoản bị xóa)
+  actor_name varchar(100) NOT NULL
+  occurred_at timestamptz NOT NULL DEFAULT now()
+  + trigger chặn UPDATE/DELETE/TRUNCATE ; role runtime chỉ GRANT INSERT, SELECT
+
+barber
+  id uuid PK
+  location_id uuid NOT NULL REFERENCES location ON DELETE RESTRICT       -- D20
+  display_name varchar(50) NOT NULL, name_key ...                        -- D11: không trường cá nhân nào khác (NFR-006)
+  active boolean NOT NULL DEFAULT true
+  UNIQUE (location_id, name_key)                                         -- FR-004 (4)-(5)
+  UNIQUE (id, location_id)                                               -- CHỪA CHO F3: FK kép appointment(barber_id, location_id)
+  + trigger chặn UPDATE location_id                                      -- A5, FR-004 (3)
+
+barber_service
+  barber_id uuid REFERENCES barber ON DELETE CASCADE
+  service_id uuid REFERENCES service ON DELETE CASCADE
+  PK (barber_id, service_id)
+
+opening_hours                                -- không có dòng = đóng cửa thứ đó (FR-008 (5))
+  location_id uuid REFERENCES location ON DELETE CASCADE
+  weekday smallint CHECK (weekday BETWEEN 1 AND 7)
+  open_min smallint, close_min smallint
+  CHECK (open_min >= 0 AND close_min <= 1410 AND open_min < close_min AND open_min % 30 = 0 AND close_min % 30 = 0)
+  PK (location_id, weekday)                  -- một khoảng mỗi thứ (D6)
+
+shift_template
+  id uuid PK, barber_id uuid REFERENCES barber ON DELETE CASCADE
+  weekday smallint, start_min smallint, end_min smallint  + CHECK như trên
+  EXCLUDE USING gist (barber_id WITH =, weekday WITH =, int4range(start_min, end_min) WITH &&)
+
+shift_exception                              -- có ≥1 dòng cho (thợ, ngày) = ngày đó có ngoại lệ (D21)
+  id uuid PK, barber_id uuid REFERENCES barber ON DELETE CASCADE
+  work_date date, start_min smallint, end_min smallint  + CHECK
+  EXCLUDE USING gist (barber_id WITH =, work_date WITH =, int4range(start_min, end_min) WITH &&)
+  INDEX (barber_id, work_date)
+
+location_closure
+  id uuid PK, location_id uuid REFERENCES location ON DELETE CASCADE
+  days daterange NOT NULL CHECK (NOT isempty(days) AND NOT lower_inf(days) AND NOT upper_inf(days))
+  reason varchar(200) NULL                   -- G-9; không bao giờ ra DTO công khai
+  EXCLUDE USING gist (location_id WITH =, days WITH &&)
+
+barber_time_off
+  id uuid PK, barber_id uuid REFERENCES barber ON DELETE CASCADE
+  days daterange NOT NULL  + CHECK như trên
+  EXCLUDE USING gist (barber_id WITH =, days WITH &&)
+```
+
+Role DB:
+- `app_migrator` sở hữu schema, chỉ dùng khi chạy migration.
+- `app_runtime` có `SELECT, INSERT, UPDATE, DELETE` trên bảng danh mục, chỉ `SELECT, INSERT` trên `service_audit`, không có DDL.
+
+#### Phần để F3/F4 tạo (phác thảo, không tạo ở F1)
+F1 không tạo bảng này vì nó chứa dữ liệu khách (NFR-006).
+
+```text
+appointment                                  -- F3 tạo bằng migration riêng; F1 không phải đổi schema
+  id uuid PK
+  public_token text UNIQUE NOT NULL          -- ngẫu nhiên ≥128 bit, cho trang xác nhận (TM-13); không lộ id
+  location_id uuid NOT NULL REFERENCES location ON DELETE RESTRICT            -- D8 "từng có lịch hẹn"
+  barber_id uuid NOT NULL                                                       -- D18: luôn có thợ
+  FOREIGN KEY (barber_id, location_id) REFERENCES barber (id, location_id) ON DELETE RESTRICT   -- thợ thuộc đúng cơ sở
+  service_id uuid NOT NULL REFERENCES service ON DELETE RESTRICT              -- D8
+  start_at timestamptz NOT NULL
+  end_at timestamptz NOT NULL  CHECK (end_at > start_at)                       -- = start_at + duration_min
+  duration_min smallint NOT NULL             -- thời lượng lúc đặt (D9)
+  price_vnd integer NOT NULL                 -- giá lúc đặt (D9)
+  service_name varchar(100) NOT NULL         -- tên lúc đặt (hiển thị lịch sử)
+  status text NOT NULL                       -- F4 định nghĩa tập giá trị; tối thiểu có 'cancelled' (F3-1)
+  customer_name varchar(100) NULL            -- NULL sau khi ẩn danh (12 tháng, A9)
+  customer_phone varchar(11) NULL            -- như trên; không log, không ra trang công khai
+  anonymized_at timestamptz NULL
+  source text NOT NULL                       -- 'online' (F3) | 'staff' (F4)
+  created_by_user_id uuid NULL               -- F4
+  created_at, cancelled_at timestamptz
+  EXCLUDE USING gist (barber_id WITH =, tstzrange(start_at, end_at) WITH &&) WHERE (status <> 'cancelled')   -- chống đặt trùng
+  INDEX (location_id, start_at), (barber_id, start_at), (service_id, start_at)   -- quy tắc chặn F3-2
+```
+
+Vì sao đủ cho FR-007/D8 và F3-2 mà không đổi schema F1:
+- "Từng có lịch hẹn" = có dòng `appointment` bất kỳ trạng thái. FK `RESTRICT` làm `DELETE` của F1 thất bại. Lỗi `23503` được ánh xạ chung (ADR-0002 Q3) thành "chỉ có thể ngừng hoạt động".
+- Để giữ được tính chất này sau 12 tháng, F3 **ẩn danh** (xóa tên, SĐT) chứ không xóa dòng lịch hẹn (GA-9).
+- F3-2 cần đủ B, S, T, t, d, trạng thái: có đủ cả sáu. F1 đã có `UNIQUE (id, location_id)` trên `barber` để F3 tạo FK kép.
+- F3-6: F3 theo giao thức khóa ADR-0002 Q4, dùng `location FOR SHARE` khi đặt lịch.
+
+#### Phần để F2 tạo (ghi chú)
+- `staff_user` (vai trò, `location_id` cho quản lý) và `session`.
+- **Lưu ý cho F2:** nếu `staff_user.location_id` tham chiếu `location` với `RESTRICT`, thì xóa cơ sở có quản lý sẽ bị ánh xạ sai thành "chỉ có thể ngừng hoạt động". F2 phải chọn cách xử lý (chặn với thông báo riêng, hoặc gỡ quản lý trước) và bổ sung ánh xạ lỗi theo tên ràng buộc. FR-007 (1) chỉ nói tới thợ.
+
+### Giao diện (API mức lớp dịch vụ)
+Server Actions gọi đúng các hàm sau. Mọi hàm nhận `actor` làm tham số đầu, kiểm quyền bên trong, chạy trong giao dịch có khóa theo ADR-0002.
+
+| Hàm | Quyền (D1) | Khóa | FR |
+| --- | --- | --- | --- |
+| `createLocation`, `updateLocation`, `setLocationActive`, `deleteLocation` | owner | location (trừ tạo) | FR-001, 006, 007 |
+| `createService`, `updateService`, `setServiceActive`, `deleteService` (+ ghi nhật ký) | owner | service | FR-002, 003, 006, 007 |
+| `listServiceAudit(serviceId)` | owner | - | FR-003 |
+| `listServices()` (toàn chuỗi) | owner, manager | - | G-11 |
+| `createBarber`, `renameBarber`, `setBarberActive`, `deleteBarber` | owner; manager (cơ sở mình) | location | FR-004, 006, 007 |
+| `assignService`, `unassignService` | owner; manager (cơ sở mình) | location + service FOR SHARE | FR-005 |
+| `setOpeningHours(locationId, weekday, closed \| {open, close})` | owner; manager (cơ sở mình) | location | FR-008 |
+| `addTemplateShift`, `updateTemplateShift`, `deleteTemplateShift` | owner; manager (cơ sở mình) | location | FR-009, 010 |
+| `saveException(barberId, date, shifts[])`, `deleteException` | owner; manager (cơ sở mình) | location | FR-009, 010, 011 |
+| `addLocationClosure`, `deleteLocationClosure`, `addBarberTimeOff`, `deleteBarberTimeOff` | owner; manager (cơ sở mình) | location | FR-011 |
+| `getWeekSchedule(locationId \| barberId, weekStart)` | owner; manager (cơ sở mình) | - | FR-012 |
+| `computeAvailability`, `possibleStarts`, `eligibleBarbers` | nội bộ (F3/F4) | - | FR-014, 015 |
+| `publicCatalog(locationId?)` | công khai | - | FR-015, 016 (5) |
+
+Giao diện màn hình (Ghi chú P2):
+- Lịch tuần đánh dấu ngày có ngoại lệ bằng nhãn "Ngoại lệ" và kiểu hiển thị khác.
+- Danh sách ca vướng khi đổi giờ mở cửa sắp theo tên thợ, rồi theo ngày/giờ. Mẫu tuần ghi "Mẫu tuần, Thứ Hai", ngoại lệ ghi "14/12/2026".
+
+### Trả lời "Ghi chú chuyển cho P2" của spec
+| Ghi chú | Quyết định |
+| --- | --- |
+| Định dạng SĐT Việt Nam | GA-1 |
+| Độ dài tối đa | GA-2 |
+| Cơ chế NFR-007 | ADR-0002 |
+| "Từng có lịch hẹn" mà không sửa F1 | FK `RESTRICT` từ `appointment` (F3) + ánh xạ lỗi chung; mục "Phần để F3/F4 tạo" |
+| Thời gian lưu nhật ký (G-3) | GA-8 |
+| Giao diện lịch tuần, danh sách ca vướng | Mục "Giao diện" ở trên |
+
+## Bảo mật
+Tóm tắt từ `docs/reports/6-catalog/threat-model.md`. Phần thuộc F1:
+- **Kiểm quyền ở lớp dịch vụ, mặc định từ chối** (TM-03, TM-04, TM-05).
+  - `location_id` đích luôn lấy từ DB theo id thực thể, không lấy từ client.
+  - Không dựa vào middleware của Next.js.
+  - Có test cho mọi hàm ghi với quản lý của cơ sở khác (FR-016, NFR-002).
+- **DTO công khai theo allowlist** (TM-11): không trả lý do nghỉ, trạng thái ngừng, nhật ký.
+- **Nhật ký append-only** ở DB (TM-10, TM-24); người thao tác lấy từ session.
+- **Bản giả `getActor()` không lọt lên production** (TM-06).
+- Truy vấn tham số hóa qua ORM. React escape mặc định, cấm `dangerouslySetInnerHTML`. Validate bằng zod (TM-08).
+- Log có cấu trúc, không ghi body request (TM-14). Secret qua biến môi trường (TM-15).
+- Đăng nhập (F2), dữ liệu khách và chống spam (F3) có trong threat model. F1 không làm, nhưng thiết kế dữ liệu đã chừa chỗ.
+
+## Chiến lược kiểm thử
+Tầng test:
+- **unit:** Vitest, hàm thuần, không DB.
+- **integration:** Vitest + PostgreSQL thật. Local chạy trong Docker; CI dùng service container, cần sửa `.github/workflows/ci.yml` ở P4 và chủ dự án phải cho phép rõ.
+- **e2e:** Playwright qua giao diện.
+- "Gửi thẳng tới máy chủ" (NFR-002) được kiểm ở integration bằng cách gọi lớp dịch vụ với input vi phạm (không qua validate của giao diện). Thêm vài ca e2e gọi trực tiếp endpoint Server Action.
+
+| Yêu cầu | Cách kiểm thử |
+| --- | --- |
+| FR-001 (1)-(7) | integration: tạo/sửa, trùng tên sau chuẩn hóa (có chữ "Đ"/"đ" và chuỗi NFD để kiểm locale DB và NFC), thiếu trường, SĐT đúng/sai; unit: chuẩn hóa SĐT |
+| FR-002 (1)-(8) | unit: zod cho thời lượng/giá (mọi giá trị nêu ở (4), (6)); unit: định dạng "100.000 đ"; integration: đổi giá hiện ngay ở `publicCatalog`; đổi thời lượng làm `possibleStarts` đổi |
+| FR-003 (1)-(4) | integration: một mục mỗi thao tác với đúng người/thời điểm/trường/trước/sau; mục còn sau khi xóa; quản lý bị 403; `UPDATE`/`DELETE` bằng role runtime bị DB từ chối (test DB trực tiếp) |
+| FR-004 (1)-(6) | integration: tạo ở cơ sở ngừng bị từ chối; đổi `location_id` qua lớp dịch vụ bị từ chối và qua SQL trực tiếp bị trigger chặn; trùng tên trong cơ sở / khác cơ sở |
+| FR-005 (1)-(3) | integration + unit `eligibleBarbers` |
+| FR-006 (1)-(6) | integration: ngừng/kích hoạt giữ nguyên dữ liệu con; `publicCatalog` và `eligibleBarbers` phản ánh đúng |
+| FR-007 (1)-(4) | integration: xóa theo cascade; cơ sở còn thợ (đang hoạt động và đang ngừng) bị từ chối; tên dùng lại được; nhánh "chỉ có thể ngừng hoạt động" kiểm bằng một bảng tham chiếu chỉ có trong test (để F3 chỉ cần thêm bảng thật) |
+| FR-008 (1)-(9) | unit: validate khoảng; integration: chặn khi có ca vướng (mẫu tuần, ngoại lệ hôm nay trở đi), một thông báo liệt kê đủ ca của nhiều thợ, thứ tự sắp xếp; ngoại lệ đã qua không bị tính |
+| FR-009 (1)-(5) | unit `computeAvailability` cho mẫu tuần/ngoại lệ; integration: thay toàn bộ ca ngày đó, xóa thì quay về mẫu tuần, ngoại lệ rỗng bị từ chối |
+| FR-010 (1)-(5) | unit validate; integration: chồng lấn bị chặn, nối đuôi được, ngoài giờ mở cửa / ngày đóng cửa bị chặn; test DB trực tiếp cho `EXCLUDE` |
+| FR-011 (1)-(4) | integration: ưu tiên ngày nghỉ; quy tắc hôm nay trở đi dùng "hôm nay" do DB tính, giả lập giờ bằng cách truyền `now` vào hàm SQL/tham số trong test |
+| FR-012 (1)-(2) | integration `getWeekSchedule`; e2e: chuyển tuần tới hết ngày thứ 30 |
+| FR-014 (1)-(6) | unit: đúng từng ví dụ số của spec (R1), thêm ca biên (nối đuôi, khoảng cuối ngày, thời lượng 240) |
+| FR-015 (1)-(2) | integration: đúng tập {T1}; dịch vụ không có thợ đủ điều kiện không hiện |
+| FR-016 (1)-(5) | integration: bảng tham số hóa mọi hàm ghi × {owner, manager cơ sở mình, manager cơ sở khác, chưa đăng nhập}, đối chiếu ma trận D1; dữ liệu cơ sở khác không đổi; (5) quét toàn bộ JSON/HTML công khai không có chuỗi lý do nghỉ |
+| NFR-001 | unit: định dạng; rà chuỗi giao diện (thủ công ở G4); e2e chụp màn hình chính |
+| NFR-002 | Gộp trong các dòng trên: mỗi ràng buộc có ít nhất một ca gọi thẳng lớp dịch vụ với dữ liệu vi phạm, kiểm lại DB không đổi |
+| NFR-003 | e2e chạy trình duyệt ở `timezoneId: 'UTC'` và `'Asia/Ho_Chi_Minh'`; integration "hôm nay" lúc 23:30 UTC = ngày hôm sau giờ VN |
+| NFR-004 | integration: ghi rồi đọc ngay qua cả đường quản trị và công khai; không dùng cache dữ liệu |
+| NFR-005 | script đo trên staging với dữ liệu mẫu A1, 100 lần mỗi loại yêu cầu, báo p95; ghi kết quả ở `docs/reports/6-catalog/` |
+| NFR-006 | Rà schema ở G2 (mục mô hình dữ liệu: `barber` chỉ có `display_name`; F1 không có bảng dữ liệu khách); rà dữ liệu thật ở G4 |
+| NFR-007 (1) | integration (ADR-0002): (a) DB trực tiếp: hai `INSERT` chồng lấn, cái thứ hai lỗi `23P01`; (b) tuần tự hóa xác định với hai kết nối; (c) 50 lần `Promise.all` thêm 09:00-12:00 và 11:00-14:00, kiểm không lần nào cả hai thành công; tương tự cho tên thợ trùng, đổi giờ mở cửa ↔ thêm ca, xóa cơ sở ↔ thêm thợ, gán dịch vụ ↔ ngừng dịch vụ, hai lần lưu ngoại lệ cùng ngày; (d) móc chèn độ trễ (chỉ trong test). Sau mỗi test chạy truy vấn kiểm bất biến: không ca nào ngoài giờ mở cửa, không có thợ thuộc cơ sở đã xóa, không có gán dịch vụ đang ngừng được tạo sau khi ngừng |
+| NFR-008 | Kiểm ở G5: kế hoạch phát hành gộp F2; test khởi động thất bại khi bật `AUTH_DEV_STUB` ở production |
+
+## Giả định (chủ dự án duyệt cùng G2)
+Phương án đơn giản nhất cho các điểm ít ảnh hưởng thiết kế.
+
+| ID | Giả định |
+| --- | --- |
+| GA-1 | SĐT cơ sở: bỏ khoảng trắng, dấu chấm, gạch nối; đổi tiền tố `+84`/`84` thành `0`. Hợp lệ khi là 10 chữ số bắt đầu bằng `0` + một trong `2,3,5,7,8,9` (gồm "0281234567", "0901234567"), hoặc 11 chữ số bắt đầu bằng `02` (máy bàn có mã vùng 3 số). Lưu dạng đã chuẩn hóa, hiển thị theo nhóm số. Cùng hàm dùng cho SĐT khách ở F3 |
+| GA-2 | Độ dài tối đa: tên cơ sở 100, địa chỉ 200, tên dịch vụ 100, mô tả 500, tên thợ 50, lý do nghỉ 200 ký tự. Tên được chuẩn hóa Unicode NFC và bỏ khoảng trắng đầu cuối trước khi lưu và so trùng |
+| GA-3 | Giờ nhập dạng HH:mm từ 00:00 đến 23:30; vì không qua nửa đêm (D4), giờ kết thúc muộn nhất là 23:30 (không có "24:00") |
+| GA-4 | Giá tối đa theo kiểu `integer` (2.147.483.647 đ); lớn hơn thì từ chối |
+| GA-5 | Sửa thông tin thường (tên, địa chỉ...) theo kiểu "người lưu sau thắng" khi hai người sửa cùng lúc, vì không vi phạm ràng buộc nào. Nhật ký dịch vụ vẫn ghi đúng giá trị trước/sau nhờ khóa dòng |
+| GA-6 | Ngày nghỉ lưu theo khoảng. Khai khoảng chồng lên khoảng đã có thì bị từ chối, thông báo nêu khoảng trùng. Xóa khoảng chưa bắt đầu thì xóa cả khoảng. Xóa khoảng đang diễn ra thì chỉ bỏ phần từ hôm nay trở đi (phần đã qua giữ nguyên). Khoảng đã kết thúc thì không xóa được. "Sửa" = xóa + thêm trong một giao dịch, cùng quy tắc |
+| GA-7 | Ngoại lệ: "sửa ngoại lệ" là lưu lại toàn bộ danh sách ca của ngày đó (thay thế) |
+| GA-8 | Nhật ký dịch vụ giữ vô thời hạn trong MVP. Nhật ký không chứa dữ liệu khách, chỉ có id và tên nhân viên thao tác (G-3) |
+| GA-9 | (Đề xuất cho spec F3, không phải yêu cầu F1) Hết 12 tháng thì ẩn danh lịch hẹn (xóa tên, SĐT), giữ dòng để D8 vẫn đúng và để thống kê. Mốc 12 tháng tính từ giờ kết thúc lịch hẹn |
+| GA-10 | Thứ tự trong danh sách quản trị và danh sách khách: theo tên (so sánh tiếng Việt), vì spec không có thứ tự hiển thị (D11) |
+| GA-11 | Trước khi có F2, F1 được phát triển và test với bản giả `getActor()` chỉ bật ở dev/test; không có môi trường truy cập công khai nào chạy F1 trước F2 (NFR-008) |
+| GA-12 | Vùng hosting Singapore cho app và DB (ADR-0001), **nếu** câu hỏi mở Q1 cho phép |
+
+## Câu hỏi mở
+| ID | Câu hỏi | Vì sao khó đổi sau này | Đề xuất |
+| --- | --- | --- | --- |
+| Q1 | **Dữ liệu khách (F3) có được lưu trên máy chủ ở nước ngoài (Singapore) không?** Lưu ở nước ngoài là chuyển dữ liệu cá nhân ra nước ngoài theo Nghị định 13/2023/NĐ-CP (Điều 25: phải lập hồ sơ đánh giá tác động chuyển dữ liệu ra nước ngoài và gửi cơ quan chức năng). Luật Bảo vệ dữ liệu cá nhân 2025 (hiệu lực từ 01/01/2026) và quy định lưu trữ dữ liệu trong nước (Nghị định 53/2022/NĐ-CP) có thể đặt thêm yêu cầu. Kiến trúc sư không đưa ra tư vấn pháp lý; chủ thương hiệu chịu trách nhiệm dữ liệu (A9) | Chuyển nhà cung cấp/vùng sau khi có dữ liệu khách tốn công di chuyển và có rủi ro. Vùng hosting ảnh hưởng chi phí và gánh vận hành (ADR-0001) | Chủ dự án hỏi tư vấn pháp lý trước G2 của F3 (chưa cần ngay cho F1/F2 vì chưa có dữ liệu khách). F1 vẫn chọn Singapore được: F1+F2 chỉ có dữ liệu danh mục và tài khoản nhân viên. Stack A chạy được ở hosting trong nước nếu cần |
+
+Ngoài Q1, không còn câu hỏi mở chặn F1.
+
+## Rollback và rủi ro
+**Rollback:**
+- F1 phát hành lần đầu cùng F2, trên DB mới, không có dữ liệu cũ. Rollback trước khi có dữ liệu thật là triển khai lại bản trước và chạy migration down (F1 cung cấp down script cho migration của mình).
+- Sau khi có dữ liệu danh mục thật: migration chỉ tiến theo kiểu mở rộng rồi thu gọn (expand/contract). Thêm cột/bảng trước, bỏ sau ở bản phát hành kế tiếp. Rollback app không cần rollback DB.
+- Trước mỗi migration ở production: tạo nhánh/bản chụp Neon (miễn phí, tức thời) để khôi phục.
+
+**Rủi ro:**
+| ID | Rủi ro | Mức | Giảm thiểu |
+| --- | --- | --- | --- |
+| RP-1 | Quy tắc khả dụng/mốc khả dĩ sai (R1 của spec), làm F3 hiện giờ sai | Cao | Hàm thuần, unit test theo đúng ví dụ spec và ca biên; F3 test lại |
+| RP-2 | Một đường ghi mới quên giao thức khóa, làm hỏng bất biến giữa bảng (ca ngoài giờ mở cửa) | TB | Helper `withLocationLock` bắt buộc; review; test kiểm bất biến; ràng buộc trong bảng vẫn giữ |
+| RP-3 | `lower()` của Postgres không gập đúng chữ hoa tiếng Việt nếu locale DB là `C`; chuỗi NFC/NFD lọt trùng tên | TB | Ứng dụng chuẩn hóa NFC; tạo DB với locale UTF-8 (`C.UTF-8` hoặc ICU); test có "Đ"/"đ" và chuỗi NFD |
+| RP-4 | Neon Free tự tắt compute, lần đầu sau khi rảnh chậm hơn, có thể làm p95 vượt 1 giây (NFR-005) ở lưu lượng thấp | TB | Đo ở staging; nếu vượt thì tắt auto-suspend (gói trả phí) hoặc ping giữ ấm trong giờ mở cửa; app và DB cùng vùng |
+| RP-5 | Q1 (pháp lý) buộc đổi vùng hosting | TB | Stack chuẩn, khóa nhà cung cấp thấp; quyết trước F3 |
+| RP-6 | Next.js thay đổi nhanh / lỗ hổng framework | TB | Ghim phiên bản; kiểm quyền ở lớp dịch vụ; Dependabot + `dependency-update` |
+| RP-7 | Bản giả đăng nhập lọt lên production | Cao (nếu xảy ra) | Chặn khởi động ở production; NFR-008; review bảo mật ở G4 |
+| RP-8 | CI chưa có Postgres nên test integration không chạy, hoặc bị tắt để "cho qua" (vi phạm P5) | TB | Xin chủ dự án cho phép sửa `ci.yml` ở P4 trước khi viết test integration |
+| RP-9 | Spec G-8 cho phép khoảng nghỉ không giới hạn. Dùng `daterange` nên không phát sinh nhiều dòng; không có rủi ro dữ liệu | Thấp | - |
+
+## Việc cần chủ dự án cho phép (ngoài G2)
+- Sửa `.github/workflows/ci.yml` để thêm service Postgres cho test integration (P4).
+- Thêm các dependency ở ADR-0001 (P3/P4, theo POLICIES P3).
+- Ghi rủi ro tồn dư của threat model vào `docs/process/RISK-REGISTER.md`, và về sau điền `docs/process/OPERATIONS.md` (sao lưu, RPO/RTO). Hai file thuộc `docs/process/`, cần cho phép rõ.
+
+## Truy vết
+| FR/NFR | Mục thiết kế |
+| --- | --- |
+| FR-001 | Mô hình `location`; GA-1, GA-2; ADR-0002 Q1 |
+| FR-002 | `service`; luồng 7 |
+| FR-003 | `service_audit`; luồng 7; TM-10 |
+| FR-004 | `barber` (UNIQUE, trigger); hàm `createBarber`/`renameBarber` |
+| FR-005 | `barber_service`; khóa `service FOR SHARE` |
+| FR-006 | cột `active`; `publicCatalog`, `eligibleBarbers` |
+| FR-007 | FK `RESTRICT`/`CASCADE`; luồng 5, 6; phần F3 |
+| FR-008 | `opening_hours`; luồng 3 |
+| FR-009 | `shift_template`, `shift_exception`; luồng 1, 2; GA-7 |
+| FR-010 | `CHECK`, `EXCLUDE`; luồng 1, 2 |
+| FR-011 | `location_closure`, `barber_time_off`; luồng 4; GA-6 |
+| FR-012 | `getWeekSchedule`; mục Giao diện |
+| FR-013 | Chuyển F3: phác thảo `appointment`, ADR-0002 Q4 |
+| FR-014 | `computeAvailability`, `possibleStarts` (phương án 3A) |
+| FR-015 | `eligibleBarbers`, `publicCatalog` |
+| FR-016 | Giao diện với F2; `authorize`; mục Bảo mật |
+| NFR-001 | `src/lib` định dạng; GA-3 |
+| NFR-002 | Lớp dịch vụ + ràng buộc DB (ADR-0002) |
+| NFR-003 | Không lưu thời điểm ở F1; "hôm nay" tính ở DB theo `Asia/Ho_Chi_Minh` (ADR-0001) |
+| NFR-004 | Không cache; revalidate sau ghi |
+| NFR-005 | Một lần nạp dữ liệu + hàm thuần; app/DB cùng vùng; RP-4 |
+| NFR-006 | `barber` chỉ `display_name`; `appointment` để F3 |
+| NFR-007 | ADR-0002 |
+| NFR-008 | GA-11; TM-06 |
