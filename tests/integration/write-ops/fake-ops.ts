@@ -6,7 +6,7 @@
 import { randomUUID } from 'node:crypto';
 import type { Actor } from '../../../src/server/auth/actor';
 import { authorize, requireActor } from '../../../src/server/auth/authorize';
-import { resolveAndAuthorize, resolveTarget } from '../../../src/server/auth/resolve';
+import { resolveAndAuthorize } from '../../../src/server/auth/resolve';
 import { createWriteOpRegistry } from '../../../src/server/catalog/define-op';
 import { parseExpectedVersion } from '../../../src/server/catalog/version';
 import { getDbClient, type DbClient } from '../../../src/server/db/client';
@@ -195,7 +195,8 @@ export const fakeLooksUpBeforeValidating = fakeOps.define(
   },
   async (ctx: WriteContext, actor: Actor | null, input: LocationInput): Promise<WriteResult> => {
     const who = requireActor(actor);
-    await resolveTarget(ctx.db ?? getDbClient(), 'location', input.locationId); // too early
+    const db = ctx.db ?? getDbClient();
+    await db.sql`SELECT id FROM location WHERE id = ${input.locationId}`; // too early
     return fakeUpdateLocationAddress(ctx, who, input);
   },
 );

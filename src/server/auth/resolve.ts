@@ -44,13 +44,12 @@ async function lookup(q: Queryable, kind: TargetKind, id: string): Promise<Row |
 
 /**
  * Returns the target and its location, read from the database. Not found, or an id that is not a
- * UUID (it could never exist; also avoids a raw 22P02) → NOT_FOUND. Does not check permissions.
+ * UUID (it could never exist; also avoids a raw 22P02) → NOT_FOUND. Does not check permissions
+ * and does not require an actor, so it is private to this module (review R2-G2): called directly,
+ * it would let a signed-out caller tell existing ids from missing ones (404 vs 401). The service
+ * layer uses resolveAndAuthorize.
  */
-export async function resolveTarget(
-  q: Queryable,
-  kind: TargetKind,
-  id: string,
-): Promise<ResolvedTarget> {
+async function resolveTarget(q: Queryable, kind: TargetKind, id: string): Promise<ResolvedTarget> {
   if (typeof id !== 'string' || !UUID_RE.test(id)) throw new AppError('NOT_FOUND');
   const normalized = id.toLowerCase();
   const row = await lookup(q, kind, normalized);

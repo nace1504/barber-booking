@@ -1,4 +1,6 @@
-// T012: resolveTarget / resolveAndAuthorize (plan F1 steps 3-4, QĐ-G2-2: 404 before 403).
+// T012: resolveAndAuthorize (plan F1 steps 3-4, QĐ-G2-2: 404 before 403). The target lookup
+// (resolveTarget) is private to the module (review R2-G2), so step 3 is tested through
+// resolveAndAuthorize as the owner, whom authorize always allows.
 // The database is a fake tagged-template `sql` returning rows from a map. The order "404 before
 // 403" is checked two ways without a test-only parameter in the production API: `authorize` is
 // wrapped in a spy with vi.mock (same behaviour, calls recorded), and the observable results
@@ -16,11 +18,8 @@ const check = vi.mocked(authorize);
 afterEach(() => {
   check.mockClear();
 });
-import {
-  resolveAndAuthorize,
-  resolveTarget,
-  type TargetKind,
-} from '../../../src/server/auth/resolve';
+import * as resolveModule from '../../../src/server/auth/resolve';
+import { resolveAndAuthorize, type TargetKind } from '../../../src/server/auth/resolve';
 import { AppError } from '../../../src/server/errors';
 
 const B1 = '11111111-1111-4111-8111-111111111111';
@@ -32,6 +31,11 @@ const TIME_OFF_B2 = '66666666-6666-4666-8666-666666666666';
 const MISSING = '99999999-9999-4999-8999-999999999999';
 
 const managerB1: Actor = { userId: 'm1', displayName: 'QL 1', role: 'manager', locationId: B1 };
+const owner: Actor = { userId: 'o1', displayName: 'Chủ', role: 'owner', locationId: null };
+
+/** Step 3 alone: the owner passes authorize for any target, so only the lookup decides. */
+const resolveAsOwner = (q: resolveModule.Queryable, kind: TargetKind, id: string) =>
+  resolveAndAuthorize(q, owner, 'getLocation', kind, id);
 
 /** Rows by table (first word after FROM) and id. */
 const DB: Record<string, Record<string, string | null>> = {
@@ -65,7 +69,11 @@ async function codeOf(p: Promise<unknown>): Promise<string> {
   );
 }
 
-describe('resolveTarget (step 3)', () => {
+describe('target lookup (step 3, through resolveAndAuthorize)', () => {
+  it('R2-G2 the lookup without an actor is not exported', () => {
+    expect(Object.keys(resolveModule)).toEqual(['resolveAndAuthorize']);
+  });
+
   it('reads the location of each kind of target from the database', async () => {
     const { q, queries } = fakeDb();
     const cases: [TargetKind, string, string | null][] = [
@@ -76,7 +84,7 @@ describe('resolveTarget (step 3)', () => {
       ['barberTimeOff', TIME_OFF_B2, B2],
     ];
     for (const [kind, id, locationId] of cases) {
-      expect(await resolveTarget(q, kind, id), kind).toEqual({ kind, id, locationId });
+      expect(await resolveAsOwner(q, kind, id), kind).toEqual({ kind, id, locationId });
     }
     // One parameterised query per call; the id is a bound value, never spliced into the text.
     expect(queries).toHaveLength(cases.length);
@@ -92,15 +100,15 @@ describe('resolveTarget (step 3)', () => {
       'locationClosure',
       'barberTimeOff',
     ] as const) {
-      expect(await codeOf(resolveTarget(q, kind, MISSING)), kind).toBe('NOT_FOUND');
+      expect(await codeOf(resolveAsOwner(q, kind, MISSING)), kind).toBe('NOT_FOUND');
     }
     const before = queries.length;
     for (const bad of ['', 'abc', `${B1} `, "1' OR '1'='1", 42 as unknown as string]) {
-      expect(await codeOf(resolveTarget(q, 'location', bad)), String(bad)).toBe('NOT_FOUND');
+      expect(await codeOf(resolveAsOwner(q, 'location', bad)), String(bad)).toBe('NOT_FOUND');
     }
     expect(queries.length).toBe(before);
     // Upper-case UUIDs are normalised to the database form.
-    expect((await resolveTarget(q, 'location', B1.toUpperCase())).id).toBe(B1);
+    expect((await resolveAsOwner(q, 'location', B1.toUpperCase())).id).toBe(B1);
   });
 });
 
