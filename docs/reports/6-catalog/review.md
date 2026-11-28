@@ -147,3 +147,32 @@ Không có.
 
 ### Bất đồng
 Không có.
+
+## Đợt 6: T015-T016 (`git diff 3a536fc..4b04358`, 2026-11-29)
+Phạm vi: `e2b583d` (T015), `4b04358` (T016). Hai reviewer xác nhận: đúng giao thức 10 bước; manager không đọc/ghi được cơ sở khác; hàm chỉ owner chặn manager; 401 trước mọi truy vấn; zod strict chặn khóa lạ (kể cả `__proto__`); SQL tham số hóa; `deleteLocation` đếm thợ dưới khóa cơ sở, không lách được bằng race; tiêu chí FR-001 (1)-(7), FR-006 (1)(2), FR-007 (1)(2), VC-6, D8 có test thật.
+
+### Phải sửa
+Không có.
+
+### Nên sửa
+| # | Nguồn | Vị trí | Vấn đề | Xử lý |
+| --- | --- | --- | --- | --- |
+| R6-1 | code + security | `src/server/catalog/schemas/location.ts` (`address`) | Địa chỉ không lọc ký tự điều khiển/ẩn: U+0000 làm Postgres báo 22021 → 500 thay vì 422; U+202E (bidi) có thể làm giả hiển thị trên trang công khai sau này; surrogate lẻ bị đổi âm thầm thành U+FFFD. | Chờ chủ dự án: đề xuất helper dùng chung cho văn bản tự do (địa chỉ, `description` ở T017, `reason` ở T027), từ chối Cc (trừ có thể `\n`), Cf, Cs; test U+0000 và U+202E → 422. |
+| R6-2 | security | `schemas/location.ts:28,31,45`, `src/lib/normalize.ts:58` | Không giới hạn độ dài thô trước khi chuẩn hóa; `createLocation` parse trước authorize nên mọi người đã đăng nhập gửi được chuỗi rất lớn. | Đề xuất `.max(N)` UTF-16 trước `.transform` (tên ≤ 400, địa chỉ ≤ 800, SĐT ≤ 32, id ≤ 64); giới hạn body ở tầng Server Action (T035). |
+| R6-3 | code | `src/server/catalog/schemas/parse.ts` | `parseInput` dùng chung cho nhóm E nhưng chưa có unit test (input không phải object, thứ tự lỗi đầu tiên). | Đề xuất thêm `tests/unit/catalog/parse.test.ts`. |
+| R6-4 | code | `tests/integration/write-ops/rp02-lock-required.test.ts:93-96` | Implementer siết rp02: câu đang chờ phải đúng là câu khóa của `withLocationLock`/`withServiceLock` (bản cũ xanh sai khi `updateLocation` bỏ `withLocationLock` vì `lockVersionRow` cũng khóa hàng `location`). Reviewer đồng ý; điểm yếu: regex chép nguyên văn SQL của `tx.ts`. Lệch mô tả rp02 ở T013. | Chờ chủ dự án chấp nhận; đề xuất xuất hằng chuỗi câu khóa từ `tx.ts` để test so theo. |
+
+### Gợi ý
+| # | Nguồn | Vấn đề | Xử lý |
+| --- | --- | --- | --- |
+| R6-G1 | security | Hàm lớp dịch vụ nhận `ctx` ở tham số thứ ba; nếu sau này re-export thẳng làm Server Action thì client gửi được `ctx`. | Ghi vào T035: action phải là wrapper `fn(await getActor(), input)`, không chuyển tiếp `ctx`; cân nhắc test cấm export thẳng từ `src/server/catalog` trong file `'use server'`. |
+| R6-G2 | security | Thiếu test chốt: `__proto__`/`constructor`, id không phải UUID với manager cho mọi hàm, manager `locationId` null gọi `listLocations`. | Đề xuất thêm. |
+| R6-G3 | security | `getLocation` ba truy vấn không giao dịch: đúng hiện nay; cần xem lại nếu sau này cho đổi `location_id` của thực thể con. | Ghi nhận. |
+| R6-G4 | code | C4 nhánh không xóa phủ bằng `runWriteTx` tự viết; tùy chọn `operation` áp cho cả giao dịch nên câu không xóa gây 23503 trong hàm xóa sẽ bị báo nhầm. | Ghi giới hạn vào báo cáo; lưu ý cho T018, T020. |
+| R6-G5 | code | Nhánh 404 của `getLocation` khi hàng bị xóa giữa bước tìm và bước đọc chưa có test. | Đề xuất ghi "chưa phủ" hoặc phủ bằng client bọc. |
+| R6-G6 | code | R2-G6 chỉ phủ hàm ghi; hàm đọc chưa kiểm không bỏ qua `ctx.db`. | Cân nhắc ở fr016/read-cases. |
+| R6-G7 | code | Kiểu `CreateResult`, `WriteResult`, `DeleteResult`, `ReadContext` đặt trong `locations.ts` nhưng dùng chung nhóm E. | Đề xuất chuyển sang module chung trước T017. |
+| R6-G8 | code | Comment lệch (`index.ts:3-4`, `cases.ts:581`); câu "Thiếu mã cơ sở" khi `locationId` sai kiểu. | Thẩm mỹ, làm khi tiện. |
+
+### Bất đồng
+Không có.
