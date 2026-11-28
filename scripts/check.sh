@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# Full project check: lint + typecheck + tests (unit and integration).
+# Full project check: lint + typecheck + unit tests + integration tests (needs local Postgres:
+# `docker compose up -d`). Each project runs on its own so that an empty project fails (P5, T004).
 # Used by CI, the Stop hook and humans. See docs/features/6-catalog/tasks.md (T002, QT-3).
 set -e
 
@@ -45,4 +46,5 @@ fi
 
 npm run lint
 npm run typecheck
-npm test
+npm run test:unit
+npm run test:integration

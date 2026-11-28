@@ -70,12 +70,37 @@ describe('tooling', () => {
     expect(integration?.test?.include).toEqual(['tests/integration/**/*.test.ts']);
     expect(integration?.test?.env).toMatchObject({ TZ: 'UTC', TEST_HOOKS: '1' });
 
-    // check.sh is what CI and the Stop hook call; it must run the full `npm test`.
+    // check.sh is what CI and the Stop hook call; it must run lint, typecheck and both projects
+    // (as `test:unit` + `test:integration` since T004, see the next test).
     const checkSh = readFileSync(path.join(root, 'scripts', 'check.sh'), 'utf8');
     expect(checkSh).toMatch(/^set -e$/m);
-    expect(checkSh).toMatch(/^npm test$/m);
     expect(checkSh).toMatch(/^npm run lint$/m);
     expect(checkSh).toMatch(/^npm run typecheck$/m);
+    expect(checkSh).toMatch(/^npm run test:unit$/m);
+  });
+
+  it('P5 check.sh runs npm run test:integration', () => {
+    // T004: integration runs as its own Vitest invocation, so an empty or filtered-out
+    // integration project fails check.sh (passWithNoTests is off) instead of hiding behind
+    // the unit tests inside a combined `npm test` run.
+    const checkSh = readFileSync(path.join(root, 'scripts', 'check.sh'), 'utf8');
+    const commands = checkSh
+      .split('\n')
+      .map((line) => line.trim())
+      .filter((line) => /^npm\b/.test(line));
+    expect(commands).toEqual([
+      'npm run lint',
+      'npm run typecheck',
+      'npm run test:unit',
+      'npm run test:integration',
+    ]);
+    // No escape hatches on any command.
+    expect(checkSh).not.toMatch(/--if-present|--passWithNoTests|\|\|\s*true/);
+
+    const pkg = JSON.parse(readFileSync(path.join(root, 'package.json'), 'utf8')) as {
+      scripts: Record<string, string>;
+    };
+    expect(pkg.scripts['test:integration']).toBe('vitest run --project integration');
   });
 
   it('QT-3 check.sh sets CONCURRENCY_RUNS=5 by default and 50 with --full; unknown argument exits non-zero', () => {

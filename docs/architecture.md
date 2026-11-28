@@ -83,6 +83,7 @@ Chi tiết ở `docs/features/6-catalog/plan.md`, mục "Mô hình dữ liệu".
 - Log có cấu trúc, che `password`, `cookie`, `phone`, `customer_*`; không log body request.
 - Truy vấn tham số hóa; không `dangerouslySetInnerHTML`.
 - Test integration chạy trên PostgreSQL thật (Docker local, service container ở CI).
+- CI và local đều dùng PostgreSQL 17 (`docker-compose.yml`, service container trong `ci.yml`); mỗi file test integration có DB riêng nhân bản từ DB mẫu đã migrate (`CREATE DATABASE ... TEMPLATE`, `tests/integration/helpers/db.ts`).
 - Code và comment tiếng Anh; giao diện và tài liệu tiếng Việt.
 
 ## Quyết định thiết kế

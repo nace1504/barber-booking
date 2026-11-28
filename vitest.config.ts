@@ -29,6 +29,12 @@ export default defineConfig({
           include: ['tests/integration/**/*.test.ts'],
           environment: 'node',
           env: { ...baseEnv, TEST_HOOKS: '1' },
+          // T004/GT-8: creates roles and the migrated template DB; each file clones it.
+          globalSetup: ['tests/integration/global-setup.ts'],
+          // Bounded so that maxWorkers x PER_WORKER_CONNECTION_LIMIT stays below max_connections.
+          maxWorkers: 4,
+          testTimeout: 30_000,
+          hookTimeout: 60_000,
         },
       },
     ],

@@ -12,7 +12,10 @@
     "format": "prettier --write .",
     "test": "vitest run",
     "test:unit": "vitest run --project unit",
-    "test:integration": "vitest run --project integration"
+    "test:integration": "vitest run --project integration",
+    "db:up": "docker compose up -d --wait",
+    "db:migrate": "node scripts/migrate.mjs up --local",
+    "db:migrate:down": "node scripts/migrate.mjs down --local"
   },
   "repository": {
     "type": "git",
