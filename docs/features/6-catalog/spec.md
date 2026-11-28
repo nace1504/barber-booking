@@ -1,5 +1,5 @@
 # Đặc tả: F1 Danh mục và giờ làm
-Issue: #6 (epic, tính năng F1) · Trạng thái: Chờ duyệt G1 · Ngày: 2026-11-28
+Issue: #6 (epic, tính năng F1) · Trạng thái: Đã duyệt G1 (2026-11-28) · Ngày: 2026-11-28
 
 ## Bối cảnh và mục tiêu
 Thương hiệu có 3 cơ sở, mỗi cơ sở 3-4 thợ, khoảng 30 lượt đặt/ngày/cơ sở. Hiện mọi thông tin (dịch vụ, giá, ai làm ca nào, hôm nào nghỉ) nằm trong sổ tay, không có nguồn dữ liệu chung.
