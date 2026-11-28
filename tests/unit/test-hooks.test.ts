@@ -42,6 +42,17 @@ describe('testHooks', () => {
     expect(fn).not.toHaveBeenCalled();
   });
 
+  it('TH-1 allowlist: enabled only for NODE_ENV exactly "test" and TEST_HOOKS exactly "1"', () => {
+    expect(testHooksEnabled({ NODE_ENV: 'test', TEST_HOOKS: '1' })).toBe(true);
+    for (const nodeEnv of ['Test', 'TEST', 'test ', 'development', 'prod', 'Production', '']) {
+      expect(testHooksEnabled({ NODE_ENV: nodeEnv, TEST_HOOKS: '1' }), nodeEnv).toBe(false);
+    }
+    expect(testHooksEnabled({ TEST_HOOKS: '1' })).toBe(false);
+    for (const flag of ['1 ', ' 1', '01', 'true', '']) {
+      expect(testHooksEnabled({ NODE_ENV: 'test', TEST_HOOKS: flag }), flag).toBe(false);
+    }
+  });
+
   it('runs registered hook in test with TEST_HOOKS=1', async () => {
     const fn = vi.fn();
     testHooks.register('betweenDeleteAndInsert', fn);
