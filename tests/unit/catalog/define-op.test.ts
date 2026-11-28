@@ -11,6 +11,17 @@ import {
 } from '../../../src/server/catalog/define-op';
 import { CREATE_OPS, READ_OPS } from '../../../src/server/catalog/index';
 
+// R3-G4: a production build is simulated by mocking build-mode.ts; by default the real function
+// runs (Vitest does not replace process.env.NODE_ENV).
+const buildMode = vi.hoisted(() => ({ production: false, useReal: true }));
+
+vi.mock('../../../src/server/build-mode', async (importOriginal) => {
+  const real = await importOriginal<typeof import('../../../src/server/build-mode')>();
+  return {
+    isProductionBuild: () => (buildMode.useReal ? real.isProductionBuild() : buildMode.production),
+  };
+});
+
 const sample: WriteOpMeta = {
   name: 'saveTemplateDay',
   action: 'saveTemplateDay',
@@ -19,6 +30,8 @@ const sample: WriteOpMeta = {
 };
 
 afterEach(() => {
+  buildMode.production = false;
+  buildMode.useReal = true;
   vi.unstubAllEnvs();
   vi.resetModules();
 });
@@ -108,6 +121,26 @@ describe('defineWriteOp', () => {
     expect(() => fresh.defineWriteOp({ ...appMeta, kind: 'setActive' }, async () => 3)).toThrow(
       'duplicate write op name with different metadata (kind)',
     );
+  });
+
+  it('R3-G4 in a production build the application registry never accepts redefinition, whatever NODE_ENV is', async () => {
+    buildMode.useReal = false;
+    buildMode.production = true;
+    const appMeta: WriteOpMeta = {
+      name: 'defineOpProdBuildUnitTestOnly',
+      action: 'renameBarber',
+      versionUnit: 'barber.version',
+      kind: 'update',
+    };
+    for (const nodeEnv of ['development', 'test', 'production', '']) {
+      vi.stubEnv('NODE_ENV', nodeEnv);
+      vi.resetModules();
+      const fresh = await import('../../../src/server/catalog/define-op');
+      fresh.defineWriteOp(appMeta, async () => 1);
+      expect(() => fresh.defineWriteOp({ ...appMeta }, async () => 2), nodeEnv).toThrow(
+        'defineWriteOp("defineOpProdBuildUnitTestOnly"): duplicate write op name',
+      );
+    }
   });
 
   it('HMR: with allowIdenticalRedefinition, redefining a name with identical metadata returns the new function with the registered metadata, no throw', async () => {

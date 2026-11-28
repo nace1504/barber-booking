@@ -2,6 +2,7 @@
 // is declared through defineWriteOp so that the test tables (tests/integration/write-ops/) can
 // check each one for version handling, permissions and locking (T013, T013b, T033).
 import { ACTION_RULES, type Action } from '../auth/authorize';
+import { isProductionBuild } from '../build-mode';
 
 /** Version unit a write function checks and bumps (plan "Kiểm phiên bản"); null for creations. */
 export type VersionUnit =
@@ -158,13 +159,14 @@ export function createWriteOpRegistry(options: WriteOpRegistryOptions = {}): Wri
 }
 
 /**
- * The application registry. Identical redefinition is accepted only when NODE_ENV is exactly
- * "development" (`next dev` HMR); in test and production any duplicate name throws (R2-4).
+ * The application registry. Identical redefinition is accepted only outside a production build
+ * and when NODE_ENV is exactly "development" (`next dev` HMR); in test, in production and in any
+ * `next build` output (whatever NODE_ENV is at run time) a duplicate name throws (R2-4, R3-G4).
  * `process.env.NODE_ENV` is written literally so that `next build` replaces it with
- * "production" (see src/server/build-mode.ts).
+ * "production" (see src/server/build-mode.ts); isProductionBuild() pins the same rule by test.
  */
 const registry = createWriteOpRegistry({
-  allowIdenticalRedefinition: process.env.NODE_ENV === 'development',
+  allowIdenticalRedefinition: !isProductionBuild() && process.env.NODE_ENV === 'development',
 });
 
 /**
