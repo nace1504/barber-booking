@@ -24,6 +24,9 @@ export type CaseSnapshot = {
 /**
  * One row of the table. `F` is the fixture built by `setup`; `I` the input of the op.
  * Methods (not function properties) so that rows of any `F`/`I` fit in `WRITE_CASES`.
+ *
+ * Input convention (plan "Kiểm phiên bản"): an op with a versionUnit takes `expectedVersion` as a
+ * top-level key of its input object; the VC-3 / VC-4 / VC-13 tests set or remove that key.
  */
 export interface WriteCase<F = unknown, I = unknown> {
   /** The op under test, declared through defineWriteOp (name, action, versionUnit, kind). */
@@ -38,6 +41,10 @@ export interface WriteCase<F = unknown, I = unknown> {
   noOpInput?(fixture: F): I;
   /** Row the op must lock first; omitted only for ops in LOCK_EXEMPT_OPS (RP-2). */
   lockTarget?(fixture: F): LockTarget;
+  /** Id of the row carrying the op's versionUnit (VC-3 / VC-13 set its version); ops with a versionUnit. */
+  unitId?(fixture: F): string;
+  /** Like validInput but targeting an id that does not exist (every op except creations; FR-016 / QĐ-G2-2). */
+  missingInput?(fixture: F): I;
   /** Reads the state that a rejected or no-op call must leave unchanged. */
   snapshot(db: DbClient, fixture: F): Promise<CaseSnapshot>;
 }

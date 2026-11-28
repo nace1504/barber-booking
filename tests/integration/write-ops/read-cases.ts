@@ -1,0 +1,41 @@
+// Shared parameter table of admin read functions (tasks.md "Quy ước chung", T013b). Every
+// functional task that exports a read function (listed in READ_OPS of the catalog barrel) adds one
+// row; fr016-permissions and vc14-registry run for every row automatically.
+import type { Actor } from '../../../src/server/auth/actor';
+import type { DbClient } from '../../../src/server/db/client';
+import type { WriteContext } from '../../../src/server/db/tx';
+
+/**
+ * - `target`: reads one entity (getLocation, getBarber, listServiceAudit of a service...): the
+ *   permission depends on the entity's location; a missing id → 404 before 403.
+ * - `list`: lists what the actor may see (listLocations, listBarbers, listServices): a manager is
+ *   given their own location as the target (authorize JSDoc, review G7), so the call succeeds for
+ *   any manager unless the rule is owner-only.
+ */
+export type ReadScope = 'target' | 'list';
+
+export interface ReadCase<F = unknown, I = unknown> {
+  /** Exported function name, listed in READ_OPS. */
+  readonly name: string;
+  /** Permission action of matrix D1 (key of ACTION_RULES). */
+  readonly action: string;
+  readonly scope: ReadScope;
+  /** Inserts the data the read needs (migrator client) and returns ids. */
+  setup(db: DbClient): Promise<F>;
+  /** Calls the read through the service layer. */
+  call(ctx: WriteContext, actor: Actor | null, input: I): Promise<unknown>;
+  /** An input that succeeds for the owner on fresh fixture data. */
+  validInput(fixture: F): I;
+  /** Like validInput but targeting an id that does not exist (`target` scope only). */
+  missingInput?(fixture: F): I;
+  /** Location of the entity read (null for chain-wide entities); "manager of own location". */
+  locationOf(fixture: F): string | null;
+}
+
+/** Keeps the fixture/input types of a row while storing it in READ_CASES. */
+export function readCase<F, I>(row: ReadCase<F, I>): ReadCase {
+  return row as ReadCase;
+}
+
+/** Rows of every read op in READ_OPS; empty until T015 adds the first functions. */
+export const READ_CASES: readonly ReadCase[] = [];

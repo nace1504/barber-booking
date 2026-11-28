@@ -1,0 +1,248 @@
+// T013b, FR-016 (1)-(4) at integration level, NFR-002, QĐ-G2-2, TM-03: every row of cases.ts and
+// read-cases.ts × {owner, manager of the target's location, manager of another location, null}.
+// The expected result comes from the hand-written matrix D1 below, NOT from authorize(), so the
+// test does not confirm the code with itself. A denied call leaves the data unchanged; a null
+// actor → 401; an id that does not exist → 404 before 403, also for a manager of another
+// location. Control cases run the same checks on fake ops, including one that checks the
+// permission before resolving the target (403 leaks before 404) and must be reported.
+import { beforeAll, describe, expect, it } from 'vitest';
+import type { Actor } from '../../../src/server/auth/actor';
+import type { DbClient } from '../../../src/server/db/client';
+import { useFreshDb } from '../helpers/db';
+import { TEST_OWNER, WRITE_CASES, type WriteCase } from './cases';
+import {
+  barberRenameRow,
+  FAKE_READ_CASES,
+  FAKE_WRITE_CASES,
+  fakeAuthorizesBeforeResolving,
+  OTHER_LOCATION_ID,
+} from './fake-ops';
+import { outcomeOf } from './helpers';
+import { READ_CASES, type ReadCase } from './read-cases';
+
+/**
+ * Matrix D1 (spec F1), written by hand from the spec, one line per action:
+ * - owner: brand owner only;
+ * - staff: owner and any manager, chain-wide (G-11);
+ * - location: owner anywhere, a manager only on their own location.
+ */
+const D1: Record<string, 'owner' | 'staff' | 'location'> = {
+  createLocation: 'owner',
+  updateLocation: 'owner',
+  setLocationActive: 'owner',
+  deleteLocation: 'owner',
+  createService: 'owner',
+  updateService: 'owner',
+  setServiceActive: 'owner',
+  deleteService: 'owner',
+  listServiceAudit: 'owner', // FR-003 (3)
+  listServices: 'staff', // G-11
+  createBarber: 'location',
+  renameBarber: 'location',
+  setBarberActive: 'location',
+  deleteBarber: 'location',
+  setBarberServices: 'location',
+  setOpeningHours: 'location',
+  saveTemplateDay: 'location',
+  saveException: 'location',
+  deleteException: 'location',
+  addLocationClosure: 'location',
+  updateLocationClosure: 'location',
+  deleteLocationClosure: 'location',
+  addBarberTimeOff: 'location',
+  updateBarberTimeOff: 'location',
+  deleteBarberTimeOff: 'location',
+  listLocations: 'location',
+  getLocation: 'location',
+  listBarbers: 'location',
+  getBarber: 'location',
+  getWeekSchedule: 'location',
+};
+
+type Who = 'owner' | 'managerOwn' | 'managerOther' | 'null';
+const WHO: readonly Who[] = ['owner', 'managerOwn', 'managerOther', 'null'];
+
+function manager(locationId: string): Actor {
+  return {
+    userId: `00000000-0000-4000-8000-${locationId.slice(-12)}`,
+    displayName: 'Quản lý (test)',
+    role: 'manager',
+    locationId,
+  };
+}
+
+function actorFor(who: Who, ownLocationId: string | null): Actor | null {
+  switch (who) {
+    case 'owner':
+      return TEST_OWNER;
+    case 'managerOwn':
+      // Chain-wide targets (services) have no location: any manager is "own" and "other" alike.
+      return manager(ownLocationId ?? OTHER_LOCATION_ID);
+    case 'managerOther':
+      return manager(OTHER_LOCATION_ID);
+    case 'null':
+      return null;
+  }
+}
+
+/** Expected code from D1: 'ok', 'FORBIDDEN' or 'UNAUTHENTICATED'. */
+function expected(action: string, who: Who, scope: 'target' | 'list' = 'target'): string {
+  const rule = D1[action];
+  if (!rule) throw new Error(`FR-016: action ${action} is missing from the hand-written D1 table`);
+  if (who === 'null') return 'UNAUTHENTICATED';
+  if (who === 'owner') return 'ok';
+  if (rule === 'owner') return 'FORBIDDEN';
+  if (rule === 'staff' || scope === 'list') return 'ok';
+  return who === 'managerOwn' ? 'ok' : 'FORBIDDEN';
+}
+
+const STATUS: Record<string, number> = { FORBIDDEN: 403, UNAUTHENTICATED: 401, NOT_FOUND: 404 };
+
+const db = useFreshDb();
+let other: DbClient;
+let runtime: DbClient;
+
+beforeAll(() => {
+  other = db().client('migrator');
+  runtime = db().client('runtime');
+});
+
+function ownLocation(row: WriteCase, fixture: unknown): string | null {
+  const target = row.lockTarget?.(fixture);
+  return target?.table === 'location' ? target.id : null;
+}
+
+async function checkWriteRow(row: WriteCase): Promise<void> {
+  const { name, action, kind } = row.op.writeOp;
+  for (const who of WHO) {
+    const fixture = await row.setup(other);
+    const actor = actorFor(who, ownLocation(row, fixture));
+    const want = expected(action, who);
+    const before = await row.snapshot(other, fixture);
+    const got = await outcomeOf(row.call({ db: runtime }, actor, row.validInput(fixture)));
+    if (got.code !== want) {
+      throw new Error(`FR-016: ${name} (${action}) as ${who} gave ${got.code}, expected ${want}`, {
+        cause: got.error,
+      });
+    }
+    if (want !== 'ok') {
+      expect(got.status, `${name} as ${who}`).toBe(STATUS[want]);
+      // FR-016 (1), NFR-002: a denied call changes nothing.
+      expect(await row.snapshot(other, fixture), `${name} as ${who} unchanged`).toEqual(before);
+    }
+  }
+  if (kind === 'create') return;
+  // QĐ-G2-2: an id that does not exist → 404 before 403, for every signed-in actor.
+  if (!row.missingInput) throw new Error(`FR-016: ${name} has no missingInput in cases.ts`);
+  for (const who of WHO) {
+    const fixture = await row.setup(other);
+    const actor = actorFor(who, ownLocation(row, fixture));
+    const want = who === 'null' ? 'UNAUTHENTICATED' : 'NOT_FOUND';
+    const got = await outcomeOf(row.call({ db: runtime }, actor, row.missingInput(fixture)));
+    if (got.code !== want) {
+      throw new Error(
+        `FR-016: ${name} (${action}) on a missing id as ${who} gave ${got.code}, expected ${want}`,
+        { cause: got.error },
+      );
+    }
+    expect(got.status).toBe(STATUS[want]);
+  }
+}
+
+async function checkReadRow(row: ReadCase): Promise<void> {
+  for (const who of WHO) {
+    const fixture = await row.setup(other);
+    const actor = actorFor(who, row.locationOf(fixture));
+    const want = expected(row.action, who, row.scope);
+    const got = await outcomeOf(row.call({ db: runtime }, actor, row.validInput(fixture)));
+    if (got.code !== want) {
+      throw new Error(
+        `FR-016: ${row.name} (${row.action}) as ${who} gave ${got.code}, expected ${want}`,
+        { cause: got.error },
+      );
+    }
+    if (want !== 'ok') expect(got.status).toBe(STATUS[want]);
+  }
+  if (row.scope === 'list') return;
+  if (!row.missingInput)
+    throw new Error(`FR-016: ${row.name} has no missingInput in read-cases.ts`);
+  for (const who of WHO) {
+    const fixture = await row.setup(other);
+    const actor = actorFor(who, row.locationOf(fixture));
+    const want = who === 'null' ? 'UNAUTHENTICATED' : 'NOT_FOUND';
+    const got = await outcomeOf(row.call({ db: runtime }, actor, row.missingInput(fixture)));
+    if (got.code !== want) {
+      throw new Error(
+        `FR-016: ${row.name} on a missing id as ${who} gave ${got.code}, expected ${want}`,
+        { cause: got.error },
+      );
+    }
+  }
+}
+
+describe('FR-016 every write and read op follows matrix D1', () => {
+  it('the hand-written D1 table names every action used by the tables', () => {
+    const actions = [
+      ...WRITE_CASES.map((row) => row.op.writeOp.action as string),
+      ...READ_CASES.map((row) => row.action),
+    ];
+    expect(actions.filter((a) => !Object.hasOwn(D1, a))).toEqual([]);
+  });
+
+  it('D1 expectations: owner ok; manager own/other by rule; null → 401', () => {
+    expect(WHO.map((w) => expected('createLocation', w))).toEqual([
+      'ok',
+      'FORBIDDEN',
+      'FORBIDDEN',
+      'UNAUTHENTICATED',
+    ]);
+    expect(WHO.map((w) => expected('listServices', w))).toEqual([
+      'ok',
+      'ok',
+      'ok',
+      'UNAUTHENTICATED',
+    ]);
+    expect(WHO.map((w) => expected('saveTemplateDay', w))).toEqual([
+      'ok',
+      'ok',
+      'FORBIDDEN',
+      'UNAUTHENTICATED',
+    ]);
+    expect(WHO.map((w) => expected('listBarbers', w, 'list'))).toEqual([
+      'ok',
+      'ok',
+      'ok',
+      'UNAUTHENTICATED',
+    ]);
+  });
+
+  for (const row of WRITE_CASES) {
+    it(`FR-016 ${row.op.writeOp.name} × {owner, manager own, manager other, null} and 404 before 403`, async () => {
+      await checkWriteRow(row);
+    });
+  }
+  for (const row of READ_CASES) {
+    it(`FR-016 read ${row.name} × {owner, manager own, manager other, null} and 404 before 403`, async () => {
+      await checkReadRow(row);
+    });
+  }
+});
+
+describe('FR-016 control cases (fake ops)', () => {
+  for (const row of FAKE_WRITE_CASES) {
+    it(`control: correct fake ${row.op.writeOp.name} (${row.op.writeOp.action}) passes`, async () => {
+      await checkWriteRow(row);
+    });
+  }
+  for (const row of FAKE_READ_CASES) {
+    it(`control: correct fake read ${row.name} passes`, async () => {
+      await checkReadRow(row);
+    });
+  }
+
+  it('control: an op that checks permission before resolving the target is reported (403 before 404)', async () => {
+    await expect(checkWriteRow(barberRenameRow(fakeAuthorizesBeforeResolving))).rejects.toThrow(
+      'FR-016: fakeAuthorizesBeforeResolving (renameBarber) on a missing id as managerOwn gave FORBIDDEN, expected NOT_FOUND',
+    );
+  });
+});

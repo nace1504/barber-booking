@@ -150,7 +150,11 @@ describe('N5 dev_actor cookie with hostile payloads', () => {
       `{"role":"manager","displayName":"QL","locationId":"${B1}","__proto__":{"role":"owner"}}`,
       { role: 'manager', locationId: B1, displayName: 'QL', userId: `dev:manager:${B1}` },
     ],
-    ['constructor.prototype without displayName', '{"role":"owner","constructor":{"prototype":{"x":1}}}', 'null'],
+    [
+      'constructor.prototype without displayName',
+      '{"role":"owner","constructor":{"prototype":{"x":1}}}',
+      'null',
+    ],
     [
       'constructor.prototype next to a valid owner',
       '{"role":"owner","displayName":"Chủ","constructor":{"prototype":{"x":1}}}',
@@ -176,7 +180,11 @@ describe('N5 dev_actor cookie with hostile payloads', () => {
     ['displayName as an object', '{"role":"owner","displayName":{"toString":"x"}}', 'null'],
     ['userId as a number', '{"role":"owner","displayName":"Chủ","userId":7}', 'null'],
     ['locationId as a number', '{"role":"manager","displayName":"QL","locationId":1}', 'null'],
-    ['locationId null for a manager', '{"role":"manager","displayName":"QL","locationId":null}', 'null'],
+    [
+      'locationId null for a manager',
+      '{"role":"manager","displayName":"QL","locationId":null}',
+      'null',
+    ],
     ['JSON string', '"owner"', 'null'],
     ['JSON number', '1', 'null'],
     ['JSON true', 'true', 'null'],
@@ -215,7 +223,9 @@ describe('N5 dev_actor cookie with hostile payloads', () => {
     ).toBeNull();
     const actor = await getActor({
       env,
-      readCookie: reader('{"role":"owner","displayName":"Chủ","constructor":{"prototype":{"x":1}}}'),
+      readCookie: reader(
+        '{"role":"owner","displayName":"Chủ","constructor":{"prototype":{"x":1}}}',
+      ),
     });
     expectClean(actor);
     expect(actor?.role).toBe('owner');

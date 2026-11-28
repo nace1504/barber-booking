@@ -108,9 +108,9 @@ describe('resolveAndAuthorize (QĐ-G2-2)', () => {
   it('QĐ-G2-2 missing id → NOT_FOUND without calling authorize', async () => {
     const { q } = fakeDb();
     // Even a manager of another location gets 404 for an id that does not exist.
-    expect(
-      await codeOf(resolveAndAuthorize(q, managerB1, 'renameBarber', 'barber', MISSING)),
-    ).toBe('NOT_FOUND');
+    expect(await codeOf(resolveAndAuthorize(q, managerB1, 'renameBarber', 'barber', MISSING))).toBe(
+      'NOT_FOUND',
+    );
     expect(
       await codeOf(resolveAndAuthorize(q, managerB1, 'createLocation', 'location', MISSING)),
     ).toBe('NOT_FOUND');
