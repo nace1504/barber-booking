@@ -1,0 +1,5 @@
+# Mọi thay đổi cần chủ dự án duyệt. Thay <github-username> bằng tên GitHub của bạn.
+*                       @<github-username>
+/.claude/               @<github-username>
+/docs/process/          @<github-username>
+/.github/               @<github-username>

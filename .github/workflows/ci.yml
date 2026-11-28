@@ -1,0 +1,14 @@
+name: ci
+on:
+  push:
+    branches: [main]
+  pull_request:
+permissions:
+  contents: read
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      # Add-on theo stack (init-project.ps1) sẽ thêm bước cài đặt runtime ở đây.
+      - run: bash scripts/check.sh

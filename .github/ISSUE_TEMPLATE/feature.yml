@@ -1,0 +1,31 @@
+name: Feature / Yêu cầu mới
+description: Đề xuất tính năng hoặc thay đổi
+labels: ["feature"]
+body:
+  - type: textarea
+    id: need
+    attributes:
+      label: Ai cần gì, để làm gì
+    validations:
+      required: true
+  - type: textarea
+    id: acceptance
+    attributes:
+      label: Tiêu chí chấp nhận (mỗi dòng một tiêu chí đo kiểm được)
+    validations:
+      required: true
+  - type: textarea
+    id: scope
+    attributes:
+      label: Ngoài phạm vi
+  - type: dropdown
+    id: size
+    attributes:
+      label: Kích thước
+      options: ["Nhỏ", "Vừa", "Lớn"]
+    validations:
+      required: true
+  - type: textarea
+    id: questions
+    attributes:
+      label: Câu hỏi mở
