@@ -66,3 +66,30 @@ Không có.
 
 ### Bất đồng
 Không có giữa hai reviewer. Điều phối đồng ý R2-1 (đã tự đọc mã Next xác nhận).
+
+## Đợt 3: sửa sau review đợt 2 (`git diff 01faf5f..4abb644`, 2026-11-29)
+Phạm vi: `1f66042` (R2-1), `76c27d9` (R2-2), `4855b6d` (R2-3), `c567324` (R2-4), `ce6ea89` (R2-5), `abaa706` (R2-G2), `5fcfd32` (R2-G5), `e38944c` (R2-G8), `5b6ff1f` (R2-G10), `4abb644` (docs). Hai reviewer xác nhận các mục đợt 2 đã làm đúng quyết định của chủ dự án; security-reviewer không tìm thấy đường nào để bản build production bật bản giả hay móc test với Next 16.4.6.
+
+### Phải sửa
+Không có.
+
+### Nên sửa
+| # | Nguồn | Vị trí | Vấn đề | Xử lý |
+| --- | --- | --- | --- | --- |
+| R3-1 | code + security | `src/server/db/config.ts:49-51` (ngoài diff) | `allowsLocalDefaults` đọc `NODE_ENV` lúc chạy (cùng gốc R2-1): bản build chạy `next start` với `NODE_ENV=development` mà thiếu `DATABASE_URL` thì lặng lẽ dùng chuỗi kết nối local (mật khẩu công khai) thay vì báo lỗi. Dòng 64 còn in giá trị `NODE_ENV`. | Chờ chủ dự án (bảo mật). Đề xuất: thêm `!isProductionBuild()`, bỏ giá trị `NODE_ENV` khỏi thông báo, kèm test. |
+| R3-2 | code + security | `tests/smoke/th1-prod-start.mjs:90-110` | Thư mục tạm (kèm junction tới `node_modules`) có thể bị bỏ lại khi bước chuẩn bị lỗi; nhánh "không phải link" vẫn `rmSync`; `rmSync` thiếu `maxRetries` (EBUSY trên Windows). Không xóa nhầm `node_modules` (đã kiểm). | Đề xuất làm cùng đợt sửa kế: try/catch quanh phần chuẩn bị, ném khi `node_modules` không phải link, `maxRetries`. |
+
+### Gợi ý
+| # | Nguồn | Vấn đề | Xử lý |
+| --- | --- | --- | --- |
+| R3-G1 | security | Chặn `experimental.allowDevelopmentBuild` mới là comment. | Đã đề xuất làm ở T035 cùng test header. |
+| R3-G2 | security | Smoke chỉ chứng minh phép thay hằng trong chunk instrumentation; nên quét `.next/server/**` khi T035 có route dùng `getActor`/`testHooks`. | Làm ở T035. |
+| R3-G3 | security | `next dev` trên server thật với `AUTH_DEV_STUB=1` vẫn bật bản giả (đã chấp nhận, G9). | Cần ghi vào tài liệu vận hành (`docs/process/` cần chủ dự án cho phép). |
+| R3-G4 | code | `define-op.ts:167` dùng literal `NODE_ENV === 'development'` chưa ghim bằng test như `build-mode.ts`. | Đề xuất thêm `!isProductionBuild() &&`, làm cùng đợt sửa kế. |
+| R3-G5 | code | `TARGETLESS_CREATE_OPS` trùng nội dung `LOCK_EXEMPT_OPS`. | Đề xuất ghi chú cố ý tách nghĩa. |
+| R3-G6 | code | `resolve.test.ts:73-75` so đúng danh sách export, giòn. | Giữ: cố ý nghiêm để export mới phải được xem xét. |
+| R3-G7 | code | Smoke bị ngắt (Ctrl+C) thì junction ở lại `%TEMP%`; `child.kill()` có thể không dừng process con. | Đề xuất bắt SIGINT/SIGTERM cùng R3-2. |
+| R3-G8 | code | Comment dài 128 ký tự ở `instrumentation.ts:7`; nên đặt import trong khối `if (... !== 'edge')` theo mẫu Next. | Đề xuất làm cùng đợt sửa kế (không đổi hành vi). |
+
+### Bất đồng
+Không có.
