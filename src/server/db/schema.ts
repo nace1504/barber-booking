@@ -4,6 +4,7 @@
 // Constraint names are stable: src/server/db/errors.ts maps database errors by constraint name.
 import { sql } from 'drizzle-orm';
 import {
+  bigint,
   boolean,
   check,
   customType,
@@ -11,6 +12,7 @@ import {
   foreignKey,
   index,
   integer,
+  jsonb,
   pgTable,
   primaryKey,
   smallint,
@@ -270,6 +272,40 @@ export const barberTimeOff = pgTable(
   ],
 );
 
+// ---------------------------------------------------------------------------------------------
+// 0003_audit_roles (T007)
+// ---------------------------------------------------------------------------------------------
+
+export type ServiceAuditAction = 'create' | 'update' | 'deactivate' | 'reactivate' | 'delete';
+export type ServiceAuditChange = { field: string; before: unknown; after: unknown };
+
+/**
+ * Append-only log (FR-003, D12): triggers `service_audit_append_only` / `service_audit_no_truncate`
+ * block UPDATE, DELETE and TRUNCATE for every role; app_runtime may only SELECT and INSERT.
+ * `id` is an identity column (never supplied by clients, QĐ-G2-2). No foreign keys on purpose.
+ */
+export const serviceAudit = pgTable(
+  'service_audit',
+  {
+    id: bigint('id', { mode: 'number' }).notNull().generatedAlwaysAsIdentity(),
+    serviceId: uuid('service_id').notNull(),
+    serviceName: varchar('service_name', { length: 100 }).notNull(),
+    action: text('action').$type<ServiceAuditAction>().notNull(),
+    changes: jsonb('changes').$type<ServiceAuditChange[]>().notNull(),
+    actorUserId: uuid('actor_user_id').notNull(),
+    actorName: varchar('actor_name', { length: 100 }).notNull(),
+    occurredAt: timestamp('occurred_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [
+    primaryKey({ name: 'service_audit_pkey', columns: [t.id] }),
+    check(
+      'service_audit_action_check',
+      sql`${t.action} IN ('create', 'update', 'deactivate', 'reactivate', 'delete')`,
+    ),
+    index('service_audit_service_id_idx').on(t.serviceId, t.id),
+  ],
+);
+
 /** Every table declared above, in migration order (used by the schema-match tests). */
 export const tables = {
   location,
@@ -281,4 +317,5 @@ export const tables = {
   shiftException,
   locationClosure,
   barberTimeOff,
+  serviceAudit,
 };
