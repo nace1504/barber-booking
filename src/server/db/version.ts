@@ -1,5 +1,6 @@
 // Version units (ADR-0002 Q5, plan F1 "Kiểm phiên bản"): step 6 locks and compares the row that
 // carries the unit, step 9 bumps it with a conditional UPDATE.
+// Every version column is a Postgres `integer` (max 2147483647, matching expectedVersionSchema).
 //
 // Test hook skipVersionCheck (QT-4, NFR-007 (c2)): when enabled for the call (only with
 // NODE_ENV=test and TEST_HOOKS=1), lockVersionRow neither compares the version nor takes the
