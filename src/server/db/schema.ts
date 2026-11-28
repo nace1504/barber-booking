@@ -6,6 +6,8 @@ import { sql } from 'drizzle-orm';
 import {
   boolean,
   check,
+  customType,
+  date,
   foreignKey,
   index,
   integer,
@@ -144,5 +146,139 @@ export const barberService = pgTable(
   ],
 );
 
+// ---------------------------------------------------------------------------------------------
+// 0002_schedule (T006). EXCLUDE USING gist constraints cannot be declared in Drizzle; they exist
+// in the SQL: shift_template_no_overlap, shift_exception_no_overlap, location_closure_no_overlap,
+// barber_time_off_no_overlap (23P01).
+// ---------------------------------------------------------------------------------------------
+
+/** PostgreSQL `daterange`, read and written in its text form, e.g. `[2026-12-07,2026-12-09)`. */
+const daterange = customType<{ data: string; driverData: string }>({
+  dataType: () => 'daterange',
+});
+
+const timeOfDayCheck = (start: unknown, end: unknown) =>
+  sql`${start} >= 0 AND ${end} <= 1410 AND ${start} < ${end} AND ${start} % 30 = 0 AND ${end} % 30 = 0`;
+
+const finiteDaysCheck = (days: unknown) =>
+  sql`NOT isempty(${days}) AND NOT lower_inf(${days}) AND NOT upper_inf(${days})`;
+
+/** No row for a weekday means closed that day (FR-008 (5)). */
+export const openingHours = pgTable(
+  'opening_hours',
+  {
+    locationId: uuid('location_id').notNull(),
+    weekday: smallint('weekday').notNull(),
+    openMin: smallint('open_min').notNull(),
+    closeMin: smallint('close_min').notNull(),
+    ...timestamps,
+  },
+  (t) => [
+    primaryKey({ name: 'opening_hours_pkey', columns: [t.locationId, t.weekday] }),
+    foreignKey({
+      name: 'opening_hours_location_id_fkey',
+      columns: [t.locationId],
+      foreignColumns: [location.id],
+    }).onDelete('cascade'),
+    check('opening_hours_weekday_check', sql`${t.weekday} BETWEEN 1 AND 7`),
+    check('opening_hours_time_check', timeOfDayCheck(t.openMin, t.closeMin)),
+  ],
+);
+
+export const shiftTemplate = pgTable(
+  'shift_template',
+  {
+    id: uuid('id').notNull().defaultRandom(),
+    barberId: uuid('barber_id').notNull(),
+    weekday: smallint('weekday').notNull(),
+    startMin: smallint('start_min').notNull(),
+    endMin: smallint('end_min').notNull(),
+    ...timestamps,
+  },
+  (t) => [
+    primaryKey({ name: 'shift_template_pkey', columns: [t.id] }),
+    foreignKey({
+      name: 'shift_template_barber_id_fkey',
+      columns: [t.barberId],
+      foreignColumns: [barber.id],
+    }).onDelete('cascade'),
+    check('shift_template_weekday_check', sql`${t.weekday} BETWEEN 1 AND 7`),
+    check('shift_template_time_check', timeOfDayCheck(t.startMin, t.endMin)),
+  ],
+);
+
+/** At least one row for (barber, date) means that date has an exception (D21). */
+export const shiftException = pgTable(
+  'shift_exception',
+  {
+    id: uuid('id').notNull().defaultRandom(),
+    barberId: uuid('barber_id').notNull(),
+    workDate: date('work_date', { mode: 'string' }).notNull(),
+    startMin: smallint('start_min').notNull(),
+    endMin: smallint('end_min').notNull(),
+    ...timestamps,
+  },
+  (t) => [
+    primaryKey({ name: 'shift_exception_pkey', columns: [t.id] }),
+    foreignKey({
+      name: 'shift_exception_barber_id_fkey',
+      columns: [t.barberId],
+      foreignColumns: [barber.id],
+    }).onDelete('cascade'),
+    check('shift_exception_time_check', timeOfDayCheck(t.startMin, t.endMin)),
+    index('shift_exception_barber_id_work_date_idx').on(t.barberId, t.workDate),
+  ],
+);
+
+/** Whole-day closures (FR-011). `reason` is internal and never public (G-9, FR-016 (5)). */
+export const locationClosure = pgTable(
+  'location_closure',
+  {
+    id: uuid('id').notNull().defaultRandom(),
+    locationId: uuid('location_id').notNull(),
+    days: daterange('days').notNull(),
+    reason: varchar('reason', { length: 200 }),
+    ...timestamps,
+  },
+  (t) => [
+    primaryKey({ name: 'location_closure_pkey', columns: [t.id] }),
+    foreignKey({
+      name: 'location_closure_location_id_fkey',
+      columns: [t.locationId],
+      foreignColumns: [location.id],
+    }).onDelete('cascade'),
+    check('location_closure_days_check', finiteDaysCheck(t.days)),
+  ],
+);
+
+export const barberTimeOff = pgTable(
+  'barber_time_off',
+  {
+    id: uuid('id').notNull().defaultRandom(),
+    barberId: uuid('barber_id').notNull(),
+    days: daterange('days').notNull(),
+    ...timestamps,
+  },
+  (t) => [
+    primaryKey({ name: 'barber_time_off_pkey', columns: [t.id] }),
+    foreignKey({
+      name: 'barber_time_off_barber_id_fkey',
+      columns: [t.barberId],
+      foreignColumns: [barber.id],
+    }).onDelete('cascade'),
+    check('barber_time_off_days_check', finiteDaysCheck(t.days)),
+  ],
+);
+
 /** Every table declared above, in migration order (used by the schema-match tests). */
-export const tables = { location, service, barber, barberService };
+export const tables = {
+  location,
+  service,
+  barber,
+  barberService,
+  openingHours,
+  shiftTemplate,
+  shiftException,
+  locationClosure,
+  barberTimeOff,
+};

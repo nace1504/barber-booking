@@ -98,7 +98,14 @@ describe('0001_catalog constraints', () => {
 
   it('FR-001 CHECK phone/name btrim', async () => {
     const s = sql();
-    for (const phone of ['12345', 'abcdefghij', '028123456', '0281234', '1281234567', '090123456a']) {
+    for (const phone of [
+      '12345',
+      'abcdefghij',
+      '028123456',
+      '0281234',
+      '1281234567',
+      '090123456a',
+    ]) {
       await expectPgError(insertLocation(s, { phone }), '23514', 'location_phone_check');
     }
     await expect(insertLocation(s, { phone: '0901234567' })).resolves.toBeTypeOf('string');
