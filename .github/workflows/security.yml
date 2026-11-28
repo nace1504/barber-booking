@@ -11,7 +11,7 @@ jobs:
   secrets:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with: { fetch-depth: 0 }
       # Tổ chức (organization) cần license cho gitleaks-action; repo cá nhân thì không.
       - uses: gitleaks/gitleaks-action@v2
@@ -21,7 +21,7 @@ jobs:
     if: github.event_name == 'pull_request'
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - uses: actions/dependency-review-action@v4
         with:
           fail-on-severity: high
@@ -34,7 +34,7 @@ jobs:
       matrix:
         language: [ "javascript-typescript" ]   # ĐIỀN: javascript-typescript | python | java-kotlin | go | csharp | ruby ...
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - uses: github/codeql-action/init@v3
         with: { languages: "${{ matrix.language }}" }
       - uses: github/codeql-action/analyze@v3
