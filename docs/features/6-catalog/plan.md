@@ -66,24 +66,25 @@ type Actor = { userId: string; displayName: string; role: Role; locationId: stri
 getActor(): Promise<Actor | null>   // F2 cài đặt từ session; null = chưa đăng nhập
 authorize(actor, action, targetLocationId | null): void  // ném lỗi Forbidden; F1 cài đặt theo ma trận D1
 ```
-- Trước khi có F2, `getActor()` dùng một bản giả **chỉ bật khi `NODE_ENV !== 'production'` và có cờ `AUTH_DEV_STUB=1`**. App từ chối khởi động nếu cờ này bật ở production. F2 thay bản giả này. Không triển khai công khai trước F2 (NFR-008, threat TM-06).
+- Trước khi có F2, `getActor()` dùng một bản giả **chỉ bật khi `NODE_ENV` đúng chính xác `development` hoặc `test` và có cờ `AUTH_DEV_STUB=1`, và không bao giờ bật trong bản build production**. App từ chối khởi động nếu cờ này có khai báo khi `NODE_ENV` ngoài allowlist, hoặc trong bản build production bất kể `NODE_ENV` lúc chạy (sửa sau G2, xem "Thay đổi sau G2" TĐ-1, TĐ-2). F2 thay bản giả này. Không triển khai công khai trước F2 (NFR-008, threat TM-06).
 - Mặc định là từ chối: action nào không có trong ma trận thì bị từ chối.
 
 ### Cờ chỉ dành cho dev/test và chặn khởi động ở production
-Hai loại cờ chỉ được tồn tại ngoài production:
+Hai loại cờ chỉ được tồn tại khi `NODE_ENV` là `development` hoặc `test`, ngoài bản build production (sửa sau G2, TĐ-1, TĐ-2):
 - **`AUTH_DEV_STUB=1`:** bật bản giả `getActor()` (ở trên).
 - **`TEST_HOOKS=1`:** bật các móc chỉ dùng trong test. Gồm: chèn độ trễ giữa "kiểm" và "ghi" (ADR-0002 test (d)); bỏ qua kiểm phiên bản (biến thể NFR-007 (c)); chèn độ trễ giữa bước tìm thực thể và bước khóa (VC-8 (4)); đếm số lần thử lại (VC-11).
-  - Mã móc nằm trong một module duy nhất `src/server/test-hooks/`. Mọi điểm gọi đi qua `testHooks.run(name)`, và hàm này là no-op trừ khi `NODE_ENV === 'test'` **và** `TEST_HOOKS=1`.
+  - Mã móc nằm trong một module duy nhất `src/server/test-hooks/`. Mọi điểm gọi đi qua `testHooks.run(name)`, và hàm này là no-op trừ khi `NODE_ENV === 'test'` **và** `TEST_HOOKS=1`; trong bản build production luôn là no-op, bất kể `NODE_ENV` lúc chạy (sửa sau G2, TĐ-2).
 
 Chặn khởi động:
-- Hàm `assertSafeRuntimeConfig(env)` chạy đầu tiên khi app khởi động (instrumentation hook của Next.js, trước khi nhận yêu cầu).
-- Nếu `NODE_ENV === 'production'` mà `AUTH_DEV_STUB` hoặc `TEST_HOOKS` có giá trị bất kỳ (kể cả `0`/rỗng nhưng có khai báo), thì app ghi một dòng lỗi (không in giá trị biến khác) rồi thoát với mã khác 0. Nền tảng hosting thấy app không khỏe và giữ bản cũ.
-- Staging cũng chạy `NODE_ENV=production`, nên móc không chạy được ở staging. Test có móc chỉ chạy ở local/CI với `NODE_ENV=test`.
+- Hàm `assertSafeRuntimeConfig(env)` chạy đầu tiên khi app khởi động (instrumentation hook của Next.js, `register()`; chỉ bỏ qua khi `NEXT_RUNTIME === 'edge'`). Next mở cổng khoảng 150 ms trước `register()` nhưng giữ mọi request tới khi `register()` xong, nên không request nào được trả lời khi kiểm thất bại (đã chấp nhận; sửa sau G2, TĐ-2).
+- Nếu `AUTH_DEV_STUB` hoặc `TEST_HOOKS` có khai báo (giá trị bất kỳ, kể cả `0`/rỗng) mà `NODE_ENV` không đúng chính xác `development` hoặc `test` (allowlist; ví dụ `production`, `Production`, `staging`, rỗng, không đặt), **hoặc** mã đang chạy là bản build production (`isProductionBuild()`, bất kể `NODE_ENV` lúc chạy), thì app ghi một dòng lỗi (không in giá trị biến nào) rồi thoát với mã khác 0. Nền tảng hosting thấy app không khỏe và giữ bản cũ (sửa sau G2, TĐ-1, TĐ-2).
+- `isProductionBuild()` (`src/server/build-mode.ts`) là hằng build: `next build` thay biểu thức `process.env.NODE_ENV` bằng `'production'`. Cần vì `next start` không ép `NODE_ENV=production` mà giữ giá trị có sẵn. Cũng vì vậy chuỗi kết nối DB local mặc định không bao giờ dùng trong bản build production (sửa sau G2, TĐ-2).
+- Staging chạy bản build production, nên móc và bản giả không chạy được ở staging. Test có móc chỉ chạy ở local/CI với `NODE_ENV=test`, ngoài bản build production.
 
 Test (dòng TH-1 ở Chiến lược kiểm thử):
-- Unit test `assertSafeRuntimeConfig` theo bảng: production + `TEST_HOOKS=1` ném lỗi; production + `AUTH_DEV_STUB=1` ném lỗi; production + cả hai đã khai báo nhưng rỗng ném lỗi; production không có cờ thì qua; `NODE_ENV=test` + `TEST_HOOKS=1` thì qua.
-- Unit test `testHooks.run` là no-op khi `NODE_ENV=production` dù có cờ.
-- Một smoke test khởi động bản build production với `TEST_HOOKS=1` và kiểm tiến trình thoát với mã khác 0.
+- Unit test `assertSafeRuntimeConfig` theo bảng: `NODE_ENV` ngoài allowlist (`production` và các giá trị khác) + `TEST_HOOKS=1` ném lỗi; + `AUTH_DEV_STUB=1` ném lỗi; + cả hai đã khai báo nhưng rỗng ném lỗi; không có cờ thì qua; `NODE_ENV=test` + `TEST_HOOKS=1` thì qua (sửa sau G2, TĐ-1).
+- Unit test `testHooks.run` là no-op khi `NODE_ENV` khác `test` dù có cờ.
+- Một smoke test khởi động bản build production với `TEST_HOOKS` có khai báo và kiểm tiến trình thoát với mã khác 0 và không trả lời request nào (sửa sau G2, TĐ-2).
 
 ### Luồng dữ liệu
 **Ghi (mọi thao tác trong ma trận D1):**
@@ -417,7 +418,7 @@ Tóm tắt từ `docs/reports/6-catalog/threat-model.md`. Phần thuộc F1:
   - Có test cho mọi hàm ghi với quản lý của cơ sở khác (FR-016, NFR-002).
 - **DTO công khai theo allowlist** (TM-11): không trả lý do nghỉ, trạng thái ngừng, nhật ký.
 - **Nhật ký append-only** ở DB (TM-10, TM-24); người thao tác lấy từ session.
-- **Bản giả `getActor()` và móc chỉ có trong test (`TEST_HOOKS`) không chạy được ở production** (TM-06): `assertSafeRuntimeConfig` chặn khởi động, test TH-1.
+- **Bản giả `getActor()` và móc chỉ có trong test (`TEST_HOOKS`) không chạy được ngoài `development`/`test` và trong bản build production** (TM-06): `assertSafeRuntimeConfig` chặn khởi động, test TH-1 (sửa sau G2, TĐ-1, TĐ-2).
 - **404 trước 403** (QĐ-G2-2): an toàn vì id là UUID v4 ngẫu nhiên; tồn dư ghi ở TM-03.
 - Truy vấn tham số hóa qua ORM. React escape mặc định, cấm `dangerouslySetInnerHTML`. Validate bằng zod (TM-08).
 - Log có cấu trúc, không ghi body request (TM-14). Secret qua biến môi trường (TM-15).
@@ -455,7 +456,7 @@ Tầng test:
 | NFR-006 | Rà schema ở G2 (mục mô hình dữ liệu: `barber` chỉ có `display_name`; F1 không có bảng dữ liệu khách); rà dữ liệu thật ở G4 |
 | NFR-007 (1) | integration (ADR-0002): (a) DB trực tiếp: hai `INSERT` chồng lấn, cái thứ hai lỗi `23P01`; (b) tuần tự hóa xác định với hai kết nối; (c) 50 lần `Promise.all` hai lần `saveTemplateDay` cùng (T, Thứ Hai), biến thể (c1) và (c2) mô tả dưới bảng; cũng làm cho tên thợ trùng, đổi giờ mở cửa ↔ thêm ca (VC-9), xóa cơ sở ↔ thêm thợ, gán dịch vụ ↔ ngừng dịch vụ, hai lần lưu ngoại lệ cùng ngày (dùng hai danh sách không chồng nhau như c2); (d) móc chèn độ trễ (chỉ khi `TEST_HOOKS=1`). Sau mỗi test chạy truy vấn kiểm bất biến: không ca nào ngoài giờ mở cửa, không có thợ thuộc cơ sở đã xóa, không có gán dịch vụ đang ngừng được tạo sau khi ngừng |
 | NFR-008 | Kiểm ở G5: kế hoạch phát hành gộp F2; TH-1 |
-| TH-1 (TM-06; NFR-008) | unit `assertSafeRuntimeConfig`: production + `AUTH_DEV_STUB` hoặc `TEST_HOOKS` (có giá trị hoặc chỉ khai báo) thì ném lỗi; production không cờ thì qua; `NODE_ENV=test` + `TEST_HOOKS=1` thì qua. Unit `testHooks.run` là no-op ở production. Smoke test: chạy bản build production với `TEST_HOOKS=1`, tiến trình thoát mã khác 0 trước khi mở cổng |
+| TH-1 (TM-06; NFR-008) | unit `assertSafeRuntimeConfig`: `NODE_ENV` ngoài allowlist {`development`, `test`} + `AUTH_DEV_STUB` hoặc `TEST_HOOKS` (có giá trị hoặc chỉ khai báo) thì ném lỗi; không cờ thì qua; `NODE_ENV=test` + `TEST_HOOKS=1` thì qua. Unit `testHooks.run` là no-op khi `NODE_ENV` khác `test`. Smoke test: chạy bản build production với `TEST_HOOKS` có khai báo, tiến trình thoát mã khác 0 và không trả lời request nào (sửa sau G2, TĐ-1, TĐ-2) |
 | QĐ-G2-1 (kiểm phiên bản; truy vết tới NFR-007), QĐ-G2-2 (404 trước 403) | integration, ca VC-1..VC-14 ở bảng dưới |
 
 **Hai biến thể của NFR-007 (1)(c):**
@@ -528,10 +529,10 @@ Ngoài Q1, không còn câu hỏi mở chặn F1.
 | RP-4 | Neon Free tự tắt compute, lần đầu sau khi rảnh chậm hơn, có thể làm p95 vượt 1 giây (NFR-005) ở lưu lượng thấp | TB | Đo ở staging; nếu vượt thì tắt auto-suspend (gói trả phí) hoặc ping giữ ấm trong giờ mở cửa; app và DB cùng vùng |
 | RP-5 | Q1 (pháp lý) buộc đổi vùng hosting | TB | Stack chuẩn, khóa nhà cung cấp thấp; quyết trước F3 |
 | RP-6 | Next.js thay đổi nhanh / lỗ hổng framework | TB | Ghim phiên bản; kiểm quyền ở lớp dịch vụ; Dependabot + `dependency-update` |
-| RP-7 | Bản giả đăng nhập lọt lên production | Cao (nếu xảy ra) | Chặn khởi động ở production; NFR-008; review bảo mật ở G4 |
+| RP-7 | Bản giả đăng nhập lọt lên production | Cao (nếu xảy ra) | Chặn khởi động khi `NODE_ENV` ngoài allowlist và trong bản build production (sửa sau G2, TĐ-1, TĐ-2); NFR-008; review bảo mật ở G4 |
 | RP-8 | CI chưa có Postgres nên test integration không chạy, hoặc bị tắt để "cho qua" (vi phạm P5) | TB | Xin chủ dự án cho phép sửa `ci.yml` ở P4 trước khi viết test integration |
 | RP-10 | Kiểm phiên bản: đơn vị thô (`barber.schedule_version`) gây xung đột "giả" khi hai người sửa hai ngày khác nhau của cùng thợ; một hàm ghi mới quên tăng version thì mất tác dụng chặn mất cập nhật | Thấp | Ít người sửa cùng lúc (một quản lý/cơ sở + chủ thương hiệu); hàm trả `newVersion` để không phải tải lại sau mỗi lần lưu của chính mình; helper ghi nhận `expectedVersion` bắt buộc; test VC-3/VC-4/VC-13 tham số hóa trên mọi hàm, VC-14 bắt hàm ghi bị sót; xung đột giả là hành vi chấp nhận (VC-10) |
-| RP-11 | Móc chỉ có trong test (`TEST_HOOKS`) hoặc bản giả đăng nhập (`AUTH_DEV_STUB`) chạy ở production: móc `skipVersionCheck` làm mất tác dụng QĐ-G2-1, móc độ trễ làm chậm hệ thống | Thấp | `assertSafeRuntimeConfig` chặn khởi động ở production; `testHooks.run` là no-op ở production; test TH-1; TM-06 |
+| RP-11 | Móc chỉ có trong test (`TEST_HOOKS`) hoặc bản giả đăng nhập (`AUTH_DEV_STUB`) chạy ở production: móc `skipVersionCheck` làm mất tác dụng QĐ-G2-1, móc độ trễ làm chậm hệ thống | Thấp | `assertSafeRuntimeConfig` chặn khởi động khi `NODE_ENV` ngoài allowlist và trong bản build production; `testHooks.run` là no-op khi `NODE_ENV` khác `test` và trong bản build production (sửa sau G2, TĐ-1, TĐ-2); test TH-1; TM-06 |
 | RP-9 | Spec G-8 cho phép khoảng nghỉ không giới hạn. Dùng `daterange` nên không phát sinh nhiều dòng; không có rủi ro dữ liệu | Thấp | - |
 
 ## Ảnh hưởng tới spec F1 (đã duyệt G1, không sửa)
@@ -577,3 +578,11 @@ Kiểm phiên bản (QĐ-G2-1) tạo hành vi người dùng thấy được mà
 | (Quyết định G2) 404 trước 403 | QĐ-G2-2; VC-8; TM-03 |
 | NFR-008 (bổ sung) | Mục "Cờ chỉ dành cho dev/test"; TH-1; RP-11 |
 | NFR-008 | GA-11; TM-06 |
+
+## Thay đổi sau G2
+Văn bản đã duyệt G2 (2026-11-28) được sửa câu chữ trực tiếp ở các chỗ liên quan; mỗi chỗ có nhãn "(sửa sau G2, TĐ-n)". Không đổi quyết định thiết kế nào khác, không đổi ID, không đổi trạng thái duyệt.
+
+| ID | Ngày | Nội dung | Lý do | Nguồn | Mục bị ảnh hưởng |
+| --- | --- | --- | --- | --- | --- |
+| TĐ-1 | 2026-11-29 | **Allowlist `NODE_ENV`.** Bản giả `getActor()` chỉ bật khi `NODE_ENV` đúng chính xác `development` hoặc `test` và `AUTH_DEV_STUB=1`; móc test vẫn chỉ khi `NODE_ENV` đúng `test` và `TEST_HOOKS=1`. `assertSafeRuntimeConfig` ném lỗi khi `NODE_ENV` ngoài allowlist (gồm `production`, `Production`, `staging`, rỗng, không đặt) mà `AUTH_DEV_STUB` hoặc `TEST_HOOKS` có **khai báo** (kể cả rỗng). Thay cho điều kiện cũ `NODE_ENV !== 'production'` / "production mà có cờ thì thoát" | Điều kiện phủ định để lọt mọi giá trị `NODE_ENV` lạ hoặc thiếu (gõ sai, viết hoa, không đặt) thành "không phải production" và bật bản giả; allowlist thì mặc định từ chối | Review G8 đợt 1; quyết định chủ dự án (review T010) | "Giao diện với F2"; "Cờ chỉ dành cho dev/test và chặn khởi động ở production"; Bảo mật; Chiến lược kiểm thử dòng TH-1; RP-7; RP-11; threat model TM-06 |
+| TĐ-2 | 2026-11-29 | **Chặn theo chế độ build.** `next build` thay biểu thức `process.env.NODE_ENV` bằng hằng `'production'`, nên `isProductionBuild()` (`src/server/build-mode.ts`) là hằng build. Trong bản build production: có khai báo cờ dev/test thì `register()` (chỉ bỏ qua khi `NEXT_RUNTIME === 'edge'`) thoát mã khác 0, bất kể `NODE_ENV` lúc chạy; bản giả `getActor()` và móc test không bao giờ bật; chuỗi kết nối DB local mặc định không bao giờ dùng. Giới hạn: Vitest, `next dev`, node thường không thay biểu thức nên chỉ allowlist quyết định; `experimental.allowDevelopmentBuild` phá cơ chế, bị cấm, có test ở T035; Next mở cổng khoảng 150 ms trước `register()` nhưng giữ request tới khi xong (đã chấp nhận), nên tiêu chí smoke test là "không trả lời request nào", không phải "thoát trước khi mở cổng" | Tiền đề cũ "`next start` luôn chạy `NODE_ENV=production`" sai: Next 16 giữ `NODE_ENV` có sẵn, nên bản build production chạy với `NODE_ENV=development`/`test` sẽ qua allowlist | Review G8 đợt 2 (R2-1) và đợt 3 (R3-1); quyết định chủ dự án | "Giao diện với F2"; "Cờ chỉ dành cho dev/test và chặn khởi động ở production"; Bảo mật; Chiến lược kiểm thử dòng TH-1; RP-7; RP-11; threat model TM-06 |
