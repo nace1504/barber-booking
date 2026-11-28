@@ -1,5 +1,14 @@
+import { spawnSync } from 'node:child_process';
+import { readFileSync } from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { LOCAL_MIGRATOR_URL, listMigrations, resolveMigratorUrl } from '../../scripts/migrate.mjs';
+import {
+  LOCAL_MIGRATOR_URL,
+  LOCAL_NODE_ENVS,
+  listMigrations,
+  resolveMigratorUrl,
+} from '../../scripts/migrate.mjs';
 import {
   DEFAULT_LOCK_TIMEOUT_MS,
   DbConfigError,
@@ -29,6 +38,9 @@ afterEach(() => {
 
 const NAMES = Object.keys(LOCAL_DEFAULT_URLS) as DatabaseUrlName[];
 const SECRET = 's3cr3t-value-never-printed';
+const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
+const MIGRATE_CLI = path.join(ROOT, 'scripts', 'migrate.mjs');
+const NODE_DEV = '--node-env=development';
 
 describe('db config', () => {
   it('TM-15 production with a missing variable throws and never falls back to local defaults', () => {
@@ -164,16 +176,119 @@ describe('db config', () => {
     }
   });
 
-  it('TM-24 migrate.mjs uses DATABASE_MIGRATOR_URL and its local default only with --local outside production', () => {
+  it('TM-24 migrate.mjs uses DATABASE_MIGRATOR_URL and its local default only with --local', () => {
     expect(LOCAL_MIGRATOR_URL).toBe(LOCAL_DEFAULT_URLS.DATABASE_MIGRATOR_URL);
     const url = 'postgres://app_migrator:x@db.internal/barber';
-    expect(resolveMigratorUrl({ DATABASE_MIGRATOR_URL: url }, { local: false })).toBe(url);
-    expect(resolveMigratorUrl({}, { local: true })).toBe(LOCAL_MIGRATOR_URL);
-    expect(() => resolveMigratorUrl({}, { local: false })).toThrow(
-      'DATABASE_MIGRATOR_URL is not set',
+    // Without --local the variable is required whatever NODE_ENV is, as before.
+    for (const nodeEnv of ['development', 'test', 'production', '', undefined]) {
+      const env = nodeEnv === undefined ? {} : { NODE_ENV: nodeEnv };
+      expect(resolveMigratorUrl({ ...env, DATABASE_MIGRATOR_URL: url }, { local: false })).toBe(
+        url,
+      );
+      expect(() => resolveMigratorUrl(env, { local: false })).toThrow(
+        'DATABASE_MIGRATOR_URL is not set',
+      );
+    }
+    expect(resolveMigratorUrl({ NODE_ENV: 'development' }, { local: true })).toBe(
+      LOCAL_MIGRATOR_URL,
     );
-    expect(() => resolveMigratorUrl({ NODE_ENV: 'production' }, { local: true })).toThrow(
-      'DATABASE_MIGRATOR_URL is not set',
+  });
+
+  it('R4-G1 migrate.mjs --local follows the NODE_ENV allowlist {development, test}', () => {
+    expect(LOCAL_NODE_ENVS).toEqual(['development', 'test']);
+    const SENTINEL = 'nodeenv-sentinel-r4-g1';
+    const url = 'postgres://app_migrator:x@db.internal/barber';
+    const refusal = '--local is allowed only when NODE_ENV is exactly "development" or "test"';
+    // [NODE_ENV (undefined = unset), --node-env value, accepted]
+    const table: [string | undefined, string | undefined, boolean][] = [
+      ['development', undefined, true],
+      ['test', undefined, true],
+      [undefined, 'development', true],
+      [undefined, 'test', true],
+      [undefined, undefined, false],
+      ['', undefined, false],
+      ['', 'development', false],
+      ['production', undefined, false],
+      ['production', 'development', false],
+      ['production', 'test', false],
+      ['Development', undefined, false],
+      [' development', undefined, false],
+      [SENTINEL, undefined, false],
+      [SENTINEL, 'development', false],
+    ];
+    for (const [nodeEnv, assumedNodeEnv, accepted] of table) {
+      const where = `NODE_ENV=${JSON.stringify(nodeEnv)}, --node-env=${String(assumedNodeEnv)}`;
+      const env = nodeEnv === undefined ? {} : { NODE_ENV: nodeEnv };
+      for (const withUrl of [false, true]) {
+        const fullEnv = withUrl ? { ...env, DATABASE_MIGRATOR_URL: url } : env;
+        const resolve = () => resolveMigratorUrl(fullEnv, { local: true, assumedNodeEnv });
+        if (accepted) {
+          expect(resolve(), where).toBe(withUrl ? url : LOCAL_MIGRATOR_URL);
+          continue;
+        }
+        // Refused even when DATABASE_MIGRATOR_URL is set; the message never echoes NODE_ENV.
+        let error: unknown;
+        try {
+          resolve();
+        } catch (caught) {
+          error = caught;
+        }
+        expect(error, where).toBeInstanceOf(Error);
+        expect((error as Error).message, where).toContain(refusal);
+        expect((error as Error).message, where).not.toContain(SENTINEL);
+      }
+    }
+  });
+
+  it('R4-G1 the migrate CLI refuses --local with NODE_ENV=production or unset before connecting', () => {
+    const SENTINEL = 'sentinel-r4-g1-migrator-password';
+    // Cast: Next.js types declare NODE_ENV as required in ProcessEnv; these cases need it unset.
+    type Env = Record<string, string | undefined>;
+    const asProcessEnv = (env: Env) => env as NodeJS.ProcessEnv;
+    const base: Env = Object.fromEntries(
+      Object.entries(process.env).filter(
+        ([k]) => k !== 'NODE_ENV' && k !== 'DATABASE_MIGRATOR_URL',
+      ),
+    );
+    // Port 1 is closed: had the CLI tried to connect, the error would not be the refusal below.
+    const url = `postgres://app_migrator:${SENTINEL}@127.0.0.1:1/barber`;
+    const runs: [string, Env, string[]][] = [
+      ['production', { ...base, NODE_ENV: 'production' }, ['--local']],
+      ['production + --node-env', { ...base, NODE_ENV: 'production' }, ['--local', NODE_DEV]],
+      [
+        'production + URL',
+        { ...base, NODE_ENV: 'production', DATABASE_MIGRATOR_URL: url },
+        ['--local', NODE_DEV],
+      ],
+      ['unset', base, ['--local']],
+    ];
+    for (const [where, env, flags] of runs) {
+      const run = spawnSync(process.execPath, [MIGRATE_CLI, 'status', ...flags], {
+        env: asProcessEnv(env),
+        encoding: 'utf8',
+        timeout: 20_000,
+      });
+      expect(run.status, where).toBe(1);
+      expect(run.stderr, where).toContain('--local is allowed only when NODE_ENV is exactly');
+      expect(run.stderr, where).not.toContain(SENTINEL);
+      expect(run.stdout, where).toBe('');
+    }
+    // An unknown --node-env value is a usage error.
+    const bad = spawnSync(process.execPath, [MIGRATE_CLI, 'status', '--local', '--node-env=prod'], {
+      env: asProcessEnv(base),
+      encoding: 'utf8',
+      timeout: 20_000,
+    });
+    expect(bad.status).toBe(2);
+  });
+
+  it('R4-G1 npm db:migrate scripts pass --local with --node-env=development', () => {
+    const pkg = JSON.parse(readFileSync(path.join(ROOT, 'package.json'), 'utf8')) as {
+      scripts: Record<string, string>;
+    };
+    expect(pkg.scripts['db:migrate']).toBe(`node scripts/migrate.mjs up --local ${NODE_DEV}`);
+    expect(pkg.scripts['db:migrate:down']).toBe(
+      `node scripts/migrate.mjs down --local ${NODE_DEV}`,
     );
   });
 

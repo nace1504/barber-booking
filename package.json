@@ -18,8 +18,8 @@
     "test:integration": "vitest run --project integration",
     "test:smoke": "node tests/smoke/th1-prod-start.mjs",
     "db:up": "docker compose up -d --wait",
-    "db:migrate": "node scripts/migrate.mjs up --local",
-    "db:migrate:down": "node scripts/migrate.mjs down --local"
+    "db:migrate": "node scripts/migrate.mjs up --local --node-env=development",
+    "db:migrate:down": "node scripts/migrate.mjs down --local --node-env=development"
   },
   "repository": {
     "type": "git",

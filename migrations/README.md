@@ -4,7 +4,7 @@ File SQL viết tay, chạy bằng `scripts/migrate.mjs` (không dùng drizzle-k
 
 - Tên file: `NNNN_tên.up.sql` và `NNNN_tên.down.sql` (bốn chữ số, chữ thường, `_`). Mỗi phiên bản phải có đủ cả hai file.
 - Mỗi migration chạy trong một giao dịch riêng, có khóa advisory để hai lần chạy không chồng nhau; phiên bản đã áp ghi ở bảng `schema_migrations`.
-- Lệnh: `node scripts/migrate.mjs up | down [--all] | status`, đọc `DATABASE_MIGRATOR_URL` (role `app_migrator`, không phải role runtime). Cờ `--local` cho phép dùng DB của `docker compose` khi chưa đặt biến (bị từ chối khi `NODE_ENV=production`). Ở local: `npm run db:up`, `npm run db:migrate`, `npm run db:migrate:down`.
+- Lệnh: `node scripts/migrate.mjs up | down [--all] | status`, đọc `DATABASE_MIGRATOR_URL` (role `app_migrator`, không phải role runtime). Cờ `--local` cho phép dùng DB của `docker compose` khi chưa đặt biến, chỉ khi `NODE_ENV` đúng `development` hoặc `test` (không đặt, rỗng, `production`, giá trị khác: từ chối). `--node-env=development` là giá trị `NODE_ENV` giả định khi biến chưa đặt (npm script dùng cờ này); `NODE_ENV` đã đặt luôn thắng. Ở local: `npm run db:up`, `npm run db:migrate`, `npm run db:migrate:down`.
 - `0000_init` là migration rỗng mẫu, chỉ để kiểm bộ chạy up/down.
 - `0001_catalog` (cơ sở, dịch vụ, thợ, gán dịch vụ), `0002_schedule` (giờ mở cửa, ca, ngoại lệ, ngày nghỉ), `0003_audit_roles` (nhật ký dịch vụ chỉ thêm, GRANT cho `app_runtime`).
 - Mọi ràng buộc đặt tên rõ ràng; `src/server/db/errors.ts` ánh xạ lỗi theo tên ràng buộc, nên **không đổi tên ràng buộc** khi chưa sửa bảng ánh xạ.

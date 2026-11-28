@@ -1,12 +1,19 @@
 // Hand-written SQL migration runner (tasks GT-3, GT-4): applies migrations/NNNN_name.up.sql in order
 // and reverts with the matching .down.sql, recording applied versions in schema_migrations.
 //
-// CLI: node scripts/migrate.mjs <up|down|status> [--all] [--local]
-//   up       apply every pending migration
-//   down     revert the latest applied migration (--all: revert every applied migration)
-//   status   list applied and pending migrations
-//   --local  allow the local Docker Compose default when DATABASE_MIGRATOR_URL is unset
-//            (refused when NODE_ENV=production)
+// CLI: node scripts/migrate.mjs <up|down|status> [--all] [--local [--node-env=development|test]]
+//   up        apply every pending migration
+//   down      revert the latest applied migration (--all: revert every applied migration)
+//   status    list applied and pending migrations
+//   --local   allow the local Docker Compose default when DATABASE_MIGRATOR_URL is unset; accepted
+//             only when NODE_ENV is exactly "development" or "test" (allowlist, C5, R4-G1);
+//             unset, empty, "production" or any other value is refused
+//   --node-env=development|test
+//             the NODE_ENV to assume when NODE_ENV is NOT set (plain `node` usually leaves it
+//             unset and npm scripts cannot set a variable inline on Windows, so
+//             `npm run db:migrate` passes `--node-env=development`). A NODE_ENV that is set,
+//             even empty or "production", always wins over this flag, so it can never turn a
+//             production environment into a local one.
 import { readdirSync, readFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
@@ -143,32 +150,57 @@ export async function migrateDown(sql, { dir = DEFAULT_MIGRATIONS_DIR, steps = 1
   return done;
 }
 
+/** NODE_ENV values under which --local is accepted (allowlist, C5, R4-G1). */
+export const LOCAL_NODE_ENVS = ['development', 'test'];
+
 /**
- * Resolves the migrator URL without ever printing it.
+ * Resolves the migrator URL without ever printing it or NODE_ENV.
+ * `--local` is checked first: with a NODE_ENV outside the allowlist it is refused even when
+ * DATABASE_MIGRATOR_URL is set. `assumedNodeEnv` (from --node-env) applies only when NODE_ENV is
+ * unset (`undefined`); a set NODE_ENV always wins.
  * @param {Record<string, string | undefined>} env
- * @param {{ local: boolean }} options
+ * @param {{ local: boolean, assumedNodeEnv?: string }} options
  */
-export function resolveMigratorUrl(env, { local }) {
+export function resolveMigratorUrl(env, { local, assumedNodeEnv }) {
+  if (local) {
+    const nodeEnv = env.NODE_ENV !== undefined ? env.NODE_ENV : assumedNodeEnv;
+    if (nodeEnv === undefined || !LOCAL_NODE_ENVS.includes(nodeEnv)) {
+      throw new Error(
+        '--local is allowed only when NODE_ENV is exactly "development" or "test" ' +
+          '(when NODE_ENV is unset, pass --node-env=development as `npm run db:migrate` does).',
+      );
+    }
+  }
   const value = env.DATABASE_MIGRATOR_URL?.trim();
   if (value) return value;
-  if (local && env.NODE_ENV !== 'production') return LOCAL_MIGRATOR_URL;
+  if (local) return LOCAL_MIGRATOR_URL;
   throw new Error(
     'DATABASE_MIGRATOR_URL is not set. Set it, or pass --local to use the local Docker Compose ' +
-      'database (not allowed when NODE_ENV=production).',
+      'database (only when NODE_ENV is "development" or "test").',
   );
 }
 
-const USAGE = 'Usage: node scripts/migrate.mjs <up|down|status> [--all] [--local]';
+const USAGE =
+  'Usage: node scripts/migrate.mjs <up|down|status> [--all] [--local [--node-env=development|test]]';
+const NODE_ENV_FLAGS = new Map(LOCAL_NODE_ENVS.map((value) => [`--node-env=${value}`, value]));
 
 /** @param {string[]} argv */
 async function main(argv) {
   const [command, ...flags] = argv;
-  const unknown = flags.filter((f) => f !== '--all' && f !== '--local');
-  if (!['up', 'down', 'status'].includes(command ?? '') || unknown.length > 0) {
+  const unknown = flags.filter((f) => f !== '--all' && f !== '--local' && !NODE_ENV_FLAGS.has(f));
+  const nodeEnvFlags = flags.filter((f) => NODE_ENV_FLAGS.has(f));
+  if (
+    !['up', 'down', 'status'].includes(command ?? '') ||
+    unknown.length > 0 ||
+    nodeEnvFlags.length > 1
+  ) {
     console.error(USAGE);
     return 2;
   }
-  const url = resolveMigratorUrl(process.env, { local: flags.includes('--local') });
+  const url = resolveMigratorUrl(process.env, {
+    local: flags.includes('--local'),
+    assumedNodeEnv: nodeEnvFlags.length === 1 ? NODE_ENV_FLAGS.get(nodeEnvFlags[0]) : undefined,
+  });
   const sql = postgres(url, { max: 1, onnotice: () => {}, connect_timeout: 10 });
   try {
     if (command === 'up') {
