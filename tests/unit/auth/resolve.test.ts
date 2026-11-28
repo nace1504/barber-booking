@@ -1,8 +1,21 @@
 // T012: resolveTarget / resolveAndAuthorize (plan F1 steps 3-4, QĐ-G2-2: 404 before 403).
-// The database is a fake tagged-template `sql` returning rows from a map.
-import { describe, expect, it, vi } from 'vitest';
+// The database is a fake tagged-template `sql` returning rows from a map. The order "404 before
+// 403" is checked two ways without a test-only parameter in the production API: `authorize` is
+// wrapped in a spy with vi.mock (same behaviour, calls recorded), and the observable results
+// (missing id → 404 even for a manager of another location, existing id → 403) are asserted.
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { Actor } from '../../../src/server/auth/actor';
 import { authorize } from '../../../src/server/auth/authorize';
+
+vi.mock('../../../src/server/auth/authorize', async (importOriginal) => {
+  const real = await importOriginal<typeof import('../../../src/server/auth/authorize')>();
+  return { ...real, authorize: vi.fn(real.authorize) };
+});
+
+const check = vi.mocked(authorize);
+afterEach(() => {
+  check.mockClear();
+});
 import {
   resolveAndAuthorize,
   resolveTarget,
@@ -94,22 +107,20 @@ describe('resolveTarget (step 3)', () => {
 describe('resolveAndAuthorize (QĐ-G2-2)', () => {
   it('QĐ-G2-2 missing id → NOT_FOUND without calling authorize', async () => {
     const { q } = fakeDb();
-    const check = vi.fn(authorize);
     // Even a manager of another location gets 404 for an id that does not exist.
     expect(
-      await codeOf(resolveAndAuthorize(q, managerB1, 'renameBarber', 'barber', MISSING, check)),
+      await codeOf(resolveAndAuthorize(q, managerB1, 'renameBarber', 'barber', MISSING)),
     ).toBe('NOT_FOUND');
     expect(
-      await codeOf(resolveAndAuthorize(q, managerB1, 'createLocation', 'location', MISSING, check)),
+      await codeOf(resolveAndAuthorize(q, managerB1, 'createLocation', 'location', MISSING)),
     ).toBe('NOT_FOUND');
     expect(check).not.toHaveBeenCalled();
   });
 
   it('existing id of other location → FORBIDDEN', async () => {
     const { q } = fakeDb();
-    const check = vi.fn(authorize);
     expect(
-      await codeOf(resolveAndAuthorize(q, managerB1, 'renameBarber', 'barber', BARBER_B2, check)),
+      await codeOf(resolveAndAuthorize(q, managerB1, 'renameBarber', 'barber', BARBER_B2)),
     ).toBe('FORBIDDEN');
     // authorize got the location read from the database, not anything from the caller.
     expect(check).toHaveBeenCalledWith(managerB1, 'renameBarber', B2);
@@ -131,5 +142,29 @@ describe('resolveAndAuthorize (QĐ-G2-2)', () => {
         CLOSURE_B1,
       ),
     ).toEqual({ kind: 'locationClosure', id: CLOSURE_B1, locationId: B1 });
+    expect(check).toHaveBeenCalledWith(managerB1, 'deleteLocationClosure', B1);
+  });
+
+  it('N1 null actor → UNAUTHENTICATED (401) before any database query, for existing, missing and non-UUID ids', async () => {
+    const { q, queries } = fakeDb();
+    const cases: [TargetKind, string][] = [
+      ['barber', BARBER_B2], // exists
+      ['barber', MISSING], // does not exist
+      ['location', 'not-a-uuid'], // could never exist
+    ];
+    for (const [kind, id] of cases) {
+      for (const actor of [null, undefined as unknown as null]) {
+        const error = await resolveAndAuthorize(q, actor, 'renameBarber', kind, id).then(
+          () => null,
+          (e: unknown) => e,
+        );
+        expect(error, id).toBeInstanceOf(AppError);
+        expect((error as AppError).code, id).toBe('UNAUTHENTICATED');
+        expect((error as AppError).status, id).toBe(401);
+      }
+    }
+    // Same answer whether the id exists or not, and the database was never touched.
+    expect(queries).toEqual([]);
+    expect(check).not.toHaveBeenCalled();
   });
 });

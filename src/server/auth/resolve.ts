@@ -2,7 +2,7 @@
 // database, 404 when it does not exist, and only then check permissions (403).
 import { AppError } from '../errors';
 import type { Actor } from './actor';
-import { authorize } from './authorize';
+import { authorize, requireActor } from './authorize';
 
 /** Kinds of targets the service layer resolves. */
 export type TargetKind = 'location' | 'barber' | 'service' | 'locationClosure' | 'barberTimeOff';
@@ -59,8 +59,9 @@ export async function resolveTarget(
 }
 
 /**
- * QĐ-G2-2: resolve first (404), then authorize (403). `check` is injectable for tests only.
- * Callers reject a missing actor (step 1, 401) before validating input, so this never sees one.
+ * Step 1, then QĐ-G2-2: a missing actor → UNAUTHENTICATED (401) before any query, so a signed-out
+ * caller cannot probe which ids exist (review N1; callers also call requireActor before
+ * validating input). Then resolve first (404) and only then authorize (403).
  */
 export async function resolveAndAuthorize(
   q: Queryable,
@@ -68,9 +69,9 @@ export async function resolveAndAuthorize(
   action: string,
   kind: TargetKind,
   id: string,
-  check: typeof authorize = authorize,
 ): Promise<ResolvedTarget> {
+  const who = requireActor(actor);
   const target = await resolveTarget(q, kind, id);
-  check(actor, action, target.locationId);
+  authorize(who, action, target.locationId);
   return target;
 }

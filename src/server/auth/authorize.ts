@@ -69,6 +69,11 @@ export function requireActor(actor: Actor | null | undefined): Actor {
  * location of the target read from the database (never from the client); null for chain-wide
  * targets (services) or "all locations" (owner lists), which a manager is never allowed for a
  * `location` rule.
+ *
+ * Admin list reads (`listLocations`, `listBarbers`, `getWeekSchedule` of a whole location...):
+ * for a manager, pass `actor.locationId` as the target (the list is then limited to that
+ * location); pass null ("all locations") only for the owner. Passing null for a manager always
+ * gives FORBIDDEN (review G7).
  */
 export function authorize(
   actor: Actor | null | undefined,
