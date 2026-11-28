@@ -151,7 +151,7 @@ Thứ tự thực hiện nhóm D: T008, T009, T010, **T011b, T011**, T012, T013,
   - `GT-8 8 parallel freshDb() calls all succeed` (nhiều file cùng `CREATE DATABASE ... TEMPLATE` một lúc; nếu Postgres báo "source database is being accessed by other users" thì `freshDb()` phải tuần tự hóa bằng advisory lock trên DB quản trị). DB mẫu đặt `ALLOW_CONNECTIONS false` sau khi migrate.
   - `GT-8 freshDb databases are dropped at teardown` (`DROP DATABASE ... WITH (FORCE)`); globalSetup dọn DB test sót lại từ lần chạy bị ngắt (tiền tố tên riêng).
   - `GT-8 two clients from freshDb have distinct backend pids` (nền cho quy ước test đồng thời mục 1); tổng số kết nối tối đa của mọi worker nhỏ hơn `max_connections` (ghi con số trong báo cáo task).
-- **Tiêu chí xong:** DoD-T; `docker compose up -d` rồi `bash scripts/check.sh` xanh; docs: `docs/architecture.md` như trên.
+- **Tiêu chí xong:** DoD-T; `docker compose up -d` rồi `bash scripts/check.sh` xanh; **cùng commit với test integration đầu tiên, `scripts/check.sh` gọi thêm `npm run test:integration`** (để project integration rỗng hoặc bị lọc mất thì `check.sh` đỏ, không chỉ dựa vào `npm test` của T002), và `tests/unit/tooling.test.ts` thêm ca `P5 check.sh runs npm run test:integration` kiểm điều đó (yêu cầu của chủ dự án sau T003, 2026-11-29); docs: `docs/architecture.md` như trên.
 - **Phụ thuộc:** T002, T003 · **Độ lớn/rủi ro:** M / TB (cô lập DB test ảnh hưởng mọi task sau).
 
 #### T005. Migration 0001: `location`, `service`, `barber`, `barber_service`
