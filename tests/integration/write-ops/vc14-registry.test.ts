@@ -5,7 +5,8 @@
 //   - an update / setActive / replace op has no noOpInput (VC-13 (b));
 //   - an op with versionUnit = null is not in CREATE_OPS;
 //   - a read op of READ_OPS has no row in read-cases.ts (or is not exported);
-//   - a write row has no lockTarget and is not in LOCK_EXEMPT_OPS (createLocation, createService);
+//   - an exported write op outside LOCK_EXEMPT_OPS (createLocation, createService), creations
+//     included (createBarber), has no row in cases.ts, or its row has no lockTarget (RP-2, R2-3);
 //   - plus stale entries: a row or a registered op that the barrel does not export.
 // The rules are a pure function so that control cases can feed it broken inputs.
 import { describe, expect, it } from 'vitest';
@@ -56,6 +57,11 @@ function registryProblems(input: RegistryInput): string[] {
     }
     if (meta.versionUnit === null && !input.createOps.includes(meta.name)) {
       problems.push(`${meta.name}: versionUnit null but not in CREATE_OPS`);
+    }
+    if (!row && !input.lockExempt.includes(meta.name)) {
+      problems.push(
+        `${meta.name}: write op without a row in cases.ts and not in LOCK_EXEMPT_OPS (RP-2)`,
+      );
     }
   }
   for (const row of input.writeRows) {
@@ -192,6 +198,11 @@ describe('VC-14 control cases (broken inputs are reported)', () => {
         ],
       },
       'createBarber: row without lockTarget and not in LOCK_EXEMPT_OPS (RP-2)',
+    ],
+    [
+      'exported createBarber without a row (R2-3)',
+      { writeRows: good.writeRows.filter((r) => r.name !== 'createBarber') },
+      'createBarber: write op without a row in cases.ts and not in LOCK_EXEMPT_OPS (RP-2)',
     ],
     [
       'defined but not exported',
