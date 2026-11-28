@@ -30,7 +30,11 @@
 // `lsof`/`netstat` lookup after EADDRINUSE); stopChild() still ends the whole tree on Windows with
 // the built-in `taskkill /T /F` in case a later Next version adds one. Limits: a signal that
 // arrives during `next build` (spawnSync) or while the build is being copied is handled only when
-// that synchronous step returns (Ctrl+C reaches `next build` directly through the console); a hard
+// that synchronous step returns (Ctrl+C reaches `next build` directly through the console). Exit
+// code (R4-2): Ctrl+C during `next build` makes the build fail, and the script exits with code 1
+// ("next build failed") before the queued signal handler runs; no temp directory exists yet, so
+// nothing is left behind and no error is swallowed. Only once the temp directory exists does an
+// interruption exit with 130 (SIGINT) or 143 (SIGTERM). A hard
 // kill of this script (SIGKILL, closing the terminal, Task Manager) runs no handler and may leave a
 // `th1-smoke-*` directory with a node_modules junction in the temp folder: remove the junction
 // first (`rmdir` of the node_modules link on Windows, `unlink` elsewhere; never a recursive delete
@@ -214,6 +218,9 @@ function isRunning(child) {
 function stopChild(child) {
   if (!isRunning(child)) return;
   if (process.platform === 'win32') {
+    // Accepted race (R4-G4): if the child exits right after isRunning() and Windows reuses its
+    // PID before taskkill runs, taskkill would hit an unrelated process. PIDs are not reused that
+    // fast in practice on a dev machine or CI runner, so this is not guarded against.
     const result = spawnSync('taskkill', ['/pid', String(child.pid), '/T', '/F'], {
       stdio: 'ignore',
     });
