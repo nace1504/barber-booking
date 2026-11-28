@@ -6,7 +6,13 @@
 // The holder uses FOR NO KEY UPDATE, not FOR UPDATE: it conflicts with every lock the helpers
 // take (FOR UPDATE, FOR SHARE) but not with the FOR KEY SHARE of foreign-key checks, so a write
 // that only references the location (e.g. an opening_hours row) without the lock is still caught.
-// The last control case shows that a FOR UPDATE holder would miss it.
+// The last control case shows that with a FOR UPDATE holder such a write waits on its INSERT
+// (the foreign-key check), which only the locking-statement check below still catches.
+//
+// The statement seen waiting must be a locking SELECT (FOR UPDATE / FOR NO KEY UPDATE /
+// FOR SHARE): a write that forgets the lock but updates the target row itself would also wait,
+// on its UPDATE, and must still be reported (review N4). A call that ends early with another
+// error is reported as "failed early" with the original error as cause (review N3).
 import { afterEach, beforeAll, describe, expect, it } from 'vitest';
 import type { Actor } from '../../../src/server/auth/actor';
 import { resolveAndAuthorize } from '../../../src/server/auth/resolve';
@@ -18,6 +24,7 @@ import {
   type Tx,
   type WriteContext,
 } from '../../../src/server/db/tx';
+import { AppError } from '../../../src/server/errors';
 import { testHooks } from '../../../src/server/test-hooks';
 import { useFreshDb } from '../helpers/db';
 import { openRaceClients, waitForLockWait, type RaceClients } from '../helpers/race';
@@ -29,8 +36,6 @@ import {
   type LockTarget,
   type WriteCase,
 } from './cases';
-
-export { LOCK_EXEMPT_OPS };
 
 const db = useFreshDb();
 let clients: RaceClients;
@@ -74,6 +79,18 @@ async function holdRow(target: LockTarget, mode: HolderMode) {
 
 const WAIT_MS = 2000;
 
+/** The lock statements of withLocationLock / withServiceLock / lockServicesShared / lockVersionRow. */
+const LOCKING_SELECT_RE = /^\s*SELECT\b[\s\S]*\bFOR\s+(?:NO\s+KEY\s+UPDATE|UPDATE|SHARE)\b/i;
+
+function errorCode(error: unknown): string {
+  if (typeof error === 'object' && error !== null) {
+    const code = (error as { code?: unknown }).code;
+    if (typeof code === 'string' && code !== '') return code;
+    if (error instanceof Error) return error.name;
+  }
+  return typeof error;
+}
+
 /**
  * Runs one row: holds its lockTarget, calls the op on race client A, and requires that A is seen
  * waiting on a lock before the call finishes; then releases and requires success.
@@ -100,6 +117,14 @@ async function expectCallWaitsForLock(
     const first = await Promise.race([waiting, outcome.then((done) => ({ done }))]);
     if ('done' in first) {
       await waiting; // let the poller stop before the next test
+      if (!first.done.ok) {
+        // Not a missing lock: the call failed for another reason (bad setup, validation...).
+        throw new Error(
+          `RP-2: ${name} failed early: ${errorCode(first.done.error)} ` +
+            `(before waiting for the ${target.table} lock)`,
+          { cause: first.done.error },
+        );
+      }
       throw new Error(
         `RP-2: ${name} finished without waiting for the ${target.table} lock ` +
           '(missing withLocationLock / withServiceLock?)',
@@ -111,6 +136,13 @@ async function expectCallWaitsForLock(
       );
     }
     expect(first.waiters, name).toHaveLength(1);
+    const query = first.waiters[0]!.query ?? '';
+    if (!LOCKING_SELECT_RE.test(query)) {
+      throw new Error(
+        `RP-2: ${name} waited on a non-locking statement, not on the ${target.table} lock ` +
+          `(missing withLocationLock / withServiceLock?): ${query.replace(/\s+/g, ' ').trim()}`,
+      );
+    }
   } finally {
     await holder.release();
   }
@@ -123,8 +155,8 @@ async function expectCallWaitsForLock(
 }
 
 describe('RP-2 every write op waits for its lock (rp02-lock-required)', () => {
-  it('every row without lockTarget is in the fixed exemption list (only createLocation)', () => {
-    expect(LOCK_EXEMPT_OPS).toEqual(['createLocation']);
+  it('every row without lockTarget is in the fixed exemption list (createLocation, createService)', () => {
+    expect(LOCK_EXEMPT_OPS).toEqual(['createLocation', 'createService']);
     const missing = WRITE_CASES.filter(
       (row) => !row.lockTarget && !LOCK_EXEMPT_OPS.includes(row.op.writeOp.name),
     ).map((row) => row.op.writeOp.name);
@@ -195,6 +227,53 @@ const fakeForgot = fakes.define(
     }),
 );
 
+const fakeForgotUpdates = fakes.define(
+  {
+    name: 'rp02FakeForgotLockUpdatesRow',
+    action: 'setOpeningHours',
+    versionUnit: 'location.schedule_version',
+    kind: 'replace',
+  },
+  (ctx: WriteContext, actor: Actor | null, input: Input) =>
+    runWriteTx(ctx, 'rp02FakeForgotLockUpdatesRow', async (tx) => {
+      const target = await resolveAndAuthorize(
+        tx,
+        actor,
+        'setOpeningHours',
+        'location',
+        input.locationId,
+      );
+      // Bug on purpose: no withLocationLock, but the final UPDATE of the location row itself
+      // blocks on the holder (a lock wait that is not the lock step).
+      await writeHours(tx, target.id);
+      await tx.sql`
+        UPDATE location SET schedule_version = schedule_version + 1 WHERE id = ${target.id}`;
+      return 'ok';
+    }),
+);
+
+const fakeFailsEarly = fakes.define(
+  {
+    name: 'rp02FakeFailsEarly',
+    action: 'setOpeningHours',
+    versionUnit: 'location.schedule_version',
+    kind: 'replace',
+  },
+  (ctx: WriteContext, actor: Actor | null, input: Input) =>
+    runWriteTx(ctx, 'rp02FakeFailsEarly', async (tx) => {
+      // Wrong target kind on purpose (a setup bug): the location id is not a barber → NOT_FOUND
+      // before any lock.
+      const target = await resolveAndAuthorize(
+        tx,
+        actor,
+        'setOpeningHours',
+        'barber',
+        input.locationId,
+      );
+      return withLocationLock(tx, target.locationId!, async () => 'ok');
+    }),
+);
+
 let fixtureCount = 0;
 
 function fakeRow(op: typeof fakeLocked): WriteCase {
@@ -230,9 +309,28 @@ describe('RP-2 control cases (fake ops)', () => {
     );
   });
 
-  it('control: with a FOR UPDATE holder the forgotten lock would go unnoticed (foreign-key check waits), hence FOR NO KEY UPDATE', async () => {
-    await expect(
-      expectCallWaitsForLock(fakeRow(fakeForgot), 'FOR UPDATE'),
-    ).resolves.toBeUndefined();
+  it('control (N4): a fake op that forgets the lock but updates the location row is reported, not taken for the lock wait', async () => {
+    await expect(expectCallWaitsForLock(fakeRow(fakeForgotUpdates))).rejects.toThrow(
+      /^RP-2: rp02FakeForgotLockUpdatesRow waited on a non-locking statement, not on the location lock .*: UPDATE location SET schedule_version/,
+    );
+  });
+
+  it('control (N3): a call that fails early for another reason is reported as such, with the original error as cause', async () => {
+    const error = await expectCallWaitsForLock(fakeRow(fakeFailsEarly)).then(
+      () => null,
+      (e: unknown) => e as Error,
+    );
+    expect(error?.message).toBe(
+      'RP-2: rp02FakeFailsEarly failed early: NOT_FOUND (before waiting for the location lock)',
+    );
+    expect(error?.message).not.toMatch(/missing withLocationLock/);
+    expect(error?.cause).toBeInstanceOf(AppError);
+    expect((error?.cause as AppError).code).toBe('NOT_FOUND');
+  });
+
+  it('control: with a FOR UPDATE holder the forgotten lock waits on the foreign-key check of its INSERT (a false green without the statement check), hence FOR NO KEY UPDATE', async () => {
+    await expect(expectCallWaitsForLock(fakeRow(fakeForgot), 'FOR UPDATE')).rejects.toThrow(
+      /^RP-2: rp02FakeForgotLock waited on a non-locking statement, not on the location lock .*: INSERT INTO opening_hours/,
+    );
   });
 });

@@ -48,11 +48,12 @@ export function writeCase<F, I>(row: WriteCase<F, I>): WriteCase {
 }
 
 /**
- * RP-2 exemption list of rp02-lock-required.test.ts, fixed: only createLocation has no row to
- * lock. Kept here (not in the test file) so that vc14-registry (T013b) can import it without
- * re-running the rp02 tests.
+ * RP-2 exemption list of rp02-lock-required.test.ts, fixed (owner decision 2026-11-29):
+ * createLocation and createService have no row to lock (name uniqueness is enforced by UNIQUE in
+ * the database). createBarber is not exempt: it locks the location it joins. Kept here (not in a
+ * test file) so that rp02-lock-required and vc14-registry (T013b) import the same list.
  */
-export const LOCK_EXEMPT_OPS: readonly string[] = ['createLocation'];
+export const LOCK_EXEMPT_OPS: readonly string[] = ['createLocation', 'createService'];
 
 /** Owner actor used by success-path calls. */
 export const TEST_OWNER: Actor = {
