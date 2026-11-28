@@ -3,18 +3,23 @@
 // The expected result comes from the hand-written matrix D1 below, NOT from authorize(), so the
 // test does not confirm the code with itself. A denied call leaves the data unchanged; a null
 // actor → 401; an id that does not exist → 404 before 403, also for a manager of another
-// location. Control cases run the same checks on fake ops, including one that checks the
-// permission before resolving the target (403 leaks before 404) and must be reported.
+// location. Only the creations without a target (TARGETLESS_CREATE_OPS: createLocation,
+// createService) skip the 404 check; createBarber and every other op must have missingInput
+// (R2-2). Control cases run the same checks on fake ops, including ones that check the permission
+// before resolving the target (403 leaks before 404) and must be reported.
 import { beforeAll, describe, expect, it } from 'vitest';
 import type { Actor } from '../../../src/server/auth/actor';
 import type { DbClient } from '../../../src/server/db/client';
 import { useFreshDb } from '../helpers/db';
-import { TEST_OWNER, WRITE_CASES, type WriteCase } from './cases';
+import { TARGETLESS_CREATE_OPS, TEST_OWNER, WRITE_CASES, type WriteCase } from './cases';
 import {
+  barberCreateRow,
   barberRenameRow,
   FAKE_READ_CASES,
   FAKE_WRITE_CASES,
   fakeAuthorizesBeforeResolving,
+  fakeCreateBarber,
+  fakeCreateBarberAuthorizesFirst,
   OTHER_LOCATION_ID,
 } from './fake-ops';
 import { outcomeOf } from './helpers';
@@ -131,7 +136,8 @@ async function checkWriteRow(row: WriteCase): Promise<void> {
       expect(await row.snapshot(other, fixture), `${name} as ${who} unchanged`).toEqual(before);
     }
   }
-  if (kind === 'create') return;
+  // Creations without a target name no existing row, so there is no id to miss (R2-2).
+  if (kind === 'create' && TARGETLESS_CREATE_OPS.includes(name)) return;
   // QĐ-G2-2: an id that does not exist → 404 before 403, for every signed-in actor.
   if (!row.missingInput) throw new Error(`FR-016: ${name} has no missingInput in cases.ts`);
   for (const who of WHO) {
@@ -189,6 +195,10 @@ describe('FR-016 every write and read op follows matrix D1', () => {
     expect(actions.filter((a) => !Object.hasOwn(D1, a))).toEqual([]);
   });
 
+  it('R2-2 only createLocation and createService skip the missing-id check (createBarber does not)', () => {
+    expect([...TARGETLESS_CREATE_OPS]).toEqual(['createLocation', 'createService']);
+  });
+
   it('D1 expectations: owner ok; manager own/other by rule; null → 401', () => {
     expect(WHO.map((w) => expected('createLocation', w))).toEqual([
       'ok',
@@ -239,6 +249,24 @@ describe('FR-016 control cases (fake ops)', () => {
       await checkReadRow(row);
     });
   }
+
+  it('control: a correct fake createBarber passes, including the missing-location check (R2-2)', async () => {
+    await checkWriteRow(barberCreateRow(fakeCreateBarber));
+  });
+
+  it('control: a createBarber row without missingInput is reported (R2-2)', async () => {
+    const row = barberCreateRow(fakeCreateBarber);
+    delete row.missingInput;
+    await expect(checkWriteRow(row)).rejects.toThrow(
+      'FR-016: fakeCreateBarber has no missingInput in cases.ts',
+    );
+  });
+
+  it('control: a createBarber that checks permission before resolving the location is reported (R2-2)', async () => {
+    await expect(checkWriteRow(barberCreateRow(fakeCreateBarberAuthorizesFirst))).rejects.toThrow(
+      'FR-016: fakeCreateBarberAuthorizesFirst (createBarber) on a missing id as managerOwn gave FORBIDDEN, expected NOT_FOUND',
+    );
+  });
 
   it('control: an op that checks permission before resolving the target is reported (403 before 404)', async () => {
     await expect(checkWriteRow(barberRenameRow(fakeAuthorizesBeforeResolving))).rejects.toThrow(

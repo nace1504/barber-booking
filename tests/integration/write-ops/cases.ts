@@ -43,7 +43,11 @@ export interface WriteCase<F = unknown, I = unknown> {
   lockTarget?(fixture: F): LockTarget;
   /** Id of the row carrying the op's versionUnit (VC-3 / VC-13 set its version); ops with a versionUnit. */
   unitId?(fixture: F): string;
-  /** Like validInput but targeting an id that does not exist (every op except creations; FR-016 / QĐ-G2-2). */
+  /**
+   * Like validInput but targeting an id that does not exist (FR-016 / QĐ-G2-2). Required for every
+   * op except the creations without a target of TARGETLESS_CREATE_OPS; createBarber needs one
+   * (a location that does not exist).
+   */
   missingInput?(fixture: F): I;
   /** Reads the state that a rejected or no-op call must leave unchanged. */
   snapshot(db: DbClient, fixture: F): Promise<CaseSnapshot>;
@@ -61,6 +65,13 @@ export function writeCase<F, I>(row: WriteCase<F, I>): WriteCase {
  * test file) so that rp02-lock-required and vc14-registry (T013b) import the same list.
  */
 export const LOCK_EXEMPT_OPS: readonly string[] = ['createLocation', 'createService'];
+
+/**
+ * Creations without a target (review R2-2, owner decision): no existing row is named by the input,
+ * so FR-016 has no "missing id → 404 before 403" check for them. Every other op, createBarber
+ * included (its target is the location it joins), must have missingInput and is checked.
+ */
+export const TARGETLESS_CREATE_OPS: readonly string[] = ['createLocation', 'createService'];
 
 /** Owner actor used by success-path calls. */
 export const TEST_OWNER: Actor = {

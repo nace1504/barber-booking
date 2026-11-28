@@ -97,7 +97,63 @@ export const fakeRenameBarber = fakeOps.define(
   },
 );
 
+type CreateBarberInput = { locationId: string; displayName: string };
+
+/**
+ * location rule, creation with a target (R2-2): adds a barber to a location, so the location is
+ * resolved (404) before the permission check (403), like any op with a target.
+ */
+export const fakeCreateBarber = fakeOps.define(
+  { name: 'fakeCreateBarber', action: 'createBarber', versionUnit: null, kind: 'create' },
+  async (
+    ctx: WriteContext,
+    actor: Actor | null,
+    input: CreateBarberInput,
+  ): Promise<{ ok: true; id: string }> => {
+    const who = requireActor(actor);
+    const displayName = text(input.displayName, 'tên thợ');
+    return runWriteTx(ctx, 'fakeCreateBarber', async (tx) => {
+      const target = await resolveAndAuthorize(
+        tx,
+        who,
+        'createBarber',
+        'location',
+        input.locationId,
+      );
+      return withLocationLock(tx, target.id, async () => {
+        const [row] = await tx.sql<{ id: string }[]>`
+          INSERT INTO barber (location_id, display_name)
+          VALUES (${target.id}, ${displayName}) RETURNING id`;
+        return { ok: true as const, id: row!.id };
+      });
+    });
+  },
+);
+
 // --- Broken fakes (controls): each one breaks exactly one rule. ----------------------------------
+
+/**
+ * FR-016 control (R2-2): a creation with a target that checks the permission on the location id
+ * of the input before resolving it, so a manager gets 403 for a location that does not exist.
+ */
+export const fakeCreateBarberAuthorizesFirst = fakeOps.define(
+  {
+    name: 'fakeCreateBarberAuthorizesFirst',
+    action: 'createBarber',
+    versionUnit: null,
+    kind: 'create',
+  },
+  async (
+    ctx: WriteContext,
+    actor: Actor | null,
+    input: CreateBarberInput,
+  ): Promise<{ ok: true; id: string }> => {
+    const who = requireActor(actor);
+    // Bug on purpose: authorize runs on the client's id before the location is resolved.
+    authorize(who, 'createBarber', input.locationId);
+    return fakeCreateBarber(ctx, who, input);
+  },
+);
 
 /** VC-3 control: never compares the version (writes with whatever version it finds). */
 export const fakeIgnoresVersion = fakeOps.define(
@@ -284,6 +340,38 @@ export function barberRenameRow(
         children: [{ displayName: row!.name }],
         auditEntries: 0,
         updatedAt: await updatedAt(db, 'barber', f.barberId),
+      };
+    },
+  };
+}
+
+/**
+ * A row for a creation with a target (shape of fakeCreateBarber). Not in FAKE_WRITE_CASES: it has
+ * no versionUnit or noOpInput, and only FR-016 uses it (R2-2).
+ */
+export function barberCreateRow(
+  op: typeof fakeCreateBarber,
+): WriteCase<LocationFixture, CreateBarberInput> {
+  return {
+    op,
+    setup: async (db) => ({ locationId: await insertLocation(db) }),
+    call: (ctx, actor, input) => op(ctx, actor, input),
+    validInput: (f) => ({ locationId: f.locationId, displayName: 'Thợ mới' }),
+    missingInput: () => ({ locationId: MISSING_ID, displayName: 'Thợ mới' }),
+    lockTarget: (f) => ({ table: 'location', id: f.locationId }),
+    async snapshot(db, f): Promise<CaseSnapshot> {
+      const [location] = await db.sql<{ version: number; schedule_version: number }[]>`
+        SELECT version, schedule_version FROM location WHERE id = ${f.locationId}`;
+      const barbers = await db.sql<{ display_name: string }[]>`
+        SELECT display_name FROM barber WHERE location_id = ${f.locationId} ORDER BY id`;
+      return {
+        versions: {
+          'location.version': location!.version,
+          'location.schedule_version': location!.schedule_version,
+        },
+        children: barbers.map((b) => ({ displayName: b.display_name })),
+        auditEntries: 0,
+        updatedAt: await updatedAt(db, 'location', f.locationId),
       };
     },
   };
