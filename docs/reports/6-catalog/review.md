@@ -34,3 +34,35 @@ Không có.
 
 ### Bất đồng
 Không có.
+
+## Đợt 2: N1-N5 đợt 1, T013b, T014 (`git diff 6d060b4..56f645e`, 2026-11-29)
+Phạm vi: `0448021`, `5a33887`, `3d660ca`, `91caf34`, `50e6782`, `1df6b3d` (T013b), `56f645e` (T014). Hai reviewer làm độc lập, chỉ đọc. Các mục N1-N5, G1, G6, G7, G8 (phần `tasks.md`), G11 của đợt 1 đã làm và được reviewer xác nhận.
+
+### Phải sửa
+Không có.
+
+### Nên sửa
+| # | Nguồn | Vị trí | Vấn đề | Xử lý |
+| --- | --- | --- | --- | --- |
+| R2-1 | security | `node_modules/next/dist/bin/next:80`; `src/instrumentation.ts`, `src/server/auth/actor.ts:85-88`, `tests/smoke/th1-prod-start.mjs:2-3`, `tasks.md` (ghi chú T014, T035, GT-6) | Tiền đề "`next start` luôn là production" sai với Next 16.4.6: Next chỉ đặt `production` khi `NODE_ENV` chưa có (`process.env.NODE_ENV = process.env.NODE_ENV \|\| defaultEnv`, điều phối đã đọc xác nhận). Bản build chạy `next start` với `NODE_ENV=development` + `AUTH_DEV_STUB=1` (hoặc `test` + `TEST_HOOKS=1`) qua được cả `assertSafeRuntimeConfig` lẫn `devStubEnabled`. | Chờ chủ dự án quyết (bảo mật, mâu thuẫn ghi chú đã chốt). |
+| R2-2 | code | `tests/integration/write-ops/fr016-permissions.test.ts:134`, `cases.ts:47` | fr016 bỏ kiểm 404-trước-403 cho mọi hàm `create`, kể cả `createBarber` (có đích là cơ sở). | Đề xuất làm cùng đợt sửa R2-1. |
+| R2-3 | code | `vc14-registry.test.ts:51,61` | vc14 không bắt buộc hàm `create` ngoài `LOCK_EXEMPT_OPS` phải có dòng `cases.ts`, nên "`createBarber` vẫn phải có `lockTarget`" chưa được ép. | Đề xuất làm cùng đợt sửa R2-1. |
+| R2-4 | code + security | `src/server/catalog/define-op.ts:111-119` | Định nghĩa lại cùng tên cùng metadata được nhận ở mọi môi trường, nên hai bản cài đặt trùng tên ở test/production lọt qua; `fn.writeOp` gán bằng `Object.assign` còn ghi đè được. | Đề xuất: chỉ nới khi `NODE_ENV === 'development'` (hoặc tùy chọn registry); gắn `writeOp` bằng `defineProperty` không ghi được. |
+| R2-5 | code | `src/instrumentation.ts:14` | `register()` bỏ qua kiểm khi `NEXT_RUNTIME` khác `'nodejs'` (kể cả không đặt): fail-open. | Đề xuất: chỉ bỏ qua khi `=== 'edge'`; test đổi tương ứng. Lệch chữ "nhánh `nodejs`" ở T014 nên hỏi cùng R2-1. |
+
+### Gợi ý
+| # | Nguồn | Vấn đề | Xử lý |
+| --- | --- | --- | --- |
+| R2-G1 | security | Khoảng ~150 ms trước `register()`: Next giữ request tới khi `register()` xong, không route nào chạy trước. | Ghi nhận, giữ mức thấp. |
+| R2-G2 | security | `resolveTarget` vẫn export, không đòi actor; gọi thẳng sẽ mở lại oracle 404/401. | Đề xuất bỏ export ra lớp dịch vụ, làm cùng đợt sửa. |
+| R2-G3 | security | `next.config.ts` chưa có header bảo mật (frame-ancestors, nosniff, Referrer-Policy, CSP). | Làm ở T035 (trước khi có Server Action). |
+| R2-G4 | security | `redact()` giữ `message` của mọi `Error`; mẫu `log.error({ error })` với lỗi Postgres sẽ vi phạm C1. | Làm ở T035 cùng test logger (C1 đã ghi ở T035). |
+| R2-G5 | code | `instrumentation.test.ts:50` kiểm "không lộ giá trị" bằng giá trị quá ngắn. | Đề xuất dùng giá trị dấu hiệu, làm cùng đợt sửa. |
+| R2-G6 | code | vc04 không bắt hàm gọi `getDbClient()` bỏ qua `ctx.db`. | Không làm đợt này; xem lại khi nhóm E có hàm thật. |
+| R2-G7 | code | fr016 suy "cơ sở của manager" từ `lockTarget`; nên có `locationOf?` cho `WriteCase`. | Đề xuất làm cùng R2-2. |
+| R2-G8 | code | Ca "D1 names every action" xanh vô điều kiện khi bảng rỗng. | Đề xuất so tập khóa D1 với `ACTION_RULES` (chỉ tên), làm cùng R2-2. |
+| R2-G9 | code | Smoke ở máy có `.env` khai báo `AUTH_DEV_STUB`: ca `TEST_HOOKS` có thể bị chặn vì cờ khác. | Gắn với câu hỏi `.env` của T014 đang chờ quyết. |
+| R2-G10 | code | `docs/architecture.md:79` chưa nêu `instrumentation.ts`/`startup-check.ts`. | Đề xuất thêm một câu, làm cùng đợt sửa. |
+
+### Bất đồng
+Không có giữa hai reviewer. Điều phối đồng ý R2-1 (đã tự đọc mã Next xác nhận).
