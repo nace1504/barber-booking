@@ -155,6 +155,7 @@ Thứ tự thực hiện nhóm D: T008, T009, T010, **T011b, T011**, T012, T013,
 - **File chạm:** `.github/workflows/ci.yml`.
 - **Test cần viết:** không có test mới (test `P5 ci.yml runs check.sh --full` thêm ở T014 cùng các ca tooling khác). Kiểm chứng: `pre-commit` `check-yaml` qua; job `ci` trên PR nháp xanh và log có dòng service Postgres khỏe.
 - **Sau task (GT-1):** push nhánh và mở **PR nháp** `feat/6-catalog` → `main` (liên kết #6, dùng mẫu PR). Không merge, không chuyển "ready for review" trước G4.
+- **Ghi chú sau review đợt 2 (chủ dự án, 2026-11-29):** lần xin phép sửa `ci.yml` tiếp theo (⚠, POLICIES P4) gộp thêm `NEXT_TELEMETRY_DISABLED=1` cho bước build (smoke TH-1 đã đặt biến này cho các process con của nó). Không sửa `ci.yml` riêng chỉ vì việc này.
 - **Tiêu chí xong:** DoD-T; CI xanh trên PR nháp; docs: ghi vào `docs/architecture.md` mục "Ràng buộc và quy ước" rằng CI có Postgres 17 (một dòng, làm ở T004 để task này chỉ chứa `ci.yml`).
 - **Phụ thuộc:** T001, T002 · **Độ lớn/rủi ro:** S / TB (sai cấu hình làm CI đỏ; sửa trong cùng phạm vi được cho phép).
 
@@ -340,6 +341,8 @@ Thứ tự thực hiện nhóm D: T008, T009, T010, **T011b, T011**, T012, T013,
 
 ### E. Chức năng danh mục và lịch làm việc
 Mỗi task trong nhóm này: hàm ở `src/server/catalog/<area>.ts`, khai báo qua `defineWriteOp`, xuất qua `index.ts`, theo đúng giao thức 10 bước của plan; **thêm dòng vào `cases.ts`/`read-cases.ts`** để VC-3, VC-4, VC-13 (b), FR-016 và VC-14 tự chạy cho hàm mới. Mỗi ràng buộc có ít nhất một ca gọi thẳng lớp dịch vụ với dữ liệu vi phạm và kiểm DB không đổi (NFR-002). Input parse bằng zod `.strict()` (khóa lạ bị từ chối).
+
+**Hoãn từ review đợt 2 (R2-G6), làm khi nhóm E có hàm thật (bắt đầu từ T015):** `vc04-version-required` thêm kiểm hàm không gọi `getDbClient()` bỏ qua `ctx.db` (hàm lỡ dùng client mặc định thì `query-spy` trên `ctx.db` không thấy câu lệnh nào và lớp kiểm (1) xanh sai). Kèm ca đối chứng: hàm giả tra DB qua `getDbClient()` trước khi validate thì bị báo.
 
 #### T015. Cơ sở: tạo, sửa, đọc quản trị
 - **Mục tiêu:** `createLocation`, `updateLocation`, `listLocations` (owner: mọi cơ sở; manager: cơ sở mình), `getLocation` (trả `version`, `schedule_version`).
@@ -541,6 +544,9 @@ Mỗi màn hình: Server Actions mỏng (parse, gọi lớp dịch vụ, `revali
 
 #### T035. Khung giao diện quản trị và Playwright
 - **Mục tiêu:** layout quản trị (điều hướng theo vai trò), trang đăng nhập giả `/admin/dev-login` (chỉ hiển thị khi bản giả bật, đặt cookie `dev_actor`), bọc Server Action `runAction()` ánh xạ `AppError` → `{ ok: false, code, status, message }`, thành phần thông báo lỗi có nút "Tải lại"/"Thử lại"; cấu hình Playwright (`webServer` chạy `next dev` với DB e2e đã migrate, seed), helper e2e.
+- **Bổ sung sau review đợt 2 (chủ dự án, 2026-11-29), làm trong T035 (trước khi có Server Action):**
+  - Header bảo mật trong `next.config.ts` (`headers()`): chống nhúng khung (`Content-Security-Policy: frame-ancestors 'none'` và `X-Frame-Options: DENY`), `X-Content-Type-Options: nosniff`, `Referrer-Policy` (ví dụ `strict-origin-when-cross-origin`), CSP cơ bản (R2-G3). Test: unit đọc cấu hình `headers()` của `next.config.ts` và kiểm đủ các header trên.
+  - Logger: `redact()` bỏ `message` của lỗi có SQLSTATE (lỗi Postgres), chỉ giữ SQLSTATE, tên ràng buộc/bảng (C1, R2-G4). Test cùng ca `TM-14 logging a wrapped Postgres error …` ở trên: chuỗi mẫu trong `message` của lỗi Postgres không xuất hiện trong dòng log.
 - **Ghi chú chủ dự án (2026-11-29, sửa sau review đợt 2, R2-1), áp cho T035-T042:** `webServer` của Playwright chạy `next dev` với `NODE_ENV=development` và `AUTH_DEV_STUB=1`, vì bản build production (`next build` rồi `next start`) luôn chặn cờ dev/test theo chế độ build, bất kể `NODE_ENV` lúc chạy (`next start` giữ `NODE_ENV` có sẵn nên không dựa vào nó; xem T014); không nới allowlist `NODE_ENV`. Bước e2e ở CI (T003) đặt `AUTH_DEV_STUB=1` và cũng chạy trên `next dev`.
 - **Yêu cầu:** NFR-001, NFR-004, FR-016 (3) (giao diện), plan "Bảng mã lỗi" (hình thức trả về của Server Actions), QĐ-G2-1 (nút "Tải lại"), TM-05, TM-09 (chỉ Server Actions, không mở route handler ghi), GA-11.
 - **File chạm:** `src/app/(admin)/admin/layout.tsx`, `src/app/(admin)/admin/page.tsx`, `src/app/(admin)/admin/dev-login/page.tsx`, `src/app/(admin)/admin/_lib/run-action.ts`, `src/app/(admin)/admin/_components/ActionError.tsx`, `playwright.config.ts`, `tests/e2e/global-setup.ts`, `tests/e2e/helpers.ts`, `package.json` (script `test:e2e`), `tests/unit/run-action.test.ts`, `tests/integration/admin-actions.test.ts`, `tests/e2e/admin-shell.spec.ts`.
