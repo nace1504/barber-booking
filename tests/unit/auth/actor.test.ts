@@ -126,3 +126,99 @@ describe('getActor development stub', () => {
     ).toBeNull();
   });
 });
+
+describe('N5 dev_actor cookie with hostile payloads', () => {
+  const ACTOR_KEYS = ['displayName', 'locationId', 'role', 'userId'];
+
+  /** A result is either null or a plain, clean Actor object. */
+  function expectClean(result: unknown) {
+    expect(Object.getPrototypeOf(result)).toBe(Object.prototype);
+    expect(Object.keys(result as object).sort()).toEqual(ACTOR_KEYS);
+    expect(Object.getOwnPropertyNames(result).sort()).toEqual(ACTOR_KEYS);
+  }
+
+  /** Raw JSON (not JSON.stringify of an object literal: `__proto__` must be an own key). */
+  const hostile: [label: string, raw: string, expected: 'null' | Record<string, unknown>][] = [
+    ['__proto__ carrying the role', '{"__proto__":{"role":"owner"}}', 'null'],
+    [
+      '__proto__ carrying role and displayName next to a top-level displayName',
+      '{"displayName":"X","__proto__":{"role":"owner","displayName":"Y"}}',
+      'null',
+    ],
+    [
+      '__proto__ next to a valid manager',
+      `{"role":"manager","displayName":"QL","locationId":"${B1}","__proto__":{"role":"owner"}}`,
+      { role: 'manager', locationId: B1, displayName: 'QL', userId: `dev:manager:${B1}` },
+    ],
+    ['constructor.prototype without displayName', '{"role":"owner","constructor":{"prototype":{"x":1}}}', 'null'],
+    [
+      'constructor.prototype next to a valid owner',
+      '{"role":"owner","displayName":"Chủ","constructor":{"prototype":{"x":1}}}',
+      { role: 'owner', locationId: null, displayName: 'Chủ', userId: 'dev:owner:all' },
+    ],
+    [
+      'owner with a locationId (dropped)',
+      `{"role":"owner","displayName":"Chủ","locationId":"${B1}"}`,
+      { role: 'owner', locationId: null, displayName: 'Chủ', userId: 'dev:owner:all' },
+    ],
+    [
+      'owner with extra keys (dropped)',
+      '{"role":"owner","displayName":"Chủ","isAdmin":true,"permissions":["*"]}',
+      { role: 'owner', locationId: null, displayName: 'Chủ', userId: 'dev:owner:all' },
+    ],
+    ['role "Owner"', '{"role":"Owner","displayName":"Chủ"}', 'null'],
+    ['role "OWNER"', '{"role":"OWNER","displayName":"Chủ"}', 'null'],
+    ['role " owner"', '{"role":" owner","displayName":"Chủ"}', 'null'],
+    ['role "Manager"', `{"role":"Manager","displayName":"QL","locationId":"${B1}"}`, 'null'],
+    ['role as a number', '{"role":1,"displayName":"Chủ"}', 'null'],
+    ['role as an array', '{"role":["owner"],"displayName":"Chủ"}', 'null'],
+    ['displayName as a number', '{"role":"owner","displayName":42}', 'null'],
+    ['displayName as an object', '{"role":"owner","displayName":{"toString":"x"}}', 'null'],
+    ['userId as a number', '{"role":"owner","displayName":"Chủ","userId":7}', 'null'],
+    ['locationId as a number', '{"role":"manager","displayName":"QL","locationId":1}', 'null'],
+    ['locationId null for a manager', '{"role":"manager","displayName":"QL","locationId":null}', 'null'],
+    ['JSON string', '"owner"', 'null'],
+    ['JSON number', '1', 'null'],
+    ['JSON true', 'true', 'null'],
+    ['broken JSON', '{"role":"owner","displayName":"Chủ"', 'null'],
+    ['trailing garbage', '{"role":"owner","displayName":"Chủ"}x', 'null'],
+    ['broken URI escape', '%7B%22role%22%3A%22owner%E0%A4%A', 'null'],
+    ['lone percent', '%', 'null'],
+    [
+      'URI-encoded __proto__',
+      encodeURIComponent('{"__proto__":{"role":"owner","displayName":"X"}}'),
+      'null',
+    ],
+  ];
+
+  for (const [label, raw, expected] of hostile) {
+    it(`N5 ${label}`, () => {
+      const result = parseDevActor(raw);
+      if (expected === 'null') {
+        expect(result).toBeNull();
+      } else {
+        expect(result).toEqual(expected);
+        expectClean(result);
+      }
+      // Parsing never pollutes Object.prototype.
+      expect(({} as Record<string, unknown>).role).toBeUndefined();
+      expect(({} as Record<string, unknown>).displayName).toBeUndefined();
+      expect(({} as Record<string, unknown>).x).toBeUndefined();
+      expect(Object.prototype).not.toHaveProperty('role');
+    });
+  }
+
+  it('N5 getActor with a hostile cookie in the enabled stub returns null or a clean actor', async () => {
+    const env = { NODE_ENV: 'test', AUTH_DEV_STUB: '1' };
+    expect(
+      await getActor({ env, readCookie: reader('{"__proto__":{"role":"owner"}}') }),
+    ).toBeNull();
+    const actor = await getActor({
+      env,
+      readCookie: reader('{"role":"owner","displayName":"Chủ","constructor":{"prototype":{"x":1}}}'),
+    });
+    expectClean(actor);
+    expect(actor?.role).toBe('owner');
+    expect(({} as Record<string, unknown>).x).toBeUndefined();
+  });
+});
