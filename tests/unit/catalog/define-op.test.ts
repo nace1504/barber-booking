@@ -30,9 +30,10 @@ describe('defineWriteOp', () => {
     expect(registry.list()).toEqual([sample]);
     expect(registry.get('saveTemplateDay')).toEqual(sample);
 
-    expect(() => registry.define({ ...sample }, async () => 0)).toThrow(WriteOpDefinitionError);
-    expect(() => registry.define({ ...sample }, async () => 0)).toThrow(
-      'defineWriteOp("saveTemplateDay"): duplicate write op name',
+    const changed = { ...sample, kind: 'update' as const };
+    expect(() => registry.define(changed, async () => 0)).toThrow(WriteOpDefinitionError);
+    expect(() => registry.define(changed, async () => 0)).toThrow(
+      'defineWriteOp("saveTemplateDay"): duplicate write op name with different metadata (kind)',
     );
     expect(registry.list()).toHaveLength(1);
 
@@ -42,6 +43,51 @@ describe('defineWriteOp', () => {
     );
     expect(create.writeOp.versionUnit).toBeNull();
     expect(registry.list().map((m) => m.name)).toEqual(['saveTemplateDay', 'createBarber']);
+  });
+
+  it('HMR: redefining a name with identical metadata returns the new function with the registered metadata, no throw', async () => {
+    const registry = createWriteOpRegistry();
+    const first = registry.define(sample, async () => 'v1');
+    const reloaded = registry.define({ ...sample }, async () => 'v2');
+    // The reloaded code runs; its metadata is the very object already registered.
+    expect(await reloaded()).toBe('v2');
+    expect(reloaded.writeOp).toBe(first.writeOp);
+    expect(registry.get('saveTemplateDay')).toBe(first.writeOp);
+    expect(registry.list()).toEqual([sample]);
+
+    // Same through the application registry: writeOpMeta still recognises the reloaded function.
+    const appMeta: WriteOpMeta = {
+      name: 'defineOpHmrUnitTestOnly',
+      action: 'renameBarber',
+      versionUnit: 'barber.version',
+      kind: 'update',
+    };
+    const before = listWriteOps().length;
+    const a = defineWriteOp(appMeta, async () => 1);
+    const b = defineWriteOp({ ...appMeta }, async () => 2);
+    expect(writeOpMeta(b)).toBe(a.writeOp);
+    expect(writeOpMeta(a)).toBe(a.writeOp);
+    expect(listWriteOps()).toHaveLength(before + 1);
+  });
+
+  it('a duplicate name with any different field (action, versionUnit, kind) throws, naming the op and the fields', () => {
+    const registry = createWriteOpRegistry();
+    registry.define(sample, async () => 0);
+    const variants: [string, WriteOpMeta][] = [
+      ['action', { ...sample, action: 'renameBarber' }],
+      ['versionUnit', { ...sample, versionUnit: 'barber.version' }],
+      ['kind', { ...sample, kind: 'update' }],
+      [
+        'action, versionUnit, kind',
+        { ...sample, action: 'createBarber', versionUnit: null, kind: 'create' },
+      ],
+    ];
+    for (const [fields, meta] of variants) {
+      expect(() => registry.define(meta, async () => 0), fields).toThrow(
+        `defineWriteOp("saveTemplateDay"): duplicate write op name with different metadata (${fields})`,
+      );
+    }
+    expect(registry.list()).toEqual([sample]);
   });
 
   it('QĐ-G2-1 versionUnit is null exactly for kind "create"; unknown action, kind or unit rejected', () => {

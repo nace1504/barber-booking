@@ -91,16 +91,32 @@ export type WriteOpRegistry = {
   get(name: string): Readonly<WriteOpMeta> | undefined;
 };
 
-/** A separate registry (unit tests); the application uses the default one via defineWriteOp. */
+const META_FIELDS = ['action', 'versionUnit', 'kind'] as const;
+
+/**
+ * A separate registry (unit tests); the application uses the default one via defineWriteOp.
+ *
+ * Defining a name again with identical metadata is allowed: `next dev` (HMR) re-evaluates a
+ * module and so calls define() again for the same op. The new function is returned (so the
+ * reloaded code runs) carrying the metadata object already registered, so writeOpMeta() and
+ * list() are unchanged. A second definition with different metadata is a real duplicate and
+ * throws, naming the op and the fields that differ.
+ */
 export function createWriteOpRegistry(): WriteOpRegistry {
   const byName = new Map<string, Readonly<WriteOpMeta>>();
   return {
     define(meta, fn) {
       validate(meta);
-      if (byName.has(meta.name)) {
-        throw new WriteOpDefinitionError(
-          `defineWriteOp(${JSON.stringify(meta.name)}): duplicate write op name`,
-        );
+      const existing = byName.get(meta.name);
+      if (existing) {
+        const differing = META_FIELDS.filter((field) => existing[field] !== meta[field]);
+        if (differing.length > 0) {
+          throw new WriteOpDefinitionError(
+            `defineWriteOp(${JSON.stringify(meta.name)}): duplicate write op name with different ` +
+              `metadata (${differing.join(', ')})`,
+          );
+        }
+        return Object.assign(fn, { writeOp: existing }) as WriteOp<typeof fn>;
       }
       const frozen = Object.freeze({ ...meta });
       byName.set(meta.name, frozen);
@@ -113,7 +129,10 @@ export function createWriteOpRegistry(): WriteOpRegistry {
 
 const registry = createWriteOpRegistry();
 
-/** Declares a write function of the service layer; rejects invalid metadata and duplicate names. */
+/**
+ * Declares a write function of the service layer; rejects invalid metadata and a duplicate name
+ * with different metadata (identical redefinition is allowed for HMR, see createWriteOpRegistry).
+ */
 export function defineWriteOp<F extends AnyFn>(meta: WriteOpMeta, fn: F): WriteOp<F> {
   return registry.define(meta, fn);
 }
