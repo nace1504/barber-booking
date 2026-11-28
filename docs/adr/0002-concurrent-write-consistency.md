@@ -181,7 +181,7 @@ Extension `btree_gist` do migration đầu tiên của F1 tạo.
   - (d) Test có chèn độ trễ giữa "kiểm" và "ghi" để mở rộng cửa sổ race. Chứng minh được một lần (thủ công, tạm bỏ khóa trên nhánh cục bộ không commit) rằng bỏ khóa thì (c) biến thể không chồng nhau và VC-9 đỏ.
   - **Móc chỉ có trong test** (độ trễ, bỏ kiểm version, đếm lần thử lại):
     - Chỉ chạy khi `NODE_ENV=test` và `TEST_HOOKS=1`.
-    - App từ chối khởi động nếu `NODE_ENV=production` mà `TEST_HOOKS` (hoặc `AUTH_DEV_STUB`) có khai báo (`assertSafeRuntimeConfig`), có test TH-1 trong plan; xem TM-06.
+    - App từ chối khởi động nếu `NODE_ENV` không đúng chính xác `development` hoặc `test` mà `TEST_HOOKS` (hoặc `AUTH_DEV_STUB`) có khai báo, kể cả để trống (`assertSafeRuntimeConfig`), có test TH-1 trong plan; xem TM-06 (chỉnh sau duyệt, TĐ-1).
   - (e) Q5: ca VC-1..VC-14 trong plan:
     - Hai người cùng version; version cũ, lớn hơn, vượt kiểu; thiếu version.
     - Song song 50 lần, gồm xóa ↔ đổi tên.
