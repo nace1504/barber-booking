@@ -9,17 +9,21 @@ import type { Actor } from '../auth/actor';
 import { authorize, requireActor } from '../auth/authorize';
 import { resolveAndAuthorize } from '../auth/resolve';
 import { getDbClient } from '../db/client';
-import { mapDbError } from '../db/errors';
+import { DB_MESSAGES, mapDbError } from '../db/errors';
 import { runWriteTx, withLocationLock, type WriteContext } from '../db/tx';
 import { bumpVersion, lockVersionRow } from '../db/version';
 import { AppError } from '../errors';
 import { defineWriteOp } from './define-op';
 import {
   createLocationSchema,
+  deleteLocationSchema,
   getLocationSchema,
+  setLocationActiveSchema,
   updateLocationSchema,
   type CreateLocationInput,
+  type DeleteLocationInput,
   type GetLocationInput,
+  type SetLocationActiveInput,
   type UpdateLocationInput,
 } from './schemas/location';
 import { expectedVersionOf, parseInput } from './schemas/parse';
@@ -40,6 +44,8 @@ export type LocationView = {
 
 export type CreateResult = { ok: true; id: string; newVersion: number };
 export type WriteResult = { ok: true; newVersion: number };
+/** A deletion leaves no row, hence no version to return. */
+export type DeleteResult = { ok: true };
 
 /** Context of an admin read: only the database client (default: the shared runtime client). */
 export type ReadContext = Pick<WriteContext, 'db'>;
@@ -138,6 +144,103 @@ export const updateLocation = defineWriteOp(
         return { ok: true as const, newVersion };
       });
     });
+  },
+);
+
+/**
+ * FR-006 (1)(2): deactivates or reactivates a location. Owner only; location.version. Only the
+ * `active` flag changes: barbers, opening hours, shifts and closures are kept untouched, so they
+ * apply again after reactivation. Requesting the current state is a no-op (VC-13).
+ */
+export const setLocationActive = defineWriteOp(
+  {
+    name: 'setLocationActive',
+    action: 'setLocationActive',
+    versionUnit: 'location.version',
+    kind: 'setActive',
+  },
+  async (
+    actor: Actor | null,
+    input: SetLocationActiveInput,
+    ctx: WriteContext = {},
+  ): Promise<WriteResult> => {
+    const who = requireActor(actor); // 1
+    const expected = parseExpectedVersion(expectedVersionOf(input)); // 2
+    const data = parseInput(setLocationActiveSchema, input);
+    return runWriteTx(ctx, 'setLocationActive', async (tx) => {
+      const target = await resolveAndAuthorize(
+        tx,
+        who,
+        'setLocationActive',
+        'location',
+        data.locationId,
+      ); // 3, 4
+      return withLocationLock(tx, target.id, async () => {
+        // 5
+        const current = await lockVersionRow(tx, 'location', target.id, 'version', expected); // 6
+        const [row] = await tx.sql<{ active: boolean }[]>`
+          SELECT active FROM location WHERE id = ${target.id}`;
+        if (row!.active === data.active) return { ok: true as const, newVersion: current }; // 7
+        await tx.sql`UPDATE location SET active = ${data.active} WHERE id = ${target.id}`; // 9
+        const newVersion = await bumpVersion(tx, 'location', target.id, 'version', expected);
+        return { ok: true as const, newVersion };
+      });
+    });
+  },
+);
+
+/**
+ * FR-007 (1)(2), D20, D8: deletes a location with no barber (active or not). Owner only; checks
+ * location.version only (plan "Kiểm phiên bản"). Opening hours and closures go with it (CASCADE).
+ * - a barber left → RULE_VIOLATION "phải xóa thợ trước" (checked under the location lock; the
+ *   RESTRICT foreign key of barber is the last line);
+ * - any other row referencing the location (appointment from F3) makes the DELETE fail with
+ *   23503, mapped by runWriteTx with `operation: 'delete'` to "chỉ có thể ngừng hoạt động"
+ *   (by table name, never by message text; decision of 2026-11-29).
+ */
+export const deleteLocation = defineWriteOp(
+  {
+    name: 'deleteLocation',
+    action: 'deleteLocation',
+    versionUnit: 'location.version',
+    kind: 'delete',
+  },
+  async (
+    actor: Actor | null,
+    input: DeleteLocationInput,
+    ctx: WriteContext = {},
+  ): Promise<DeleteResult> => {
+    const who = requireActor(actor); // 1
+    const expected = parseExpectedVersion(expectedVersionOf(input)); // 2
+    const data = parseInput(deleteLocationSchema, input);
+    return runWriteTx(
+      ctx,
+      'deleteLocation',
+      async (tx) => {
+        const target = await resolveAndAuthorize(
+          tx,
+          who,
+          'deleteLocation',
+          'location',
+          data.locationId,
+        ); // 3, 4
+        return withLocationLock(tx, target.id, async () => {
+          // 5
+          const current = await lockVersionRow(tx, 'location', target.id, 'version', expected); // 6
+          // 8: D20. A barber added concurrently needs this lock too (createBarber), and a raw
+          // INSERT would wait on its foreign-key check, so the count is final until COMMIT.
+          const [barbers] = await tx.sql<{ any: boolean }[]>`
+            SELECT EXISTS (SELECT 1 FROM barber WHERE location_id = ${target.id}) AS any`;
+          if (barbers!.any) throw new AppError('RULE_VIOLATION', DB_MESSAGES.deleteBarbersFirst);
+          // 9: the version condition is defence in depth (the row is locked since step 6).
+          const deleted = await tx.sql`
+            DELETE FROM location WHERE id = ${target.id} AND version = ${current}`;
+          if (deleted.count !== 1) throw new AppError('VERSION_CONFLICT');
+          return { ok: true as const };
+        });
+      },
+      { operation: 'delete' },
+    );
   },
 );
 

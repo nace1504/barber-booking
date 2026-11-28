@@ -3,11 +3,26 @@
 // in READ_OPS (checked by tests/integration/write-ops/vc14-registry.test.ts, T013b). Functional
 // tasks (T015-T032) add their functions below.
 
-export { createLocation, getLocation, listLocations, updateLocation } from './locations';
-export type { CreateResult, LocationView, ReadContext, WriteResult } from './locations';
+export {
+  createLocation,
+  deleteLocation,
+  getLocation,
+  listLocations,
+  setLocationActive,
+  updateLocation,
+} from './locations';
+export type {
+  CreateResult,
+  DeleteResult,
+  LocationView,
+  ReadContext,
+  WriteResult,
+} from './locations';
 export type {
   CreateLocationInput,
+  DeleteLocationInput,
   GetLocationInput,
+  SetLocationActiveInput,
   UpdateLocationInput,
 } from './schemas/location';
 

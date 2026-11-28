@@ -6,8 +6,12 @@ import type { Actor } from '../../../src/server/auth/actor';
 import type { WriteOp } from '../../../src/server/catalog/define-op';
 import {
   createLocation,
+  deleteLocation,
+  setLocationActive,
   updateLocation,
   type CreateLocationInput,
+  type DeleteLocationInput,
+  type SetLocationActiveInput,
   type UpdateLocationInput,
 } from '../../../src/server/catalog/index';
 import type { DbClient } from '../../../src/server/db/client';
@@ -222,5 +226,35 @@ const updateLocationRow = writeCase<LocationFixture, UpdateLocationInput>({
   snapshot: (db, f) => locationSnapshot(db, f.locationId),
 });
 
-/** Rows of every write op (T015: createLocation, updateLocation). */
-export const WRITE_CASES: readonly WriteCase[] = [createLocationRow, updateLocationRow];
+const setLocationActiveRow = writeCase<LocationFixture, SetLocationActiveInput>({
+  op: setLocationActive,
+  setup: (db) => insertLocationFixture(db),
+  call: (ctx, actor, input) => setLocationActive(actor, input, ctx),
+  validInput: (f) => ({ locationId: f.locationId, active: false, expectedVersion: 1 }),
+  // The fixture is active: requesting "active" again changes nothing.
+  noOpInput: (f) => ({ locationId: f.locationId, active: true, expectedVersion: 1 }),
+  missingInput: () => ({ locationId: MISSING_ROW_ID, active: false, expectedVersion: 1 }),
+  lockTarget: (f) => ({ table: 'location', id: f.locationId }),
+  unitId: (f) => f.locationId,
+  snapshot: (db, f) => locationSnapshot(db, f.locationId),
+});
+
+const deleteLocationRow = writeCase<LocationFixture, DeleteLocationInput>({
+  op: deleteLocation,
+  setup: (db) => insertLocationFixture(db),
+  call: (ctx, actor, input) => deleteLocation(actor, input, ctx),
+  validInput: (f) => ({ locationId: f.locationId, expectedVersion: 1 }),
+  // No noOpInput: a deletion is always a change (plan "Định nghĩa không đổi gì").
+  missingInput: () => ({ locationId: MISSING_ROW_ID, expectedVersion: 1 }),
+  lockTarget: (f) => ({ table: 'location', id: f.locationId }),
+  unitId: (f) => f.locationId,
+  snapshot: (db, f) => locationSnapshot(db, f.locationId),
+});
+
+/** Rows of every write op (T015, T016: the location ops). */
+export const WRITE_CASES: readonly WriteCase[] = [
+  createLocationRow,
+  updateLocationRow,
+  setLocationActiveRow,
+  deleteLocationRow,
+];

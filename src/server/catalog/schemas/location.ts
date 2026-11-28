@@ -66,8 +66,21 @@ export const updateLocationSchema = z.strictObject({
   expectedVersion: expectedVersionSchema,
 });
 
+export const setLocationActiveSchema = z.strictObject({
+  locationId,
+  active: z.boolean({ error: LOCATION_MESSAGES.activeRequired }),
+  expectedVersion: expectedVersionSchema,
+});
+
+export const deleteLocationSchema = z.strictObject({
+  locationId,
+  expectedVersion: expectedVersionSchema,
+});
+
 export const getLocationSchema = z.strictObject({ locationId });
 
 export type CreateLocationInput = z.input<typeof createLocationSchema>;
 export type UpdateLocationInput = z.input<typeof updateLocationSchema>;
+export type SetLocationActiveInput = z.input<typeof setLocationActiveSchema>;
+export type DeleteLocationInput = z.input<typeof deleteLocationSchema>;
 export type GetLocationInput = z.input<typeof getLocationSchema>;
