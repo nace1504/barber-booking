@@ -86,28 +86,55 @@ async function probeUntil(port, isDone, deadline) {
 /**
  * Copies the build into a new temp directory without any `.env*` file; returns its path.
  * node_modules is a link (junction on Windows) to the repository's, never a copy.
+ * If any step after the directory is created fails, the directory is removed and the error is
+ * rethrown (R3-2).
  */
 function isolatedAppDir() {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'th1-smoke-'));
-  const buildDir = path.join(root, '.next');
-  fs.cpSync(buildDir, path.join(dir, '.next'), {
-    recursive: true,
-    filter: (source) => path.relative(buildDir, source).split(path.sep)[0] !== 'cache',
-  });
-  for (const file of ['package.json', 'next.config.ts']) {
-    fs.copyFileSync(path.join(root, file), path.join(dir, file));
+  try {
+    const buildDir = path.join(root, '.next');
+    fs.cpSync(buildDir, path.join(dir, '.next'), {
+      recursive: true,
+      filter: (source) => path.relative(buildDir, source).split(path.sep)[0] !== 'cache',
+    });
+    for (const file of ['package.json', 'next.config.ts']) {
+      fs.copyFileSync(path.join(root, file), path.join(dir, file));
+    }
+    fs.symlinkSync(path.join(root, 'node_modules'), path.join(dir, 'node_modules'), 'junction');
+    const envFiles = fs.readdirSync(dir).filter((name) => name.startsWith('.env'));
+    if (envFiles.length > 0) throw new Error(`isolated app dir has env files: ${envFiles}`);
+    return dir;
+  } catch (error) {
+    try {
+      removeAppDir(dir);
+    } catch (cleanupError) {
+      console.error(`could not remove ${dir}: ${cleanupError.message}`);
+    }
+    throw error;
   }
-  fs.symlinkSync(path.join(root, 'node_modules'), path.join(dir, 'node_modules'), 'junction');
-  const envFiles = fs.readdirSync(dir).filter((name) => name.startsWith('.env'));
-  if (envFiles.length > 0) throw new Error(`isolated app dir has env files: ${envFiles}`);
-  return dir;
 }
 
-/** Removes the temp directory; the node_modules link is unlinked first, never followed. */
+/**
+ * Removes the temp directory; the node_modules link is unlinked first, never followed (R3-2).
+ * A missing node_modules (setup failed before the link) is fine; a node_modules that exists but
+ * is not a link stops the removal with an error, so nothing behind it can ever be deleted.
+ */
 function removeAppDir(dir) {
   const link = path.join(dir, 'node_modules');
-  if (fs.lstatSync(link).isSymbolicLink()) fs.unlinkSync(link);
-  fs.rmSync(dir, { recursive: true, force: true });
+  let stat;
+  try {
+    stat = fs.lstatSync(link);
+  } catch (error) {
+    if (error.code !== 'ENOENT') throw error;
+  }
+  if (stat !== undefined) {
+    if (!stat.isSymbolicLink()) {
+      throw new Error(`refusing to remove ${dir}: node_modules exists and is not a link`);
+    }
+    fs.unlinkSync(link);
+  }
+  // maxRetries: Windows may report EBUSY/EPERM for a moment after the child process exits.
+  fs.rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
 }
 
 /**
