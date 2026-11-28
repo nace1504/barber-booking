@@ -66,6 +66,28 @@ Ghi chú: "⚠ Cần phép" = task cần chủ dự án cho phép riêng trướ
 Tổng: 46 task (T001-T044, cộng T011b, T013b tách ở review G3). S: 11, M: 35, L: 0. Task cần phép riêng: T001, T003.
 Thứ tự thực hiện nhóm D: T008, T009, T010, **T011b, T011**, T012, T013, T013b, T014. T011b làm trước T011 vì test NFR-007 (b) của T011 cần `waitForLockWait` trong `race.ts`; hai helper này không phụ thuộc code giao dịch.
 
+## Quy tắc vận hành (chủ dự án đặt 2026-11-29, áp dụng từ T013b trở đi)
+
+**A. Review độc lập trước khi báo cáo.** Sau mỗi nhóm task, trước khi báo cáo cho chủ dự án, chạy `/review` (code-reviewer + security-reviewer) và sửa mọi mục "phải sửa". Báo cáo chỉ nêu: kết quả `check.sh --full` và CI; các mục "nên sửa/gợi ý" của reviewer không làm, kèm lý do; các điểm reviewer và điều phối bất đồng. Không kể lại từng bước.
+
+**B. Khi nào dừng, khi nào chạy liền.**
+- **Dừng** sau task chạm: khóa/giao dịch, auth/phân quyền, availability/lịch, migration, CI/workflows, test-hooks/runtime-config, hoặc bất kỳ cổng G nào.
+- **Chạy liền** (tối đa 5 task, mỗi task một commit, `check.sh` xanh mới sang task kế) với task thường: UI admin, test bổ sung, docs, helper thuần.
+- **Luôn dừng** khi: `check.sh` hoặc CI đỏ mà không tự sửa được sau 2 lần; cần sửa file ngoài phạm vi (`docs/process/`, `.claude/`, plan, spec, ADR); cần xin quyền (⚠).
+
+**C. Chính sách quyết định đã chốt** (tự áp dụng, ghi vào báo cáo, không hỏi lại):
+1. Lỗi không rõ → `INTERNAL_ERROR` 500, thông báo chung chung; chi tiết chỉ vào log. Log chỉ chứa SQLSTATE, tên ràng buộc/bảng, op, requestId; không bao giờ ghi message/detail/cause/giá trị của lỗi Postgres.
+2. Id không tồn tại (sai từ đầu hoặc bị xóa giữa chừng) → 404 `NOT_FOUND`.
+3. Câu thông báo lỗi tiếng Việt có dấu, ngắn, nói rõ cách xử lý; câu plan đã nêu thì khớp nguyên văn và có test so từng dòng.
+4. `mapDbError` không dựa vào nội dung thông báo lỗi; hàm xóa truyền `{ operation: 'delete' }` và có test cả hai nhánh.
+5. Cờ dev/test (`AUTH_DEV_STUB`, `TEST_HOOKS`) theo allowlist `NODE_ENV ∈ {development, test}`; hook test chỉ chạy qua `testHooksEnabled()`.
+6. Mọi lệnh ghi đi qua `runWriteTx`; thứ tự khóa `location` → `service` (id tăng dần) → hàng version/con; thử lại chỉ trên 55P03/40P01/40001, 3 lượt; 57014 → 503 `BUSY`, không thử lại.
+7. Mọi test dùng `testHooks` gọi `reset()` trong `afterEach`; mọi test đồng thời có kiểm ngược (bỏ khóa thì đỏ).
+8. Không dùng lệnh phá hủy thay đổi chưa commit (`git checkout --`, `git restore`, `git reset --hard`, `git clean`) khi working tree có thay đổi chưa commit; kiểm ngược chỉ làm sau khi đã `git add` hoặc `stash`.
+9. Một task một commit; không force push; không sửa `docs/process/`, `.claude/`, plan, spec, ADR nếu chưa được phép.
+
+**Chỉ hỏi chủ dự án khi:** quyết định mâu thuẫn plan/ADR/spec; liên quan bảo mật hoặc dữ liệu thật; không đảo ngược được; hoặc chưa có luật ở trên. Khi hỏi: nêu phương án, khuyến nghị, hệ quả của mỗi phương án, ngắn gọn.
+
 ## Quy ước chung cho mọi task
 - **Cách làm việc trên nhánh (đề xuất, xem Giả định GT-1):** mỗi task là **một commit** (hoặc vài commit nhỏ cùng ghi ID task) trên `feat/6-catalog`, không tạo nhánh con. Thông điệp theo Conventional Commits, nêu ID task và yêu cầu, ví dụ `feat(catalog): add saveTemplateDay (T024, FR-009, FR-010)`. **Một PR nháp duy nhất** `feat/6-catalog` → `main` mở ngay sau T003 (quyết định G3); các commit sau đẩy lên cùng PR để CI chạy liên tục; PR chuyển "ready for review" ở G4. Chủ dự án có thể review theo mốc A..H (xem lịch sử commit theo nhóm).
 - **Test đi cùng code:** test của task nằm trong cùng commit với code. Tên test bắt đầu bằng ID yêu cầu/ca, ví dụ `it('FR-001 (2) rejects duplicate name after normalization', ...)`, để test-engineer truy vết.
@@ -304,6 +326,7 @@ Thứ tự thực hiện nhóm D: T008, T009, T010, **T011b, T011**, T012, T013,
 
 #### T014. Khung Next.js và chặn khởi động ở production (smoke TH-1)
 - **Mục tiêu:** app Next.js tối thiểu chạy được; `instrumentation.ts` gọi `assertSafeRuntimeConfig` trước khi nhận yêu cầu; smoke test bản build production.
+- **Ghi chú chủ dự án (2026-11-29):** `next start` luôn chạy với `NODE_ENV=production`, nên bản giả đăng nhập và móc test không bao giờ bật trên `next start`. Playwright/e2e chạy trên `next dev` (`NODE_ENV=development`, `AUTH_DEV_STUB=1`). **Không nới allowlist** `NODE_ENV ∈ {development, test}` để e2e chạy được trên bản build.
 - **Yêu cầu:** TH-1 (phần smoke), TM-06, RP-7, RP-11, NFR-008, NFR-001 (`<html lang="vi">`), NFR-004 (không cache dữ liệu danh mục: mặc định `dynamic = 'force-dynamic'` cho route quản trị).
 - **File chạm:** `next.config.ts`, `src/instrumentation.ts`, `src/app/layout.tsx`, `src/app/(public)/page.tsx` (trang chủ giữ chỗ, không hiện dữ liệu danh mục, GT-7), `src/app/(admin)/admin/layout.tsx` (giữ chỗ), `package.json` (script `dev`, `build`, `start`, `test:smoke`), `tests/smoke/th1-prod-start.mjs`, `tests/unit/instrumentation.test.ts`.
 - **Test cần viết:**
@@ -517,6 +540,7 @@ Mỗi màn hình: Server Actions mỏng (parse, gọi lớp dịch vụ, `revali
 
 #### T035. Khung giao diện quản trị và Playwright
 - **Mục tiêu:** layout quản trị (điều hướng theo vai trò), trang đăng nhập giả `/admin/dev-login` (chỉ hiển thị khi bản giả bật, đặt cookie `dev_actor`), bọc Server Action `runAction()` ánh xạ `AppError` → `{ ok: false, code, status, message }`, thành phần thông báo lỗi có nút "Tải lại"/"Thử lại"; cấu hình Playwright (`webServer` chạy `next dev` với DB e2e đã migrate, seed), helper e2e.
+- **Ghi chú chủ dự án (2026-11-29), áp cho T035-T042:** `webServer` của Playwright chạy `next dev` với `NODE_ENV=development` và `AUTH_DEV_STUB=1`, vì `next start` luôn là production; không nới allowlist `NODE_ENV`. Bước e2e ở CI (T003) đặt `AUTH_DEV_STUB=1` và cũng chạy trên `next dev`.
 - **Yêu cầu:** NFR-001, NFR-004, FR-016 (3) (giao diện), plan "Bảng mã lỗi" (hình thức trả về của Server Actions), QĐ-G2-1 (nút "Tải lại"), TM-05, TM-09 (chỉ Server Actions, không mở route handler ghi), GA-11.
 - **File chạm:** `src/app/(admin)/admin/layout.tsx`, `src/app/(admin)/admin/page.tsx`, `src/app/(admin)/admin/dev-login/page.tsx`, `src/app/(admin)/admin/_lib/run-action.ts`, `src/app/(admin)/admin/_components/ActionError.tsx`, `playwright.config.ts`, `tests/e2e/global-setup.ts`, `tests/e2e/helpers.ts`, `package.json` (script `test:e2e`), `tests/unit/run-action.test.ts`, `tests/integration/admin-actions.test.ts`, `tests/e2e/admin-shell.spec.ts`.
 - **Test cần viết:**
