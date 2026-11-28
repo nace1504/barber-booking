@@ -69,19 +69,22 @@ describe('instrumentation register()', () => {
     expect(stderr).toEqual([]);
   });
 
-  it('register() calls assertSafeRuntimeConfig only in the nodejs runtime branch', async () => {
+  it('R2-5 register() skips the check only when NEXT_RUNTIME is exactly "edge" (fail closed)', async () => {
     vi.stubEnv('NODE_ENV', 'production');
     vi.stubEnv('TEST_HOOKS', '1');
-    for (const runtime of ['edge', undefined, '', 'Nodejs']) {
-      vi.stubEnv('NEXT_RUNTIME', runtime);
-      await register();
-    }
+    vi.stubEnv('NEXT_RUNTIME', 'edge');
+    await register();
     expect(assertSpy).not.toHaveBeenCalled();
     expect(exitSpy).not.toHaveBeenCalled();
 
-    vi.stubEnv('NEXT_RUNTIME', 'nodejs');
-    await register();
-    expect(assertSpy).toHaveBeenCalledTimes(1);
-    expect(exitSpy).toHaveBeenCalledWith(1);
+    for (const runtime of [undefined, '', 'Nodejs', 'nodejs', 'Edge']) {
+      assertSpy.mockClear();
+      exitSpy.mockClear();
+      vi.stubEnv('NEXT_RUNTIME', runtime);
+      await register();
+      const where = `NEXT_RUNTIME=${JSON.stringify(runtime)}`;
+      expect(assertSpy, where).toHaveBeenCalledTimes(1);
+      expect(exitSpy, where).toHaveBeenCalledWith(1);
+    }
   });
 });
