@@ -45,16 +45,65 @@ const nextBin = path.join(root, 'node_modules', 'next', 'dist', 'bin', 'next');
 const EXIT_TIMEOUT_MS = 60_000;
 const PROBE_INTERVAL_MS = 20;
 
-/** Parent environment without anything that would decide the outcome for us. */
-function baseEnv() {
+const OUTPUT_TAIL_LINES = 20;
+
+/**
+ * Variables copied from this script's environment to `next build` / `next start` (R4-3). It is an
+ * allowlist, not "everything minus a few": nothing else of the machine or CI environment (tokens,
+ * DATABASE_*_URL, NODE_OPTIONS, CI variables, ...) reaches the children, so it can neither change
+ * the outcome nor end up in their output and the CI log. Groups:
+ * - finding executables and the shell: PATH (spelled `Path` on Windows), PATHEXT, ComSpec;
+ * - Windows system folders that Node, the SWC binary and child processes expect: SystemRoot,
+ *   SystemDrive, windir;
+ * - home and temp folders (os.homedir(), os.tmpdir(), caches): HOME, TMPDIR (Linux/macOS), TEMP,
+ *   TMP, USERPROFILE, APPDATA, LOCALAPPDATA (Windows).
+ * Linux CI (ubuntu-latest) needs only PATH, HOME and, when set, TMPDIR: Node falls back to /tmp
+ * and reads no other variable to start. Names are matched case-insensitively on Windows, where
+ * environment names are case-insensitive. On top of these the children get only
+ * NEXT_TELEMETRY_DISABLED=1 and the variables each case sets itself (see childEnv()).
+ */
+const ENV_ALLOWLIST = [
+  'PATH',
+  'PATHEXT',
+  'ComSpec',
+  'SystemRoot',
+  'SystemDrive',
+  'windir',
+  'HOME',
+  'TMPDIR',
+  'TEMP',
+  'TMP',
+  'USERPROFILE',
+  'APPDATA',
+  'LOCALAPPDATA',
+];
+
+/** The allowlisted part of this script's environment plus `extra` (R4-3). */
+function childEnv(extra = {}) {
+  const windows = process.platform === 'win32';
+  const wanted = new Set(ENV_ALLOWLIST.map((name) => (windows ? name.toLowerCase() : name)));
   const env = {};
   for (const [key, value] of Object.entries(process.env)) {
-    if (['NODE_ENV', 'AUTH_DEV_STUB', 'TEST_HOOKS', 'NEXT_RUNTIME', 'PORT'].includes(key)) continue;
-    if (key.startsWith('VITEST')) continue;
-    env[key] = value;
+    if (value !== undefined && wanted.has(windows ? key.toLowerCase() : key)) env[key] = value;
   }
-  env.NEXT_TELEMETRY_DISABLED = '1';
-  return env;
+  return { ...env, NEXT_TELEMETRY_DISABLED: '1', ...extra };
+}
+
+function refusalLine(output) {
+  return output
+    .split('\n')
+    .find((line) => line.includes('"event":"startup.unsafe_runtime_config"'));
+}
+
+/**
+ * What a failed check prints of a child's output (R4-3): the last OUTPUT_TAIL_LINES lines plus the
+ * startup.unsafe_runtime_config line if there is one, never the whole output.
+ */
+function outputTail(output) {
+  const tail = output.split('\n').slice(-OUTPUT_TAIL_LINES);
+  const refusal = refusalLine(output);
+  if (refusal !== undefined && !tail.includes(refusal)) tail.unshift(refusal, '...');
+  return tail.map((line) => `  | ${line}`).join('\n');
 }
 
 function freePort() {
@@ -210,7 +259,7 @@ async function startBuild(appDir, nodeEnv, extraEnv) {
   const args = [nextBin, 'start', appDir, '-p', String(port), '-H', '127.0.0.1'];
   const child = spawn(process.execPath, args, {
     cwd: appDir,
-    env: { ...baseEnv(), NODE_ENV: nodeEnv, ...extraEnv },
+    env: childEnv({ NODE_ENV: nodeEnv, ...extraEnv }),
     stdio: ['ignore', 'pipe', 'pipe'],
   });
   active.child = child;
@@ -253,16 +302,18 @@ function check(name, ok, detail) {
 console.log('# next build');
 const build = spawnSync(process.execPath, [nextBin, 'build'], {
   cwd: root,
-  env: baseEnv(),
-  stdio: 'inherit',
+  env: childEnv(),
+  // Captured, not inherited: on failure only the tail is printed (R4-3).
+  stdio: ['ignore', 'pipe', 'pipe'],
+  encoding: 'utf8',
+  maxBuffer: 64 * 1024 * 1024,
 });
 if (build.status !== 0) {
   console.error(`next build failed with code ${build.status}`);
+  console.error(outputTail(`${build.stdout ?? ''}${build.stderr ?? ''}`));
   process.exit(1);
 }
-
-const refusalLine = (output) =>
-  output.split('\n').find((line) => line.includes('"event":"startup.unsafe_runtime_config"'));
+console.log('  # next build done');
 
 const refused = [
   ['production', 'TEST_HOOKS declared but empty', 'TEST_HOOKS', { TEST_HOOKS: '' }],
@@ -282,7 +333,8 @@ try {
   check(
     'control: next start of the isolated build without any flag answers a request',
     control.seen.has('response') && refusalLine(control.output) === undefined,
-    `  exit=${JSON.stringify(control.exit)} probes=${[...control.seen].join(',')}\n${control.output}`,
+    `  exit=${JSON.stringify(control.exit)} probes=${[...control.seen].join(',')}\n` +
+      outputTail(control.output),
   );
   console.log(`  # probes seen: ${[...control.seen].join(', ')}`);
 
@@ -299,7 +351,8 @@ try {
         refusal !== undefined &&
         refusal.includes(flag) &&
         !refusal.includes(otherFlag[flag]),
-      `  exit=${JSON.stringify(run.exit)} probes=${[...run.seen].join(',')}\n${run.output}`,
+      `  exit=${JSON.stringify(run.exit)} probes=${[...run.seen].join(',')}\n` +
+        outputTail(run.output),
     );
     console.log(`  # exit=${JSON.stringify(run.exit)} probes seen: ${[...run.seen].join(', ')}`);
   }
