@@ -1,5 +1,5 @@
 # ADR-0002: Nhất quán khi ghi đồng thời: ràng buộc khai báo ở DB + khóa hàng cơ sở trong giao dịch READ COMMITTED + kiểm phiên bản
-Trạng thái: Đề xuất · Ngày: 2026-11-28 (bổ sung Q5 cùng ngày theo yêu cầu của chủ dự án)
+Trạng thái: Đã duyệt (G2, 2026-11-28) · Ngày: 2026-11-28 (bổ sung Q5 cùng ngày theo yêu cầu của chủ dự án)
 
 Liên quan: ADR-0001 (PostgreSQL). Spec F1: NFR-007, NFR-002, FR-004, FR-005, FR-007, FR-008, FR-010, D19, D20. Dùng lại cho F3: chống đặt trùng lịch, F3-6 (đặt lịch song song với thay đổi danh mục).
 

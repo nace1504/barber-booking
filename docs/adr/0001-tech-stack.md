@@ -1,5 +1,5 @@
 # ADR-0001: Chọn stack cho toàn dự án: TypeScript full-stack (Next.js) + PostgreSQL được quản lý
-Trạng thái: Đề xuất · Ngày: 2026-11-28
+Trạng thái: Đã duyệt (G2, 2026-11-28) · Ngày: 2026-11-28
 
 Liên quan: ADR-0002 (cơ chế nhất quán khi ghi đồng thời, dựa trên tính năng của PostgreSQL chọn ở đây). Spec F1: `docs/features/6-catalog/spec.md` (A8, D10, D13, D17, NFR-005, NFR-007).
 

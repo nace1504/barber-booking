@@ -1,7 +1,7 @@
 # Thiết kế: F1 Danh mục và giờ làm
-Spec: `spec.md` (đã duyệt G1 2026-11-28) · Trạng thái: Chờ duyệt G2 · Ngày: 2026-11-28
+Spec: `spec.md` (đã duyệt G1 2026-11-28) · Trạng thái: Đã duyệt G2 2026-11-28 (chọn a, kèm QĐ-G2-1, QĐ-G2-2) · Ngày: 2026-11-28
 Issue: #6 · Nhánh: `feat/6-catalog`
-ADR: `docs/adr/0001-tech-stack.md`, `docs/adr/0002-concurrent-write-consistency.md` (cả hai "Đề xuất")
+ADR: `docs/adr/0001-tech-stack.md`, `docs/adr/0002-concurrent-write-consistency.md` (cả hai "Đã duyệt" ở G2)
 Threat model: `docs/reports/6-catalog/threat-model.md`
 
 ## Phương án
@@ -538,7 +538,7 @@ Ngoài Q1, không còn câu hỏi mở chặn F1.
 Kiểm phiên bản (QĐ-G2-1) tạo hành vi người dùng thấy được mà spec F1 chưa có: một lần lưu có thể bị từ chối với "Dữ liệu đã bị người khác thay đổi, vui lòng tải lại", dù dữ liệu gửi lên hợp lệ.
 - Hành vi này không mâu thuẫn FR/NFR nào. Mọi tiêu chí chấp nhận của spec giả định một người thao tác trên dữ liệu mới nhất, nên vẫn đạt.
 - NFR-007 chỉ nói về vi phạm ràng buộc, không nói về mất cập nhật. Vì vậy ca VC-1..VC-14 không có ID yêu cầu gốc; plan truy vết tạm về NFR-007 như phần mở rộng và về QĐ-G2-1.
-- Chủ dự án chọn một trong hai:
+- Chủ dự án đã chọn (a) khi duyệt G2 ngày 2026-11-28. Hai lựa chọn khi đó:
   - (a) Chấp nhận như quyết định thiết kế duyệt ở G2, truy vết tới QĐ-G2-1. Không quay về G1. Đây là đề xuất của kiến trúc sư, vì không đổi phạm vi.
   - (b) Bổ sung một NFR mới vào spec F1 (ví dụ NFR-009 "Chặn mất cập nhật"). Đây là sửa spec, phải qua lại G1 theo WORKFLOW quy tắc 4.
 
