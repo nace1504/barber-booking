@@ -444,7 +444,9 @@ describe('FR-003 the service log', () => {
     expect(await serviceExists(id)).toBe(false);
     expect(await auditCountOf(other, id)).toBe(2);
     const own = await insertLocationFixture(other);
-    const result = await outcomeOf(listServiceAudit(manager(own.locationId), { serviceId: id }, ctx()));
+    const result = await outcomeOf(
+      listServiceAudit(manager(own.locationId), { serviceId: id }, ctx()),
+    );
     expect(result.value).toBeUndefined();
     expect(result.error).toBeInstanceOf(AppError);
     const denied = result.error as AppError;
