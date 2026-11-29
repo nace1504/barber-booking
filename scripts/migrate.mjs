@@ -5,9 +5,10 @@
 //   up        apply every pending migration
 //   down      revert the latest applied migration (--all: revert every applied migration)
 //   status    list applied and pending migrations
-//   --local   allow the local Docker Compose default when DATABASE_MIGRATOR_URL is unset; accepted
-//             only when NODE_ENV is exactly "development" or "test" (allowlist, C5, R4-G1);
-//             unset, empty, "production" or any other value is refused
+//   --local   use the local Docker Compose default; accepted only when NODE_ENV is exactly
+//             "development" or "test" (allowlist, C5, R4-G1; unset, empty, "production" or any
+//             other value is refused) and only when DATABASE_MIGRATOR_URL is unset or empty
+//             (R5-G1: refused, exit 1, naming the variable only, nothing migrated)
 //   --node-env=development|test
 //             the NODE_ENV to assume when NODE_ENV is NOT set (plain `node` usually leaves it
 //             unset and npm scripts cannot set a variable inline on Windows, so
@@ -156,7 +157,8 @@ export const LOCAL_NODE_ENVS = ['development', 'test'];
 /**
  * Resolves the migrator URL without ever printing it or NODE_ENV.
  * `--local` is checked first: with a NODE_ENV outside the allowlist it is refused even when
- * DATABASE_MIGRATOR_URL is set. `assumedNodeEnv` (from --node-env) applies only when NODE_ENV is
+ * DATABASE_MIGRATOR_URL is set; inside the allowlist it is refused when DATABASE_MIGRATOR_URL is
+ * set (non-empty after trim, R5-G1): `--local` only ever means the local default. `assumedNodeEnv` (from --node-env) applies only when NODE_ENV is
  * unset (`undefined`); a set NODE_ENV always wins.
  * @param {Record<string, string | undefined>} env
  * @param {{ local: boolean, assumedNodeEnv?: string }} options
@@ -172,6 +174,15 @@ export function resolveMigratorUrl(env, { local, assumedNodeEnv }) {
     }
   }
   const value = env.DATABASE_MIGRATOR_URL?.trim();
+  // R5-G1: --local means "the local Docker Compose database"; with DATABASE_MIGRATOR_URL also set
+  // the run could silently target another database (for example production with
+  // `db:migrate:down`), so the combination is refused. Only the variable name is printed.
+  if (local && value) {
+    throw new Error(
+      '--local cannot be used while DATABASE_MIGRATOR_URL is set: unset DATABASE_MIGRATOR_URL to ' +
+        'use the local database, or run without --local to use DATABASE_MIGRATOR_URL.',
+    );
+  }
   if (value) return value;
   if (local) return LOCAL_MIGRATOR_URL;
   throw new Error(

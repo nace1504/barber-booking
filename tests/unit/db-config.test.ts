@@ -220,8 +220,15 @@ describe('db config', () => {
       for (const withUrl of [false, true]) {
         const fullEnv = withUrl ? { ...env, DATABASE_MIGRATOR_URL: url } : env;
         const resolve = () => resolveMigratorUrl(fullEnv, { local: true, assumedNodeEnv });
+        if (accepted && !withUrl) {
+          expect(resolve(), where).toBe(LOCAL_MIGRATOR_URL);
+          continue;
+        }
         if (accepted) {
-          expect(resolve(), where).toBe(withUrl ? url : LOCAL_MIGRATOR_URL);
+          // R5-G1: allowed NODE_ENV but DATABASE_MIGRATOR_URL set → refused (next test).
+          expect(resolve, where).toThrow(
+            '--local cannot be used while DATABASE_MIGRATOR_URL is set',
+          );
           continue;
         }
         // Refused even when DATABASE_MIGRATOR_URL is set; the message never echoes NODE_ENV.
@@ -235,6 +242,61 @@ describe('db config', () => {
         expect((error as Error).message, where).toContain(refusal);
         expect((error as Error).message, where).not.toContain(SENTINEL);
       }
+    }
+  });
+
+  it('R5-G1 --local with DATABASE_MIGRATOR_URL set is refused, naming the variable only', () => {
+    const SENTINEL = 'sentinel-r5-g1-migrator-password';
+    const url = `postgres://app_migrator:${SENTINEL}@db.internal/barber`;
+    for (const nodeEnv of ['development', 'test']) {
+      let error: unknown;
+      try {
+        resolveMigratorUrl({ NODE_ENV: nodeEnv, DATABASE_MIGRATOR_URL: url }, { local: true });
+      } catch (caught) {
+        error = caught;
+      }
+      expect(error, nodeEnv).toBeInstanceOf(Error);
+      expect((error as Error).message).toBe(
+        '--local cannot be used while DATABASE_MIGRATOR_URL is set: unset DATABASE_MIGRATOR_URL ' +
+          'to use the local database, or run without --local to use DATABASE_MIGRATOR_URL.',
+      );
+      expect((error as Error).message).not.toContain(SENTINEL);
+    }
+    // Empty or blank counts as unset (same rule as without --local): the local default.
+    for (const blank of ['', '  ']) {
+      expect(
+        resolveMigratorUrl({ NODE_ENV: 'test', DATABASE_MIGRATOR_URL: blank }, { local: true }),
+      ).toBe(LOCAL_MIGRATOR_URL);
+    }
+    // Without --local the variable is used as before.
+    expect(resolveMigratorUrl({ DATABASE_MIGRATOR_URL: url }, { local: false })).toBe(url);
+  });
+
+  it('R5-G1 the migrate CLI exits 1 on --local with DATABASE_MIGRATOR_URL set, before connecting', () => {
+    const SENTINEL = 'sentinel-r5-g1-cli-password';
+    type Env = Record<string, string | undefined>;
+    const base: Env = Object.fromEntries(
+      Object.entries(process.env).filter(
+        ([k]) => k !== 'NODE_ENV' && k !== 'DATABASE_MIGRATOR_URL',
+      ),
+    );
+    // Port 1 is closed: a connection attempt would end with another error than the refusal.
+    const url = `postgres://app_migrator:${SENTINEL}@127.0.0.1:1/barber`;
+    for (const [where, env, flags] of [
+      ['NODE_ENV=development', { ...base, NODE_ENV: 'development' }, ['--local']],
+      ['--node-env=development', base, ['--local', NODE_DEV]],
+    ] as [string, Env, string[]][]) {
+      const run = spawnSync(process.execPath, [MIGRATE_CLI, 'up', ...flags], {
+        env: { ...env, DATABASE_MIGRATOR_URL: url } as unknown as NodeJS.ProcessEnv,
+        encoding: 'utf8',
+        timeout: 20_000,
+      });
+      expect(run.status, where).toBe(1);
+      expect(run.stderr, where).toContain(
+        'migrate: --local cannot be used while DATABASE_MIGRATOR_URL is set',
+      );
+      expect(run.stderr + run.stdout, where).not.toContain(SENTINEL);
+      expect(run.stdout, where).toBe('');
     }
   });
 
