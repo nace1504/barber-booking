@@ -142,6 +142,8 @@ describe('R7-1 ESLint refuses sql.unsafe outside the allowed calls', { timeout: 
       "await tx.unsafe(readFileSync(next.upPath, 'latin1'));",
       "await tx.unsafe(readFileSync(next.upPath, 'utf8'), [x]);",
       "await tx.unsafe(fs.readFileSync(next.upPath, 'utf8'));",
+      "await tx.unsafe(readFileSync({ upPath: p }.upPath, 'utf8'));",
+      "await tx.unsafe(readFileSync(pick().upPath, 'utf8'));",
     ]) {
       expect(await unsafeReports('scripts/migrate.mjs', code), code).toBe(1);
     }

@@ -113,12 +113,17 @@ const fileForms = [
 const txAllowedCall =
   `CallExpression[arguments.0.type='Identifier']` +
   `[arguments.0.name=${LOCK_SQL_CONSTANTS.toString()}]`;
-// R8-G2: exactly `….unsafe(readFileSync(X.upPath, 'utf8'))` or `X.downPath`, nothing else.
+// R8-G2: exactly `….unsafe(readFileSync(X.upPath, 'utf8'))` or `X.downPath`, nothing else;
+// R9-G3: X is a plain identifier (not `{ upPath: text }.upPath` nor `f().upPath`).
+// Known limit (R9-G3): the check is on names, not on where values come from. Inside migrate.mjs,
+// a local `readFileSync` that shadows the fs import, or an X built from other data, still passes;
+// that file is small and reviewed, and must only run SQL files listed by listMigrations.
 const migrateAllowedCall =
   "CallExpression[arguments.length=1][arguments.0.type='CallExpression']" +
   "[arguments.0.callee.type='Identifier'][arguments.0.callee.name='readFileSync']" +
   "[arguments.0.arguments.length=2][arguments.0.arguments.0.type='MemberExpression']" +
   '[arguments.0.arguments.0.computed=false]' +
+  "[arguments.0.arguments.0.object.type='Identifier']" +
   '[arguments.0.arguments.0.property.name=/^(upPath|downPath)$/]' +
   "[arguments.0.arguments.1.value='utf8']";
 
