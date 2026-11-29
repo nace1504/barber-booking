@@ -79,6 +79,10 @@ const unsafeOtherForms = [
 // Unlike "unsafe", the plain string "file" stays allowed (`<input type="file">`,
 // `form.get('file')`): only a computed key, a destructuring key or a Reflect argument equal to
 // "file" is refused.
+// Known limit (R9-G1): since the plain string "file" is allowed, `file` can still be reached
+// through a variable or an alias (`const k = 'file'; sql[k]()`, `const R = Reflect;
+// R.get(sql, 'file')`); `unsafe` is not affected (every string "unsafe" is refused). Closing this
+// for good needs type-aware lint (knowing that the object is a postgres client); left to review.
 // R9-2: there is no way around it in scope (noInlineConfig), so the message says to rename.
 const FILE_MESSAGE =
   'A property or key named "file" is forbidden outside tests/: it would reach sql.file of ' +
