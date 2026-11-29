@@ -86,6 +86,13 @@ Thứ tự thực hiện nhóm D: T008, T009, T010, **T011b, T011**, T012, T013,
 8. Không dùng lệnh phá hủy thay đổi chưa commit (`git checkout --`, `git restore`, `git reset --hard`, `git clean`) khi working tree có thay đổi chưa commit; kiểm ngược chỉ làm sau khi đã `git add` hoặc `stash`.
 9. Một task một commit; không force push; không sửa `docs/process/`, `.claude/`, plan, spec, ADR nếu chưa được phép.
 
+10. **Chính sách E (chủ dự án đặt sau báo cáo đợt 9):**
+    - Mục "phải sửa" của reviewer: sửa ngay.
+    - Mục "nên sửa" và gợi ý: tự quyết. Làm ngay nếu sửa nhanh (dưới 15 phút) và chạm đúng file của task; còn lại ghi vào `docs/reports/6-catalog/backlog.md` kèm lý do, không hỏi.
+    - Chỉ báo cáo cho chủ dự án: (a) lỗi bảo mật có đường khai thác cụ thể; (b) điểm cần quyết định mới (đổi hành vi nhìn thấy được, đổi plan/spec/ADR); (c) điểm hai reviewer bất đồng.
+    - Báo cáo tối đa một trang; các mục đã tự quyết chỉ liệt kê tên.
+    - Không thêm luật lint, test bảo vệ hay công cụ mới ngoài phạm vi task, trừ khi là mục "phải sửa" hoặc điểm bảo mật (a).
+
 **Chỉ hỏi chủ dự án khi:** quyết định mâu thuẫn plan/ADR/spec; liên quan bảo mật hoặc dữ liệu thật; không đảo ngược được; hoặc chưa có luật ở trên. Khi hỏi: nêu phương án, khuyến nghị, hệ quả của mỗi phương án, ngắn gọn.
 
 ## Quy ước chung cho mọi task
