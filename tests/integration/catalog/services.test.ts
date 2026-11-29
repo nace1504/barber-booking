@@ -390,6 +390,72 @@ describe('FR-002 / FR-003 update', () => {
     }
   });
 
+  it('R7-2 the service_audit INSERT fails → INTERNAL_ERROR; price, version, log and updated_at unchanged', async () => {
+    /**
+     * Wraps the runtime client: inside a transaction (`sql.begin`), the statement whose text
+     * starts with "INSERT INTO service_audit" throws instead of running; every other statement
+     * (including `unsafe` locks) goes through. If the audit row were written outside the
+     * transaction of the UPDATE, the UPDATE would already be committed when it fails.
+     */
+    function failingAuditClient(inner: DbClient, failed: string[]): DbClient {
+      const forward = (target: object, prop: string | symbol) => {
+        const value = Reflect.get(target, prop) as unknown;
+        return typeof value === 'function' ? value.bind(target) : value;
+      };
+      const wrapTx = (tx: object) =>
+        new Proxy(tx, {
+          apply(target, thisArg, args: unknown[]) {
+            const strings = args[0];
+            if (Array.isArray(strings) && /^\s*INSERT INTO service_audit\b/.test(strings[0])) {
+              failed.push(strings[0] as string);
+              throw new Error('injected service_audit failure');
+            }
+            return Reflect.apply(target as (...a: unknown[]) => unknown, thisArg, args);
+          },
+          get: forward,
+        });
+      const sql = new Proxy(inner.sql, {
+        get(target, prop) {
+          if (prop !== 'begin') return forward(target, prop);
+          return (...args: unknown[]) => {
+            const fn = args.pop() as (tx: object) => unknown;
+            return target.begin(...(args as []), (tx) => fn(wrapTx(tx)));
+          };
+        },
+      });
+      return { sql, db: inner.db };
+    }
+    // Control: the wrapper lets a creation through until its audit INSERT, which it refuses.
+    const failed: string[] = [];
+    const wrapped = failingAuditClient(runtime, failed);
+    const name = uniqueName('Dịch vụ');
+    const createError = await rejected(
+      createService(owner, { name, durationMin: 30, priceVnd: 1 }, { db: wrapped }),
+    );
+    expect(createError.code).toBe('INTERNAL_ERROR');
+    expect(failed).toHaveLength(1);
+    expect((await listServices(owner, ctx())).some((s) => s.name === name)).toBe(false);
+
+    const f = await insertServiceFixture(other);
+    const before = await serviceSnapshot(other, f.serviceId);
+    const error = await rejected(
+      updateService(owner, edit(f, { priceVnd: 120_000 }), { db: wrapped }),
+    );
+    expect(error.code).toBe('INTERNAL_ERROR');
+    expect(error.status).toBe(500);
+    expect(failed).toHaveLength(2);
+    const after = await serviceSnapshot(other, f.serviceId);
+    expect(after).toEqual(before);
+    expect(after.children).toMatchObject({ service: { priceVnd: 100_000 } });
+    expect(after.versions).toEqual({ 'service.version': 1 });
+    expect(after.auditEntries).toBe(0);
+    // The same edit through the plain client succeeds: the failure came only from the wrapper.
+    expect(await updateService(owner, edit(f, { priceVnd: 120_000 }), ctx())).toEqual({
+      ok: true,
+      newVersion: 2,
+    });
+  });
+
   it('C2 service deleted between lookup and lock → 404, nothing logged', async () => {
     const f = await insertServiceFixture(other);
     testHooks.register(
