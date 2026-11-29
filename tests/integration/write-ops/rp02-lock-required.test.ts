@@ -15,7 +15,8 @@
 // error is reported as "failed early" with the original error as cause (review N3).
 //
 // It must also be the lock statement of the helper itself (withLocationLock / withServiceLock /
-// lockServicesShared), not another locking SELECT on the same row (T015): for the location.version
+// lockServicesShared: exactly one of the constants LOCATION_LOCK_SQL / SERVICE_LOCK_SQL /
+// SERVICES_SHARED_LOCK_SQL that tx.ts runs, R6-4), not another locking SELECT on the same row (T015): for the location.version
 // ops the version row IS the location row, so lockVersionRow alone (withLocationLock forgotten)
 // would also wait on a FOR UPDATE of that row. withLocationLock is still required: it runs the
 // afterResolveBeforeLock hook (barrier of the race tests) and enforces the lock order.
@@ -25,7 +26,10 @@ import { resolveAndAuthorize } from '../../../src/server/auth/resolve';
 import { createWriteOpRegistry } from '../../../src/server/catalog/define-op';
 import type { DbClient } from '../../../src/server/db/client';
 import {
+  LOCATION_LOCK_SQL,
   runWriteTx,
+  SERVICE_LOCK_SQL,
+  SERVICES_SHARED_LOCK_SQL,
   withLocationLock,
   type Tx,
   type WriteContext,
@@ -89,10 +93,13 @@ const WAIT_MS = 2000;
 /** The lock statements of withLocationLock / withServiceLock / lockServicesShared / lockVersionRow. */
 const LOCKING_SELECT_RE = /^\s*SELECT\b[\s\S]*\bFOR\s+(?:NO\s+KEY\s+UPDATE|UPDATE|SHARE)\b/i;
 
-/** The statement of the lock helper itself, per target table (src/server/db/tx.ts). */
-const HELPER_LOCK_RE: Record<LockTarget['table'], RegExp> = {
-  location: /^SELECT id FROM location WHERE id = \$1 FOR UPDATE$/,
-  service: /^SELECT id(?:, active)? FROM service WHERE id = \$1 FOR (?:UPDATE|SHARE)$/,
+/**
+ * The statement of the lock helper itself, per target table: the constants exported by
+ * src/server/db/tx.ts and run verbatim there (R6-4), so this test never copies their SQL.
+ */
+const HELPER_LOCK_SQL: Record<LockTarget['table'], readonly string[]> = {
+  location: [LOCATION_LOCK_SQL],
+  service: [SERVICE_LOCK_SQL, SERVICES_SHARED_LOCK_SQL],
 };
 const LOCK_HELPER: Record<LockTarget['table'], string> = {
   location: 'withLocationLock',
@@ -161,7 +168,7 @@ async function expectCallWaitsForLock(
       );
     }
     const statement = query.replace(/\s+/g, ' ').trim();
-    if (!HELPER_LOCK_RE[target.table].test(statement)) {
+    if (!HELPER_LOCK_SQL[target.table].includes(statement)) {
       throw new Error(
         `RP-2: ${name} waited on another locking statement, not on the lock of ` +
           `${LOCK_HELPER[target.table]} (missing ${LOCK_HELPER[target.table]}?): ${statement}`,

@@ -28,6 +28,20 @@ import {
 } from './config';
 import { findPgError, mapDbError, RETRYABLE_SQLSTATES, type DbErrorContext } from './errors';
 
+// Lock statements of the helpers below, run verbatim through `sql.unsafe` (constant, [id]).
+// Why unsafe: rp02-lock-required (T013, R6-4) must tell the helper's own lock from any other
+// locking SELECT on the same row (lockVersionRow also locks the location row), so it compares
+// the statement waiting in pg_stat_activity with these exported constants instead of a copy.
+// Safe: each is a fixed string with no concatenation; the only value is bound as $1. A unit test
+// (tests/unit/db/unsafe-sql.test.ts) pins that `sql.unsafe` in src/ is called only here, only
+// with these constants.
+/** withLocationLock (step 5). */
+export const LOCATION_LOCK_SQL = 'SELECT id FROM location WHERE id = $1 FOR UPDATE';
+/** withServiceLock. */
+export const SERVICE_LOCK_SQL = 'SELECT id FROM service WHERE id = $1 FOR UPDATE';
+/** lockServicesShared (one statement per id). */
+export const SERVICES_SHARED_LOCK_SQL = 'SELECT id, active FROM service WHERE id = $1 FOR SHARE';
+
 /** Total attempts of a write transaction: the first one plus 2 retries (ADR-0002 Q2). */
 export const MAX_TX_ATTEMPTS = 3;
 /** `statement_timeout` of every write transaction (ADR-0002 Q2), from STATEMENT_TIMEOUT_MS. */
@@ -148,7 +162,7 @@ export async function withLocationLock<T>(
 ): Promise<T> {
   if (tx.state.phase !== 'none') throw lockOrderError(tx, 'the location lock');
   await beforeFirstLock(tx);
-  const rows = await tx.sql`SELECT id FROM location WHERE id = ${locationId} FOR UPDATE`;
+  const rows = await tx.sql.unsafe(LOCATION_LOCK_SQL, [locationId]);
   if (rows.length === 0) throw new AppError('NOT_FOUND');
   tx.state.phase = 'location';
   return fn();
@@ -176,7 +190,7 @@ export async function withServiceLock<T>(
   const id = serviceId.toLowerCase();
   checkServiceOrder(tx, [id]);
   await beforeFirstLock(tx);
-  const rows = await tx.sql`SELECT id FROM service WHERE id = ${id} FOR UPDATE`;
+  const rows = await tx.sql.unsafe(SERVICE_LOCK_SQL, [id]);
   if (rows.length === 0) throw new AppError('NOT_FOUND');
   tx.state.phase = 'service';
   tx.state.lastServiceId = id;
@@ -197,8 +211,9 @@ export async function lockServicesShared(
   if (ids.length > 0) await beforeFirstLock(tx);
   const locked: { id: string; active: boolean }[] = [];
   for (const id of ids) {
-    const [row] = await tx.sql<{ id: string; active: boolean }[]>`
-      SELECT id, active FROM service WHERE id = ${id} FOR SHARE`;
+    const [row] = await tx.sql.unsafe<{ id: string; active: boolean }[]>(SERVICES_SHARED_LOCK_SQL, [
+      id,
+    ]);
     if (!row) throw new AppError('NOT_FOUND');
     locked.push(row);
     tx.state.phase = 'service';
