@@ -7,6 +7,7 @@ import {
   charLength,
   compareVi,
   nameSchema,
+  normalizeFreeText,
   normalizeName,
   normalizeOptionalText,
 } from '../../../src/lib/normalize';
@@ -16,6 +17,10 @@ const NEL = '\u0085';
 const ZWSP = '​';
 const BOM = '﻿';
 const EM_SPACE = ' ';
+// R6-1: line separator (Zl), paragraph separator (Zp), private use (Co).
+const LS = String.fromCharCode(0x2028);
+const PS = String.fromCharCode(0x2029);
+const PUA = String.fromCharCode(0xe000);
 const IDEOGRAPHIC_SPACE = '　';
 
 function accepted(raw: string): string {
@@ -188,5 +193,99 @@ describe('normalizeOptionalText and compareVi', () => {
   it('GA-10 compareVi sorts "Đức" after "Dũng"', () => {
     expect(compareVi('Đức', 'Dũng')).toBeGreaterThan(0);
     expect(['Đức', 'Bình', 'Dũng', 'An'].sort(compareVi)).toEqual(['An', 'Bình', 'Dũng', 'Đức']);
+  });
+});
+
+describe('R6-1 normalizeName rejects line/paragraph separators (Zl U+2028, Zp U+2029)', () => {
+  it('rejects them in the middle; strips them at the ends (White_Space)', () => {
+    for (const ch of [LS, PS]) {
+      expect(normalizeName(`Cơ${ch}sở`), JSON.stringify(ch)).toEqual({
+        ok: false,
+        reason: 'invalid_character',
+      });
+      expect(accepted(`${ch}Cơ sở${ch}`)).toBe('Cơ sở');
+    }
+  });
+});
+
+describe('R6-1 normalizeFreeText (address, description, reasons)', () => {
+  const ADDRESS = 'Số 12 Đường Nguyễn Thị Minh Khai, Phường Bến Nghé, Quận 1';
+  const rejected = { ok: false, reason: 'invalid_character' } as const;
+  // Written as code points: invisible characters do not survive editors and formatters.
+  const ch = (code: number) => String.fromCharCode(code);
+  /** Forbidden and not White_Space: rejected at the start, in the middle and at the end. */
+  const NOT_WHITE_SPACE = {
+    'U+0000': ch(0x0000),
+    'U+202E': ch(0x202e),
+    'U+200B': ch(0x200b),
+    'U+FEFF': ch(0xfeff),
+    'lone high surrogate': ch(0xd83d),
+    'lone low surrogate': ch(0xde00),
+  };
+  /** Forbidden but White_Space: stripped at either end, rejected in the middle. */
+  const WHITE_SPACE = {
+    tab: ch(0x09),
+    LF: ch(0x0a),
+    'CR alone': ch(0x0d),
+    'U+2028': ch(0x2028),
+    'U+2029': ch(0x2029),
+    'U+0085': ch(0x0085),
+  };
+
+  for (const allowNewlines of [false, true]) {
+    const mode = allowNewlines ? 'allowNewlines' : 'single line';
+    const norm = (raw: string) => normalizeFreeText(raw, { allowNewlines });
+
+    it(`[${mode}] NFC, trims White_Space at the ends, keeps Vietnamese diacritics and inner spaces`, () => {
+      expect(norm(`  ${ADDRESS.normalize('NFD')}${NBSP}`)).toEqual({ ok: true, value: ADDRESS });
+      expect(norm('Số  1   Lê Lợi')).toEqual({ ok: true, value: 'Số  1   Lê Lợi' });
+      expect(norm(`Cơ${NBSP}sở`)).toEqual({ ok: true, value: `Cơ${NBSP}sở` });
+    });
+
+    it(`[${mode}] empty or White_Space only → null`, () => {
+      for (const raw of ['', '   ', '\t\n', '\r\n', `${LS} ${NBSP}`]) {
+        expect(norm(raw), JSON.stringify(raw)).toEqual({ ok: true, value: null });
+      }
+    });
+
+    it(`[${mode}] rejects U+0000, U+202E, U+200B, BOM, lone surrogates at start, middle and end`, () => {
+      for (const [label, ch] of Object.entries(NOT_WHITE_SPACE)) {
+        for (const raw of [`${ch}Lê Lợi`, `Lê${ch} Lợi`, `Lê Lợi${ch}`]) {
+          expect(norm(raw), `${label} in ${JSON.stringify(raw)}`).toEqual(rejected);
+        }
+      }
+    });
+
+    it(`[${mode}] strips tab, LF, CR, U+2028, U+2029, U+0085 at the ends; rejects them in the middle`, () => {
+      for (const [label, ch] of Object.entries(WHITE_SPACE)) {
+        expect(norm(`${ch}Lê Lợi${ch}`), label).toEqual({ ok: true, value: 'Lê Lợi' });
+        if (label === 'LF' && allowNewlines) continue;
+        expect(norm(`Lê${ch}Lợi`), label).toEqual(rejected);
+      }
+    });
+
+    it(`[${mode}] accepts a well-formed surrogate pair (emoji) and private use (Co, unlike names)`, () => {
+      expect(norm('Tiệm 😀')).toEqual({ ok: true, value: 'Tiệm 😀' });
+      expect(norm(`A${PUA}B`)).toEqual({ ok: true, value: `A${PUA}B` });
+      expect(normalizeName(`A${PUA}B`)).toEqual(rejected);
+    });
+  }
+
+  it('single line: LF and CRLF in the middle are rejected', () => {
+    expect(normalizeFreeText('Dòng 1\nDòng 2')).toEqual(rejected);
+    expect(normalizeFreeText('Dòng 1\r\nDòng 2')).toEqual(rejected);
+  });
+
+  it('allowNewlines: LF kept, CRLF → LF, lone CR rejected, other Cc still rejected', () => {
+    const norm = (raw: string) => normalizeFreeText(raw, { allowNewlines: true });
+    expect(norm('Dòng 1\nDòng 2')).toEqual({ ok: true, value: 'Dòng 1\nDòng 2' });
+    expect(norm('Dòng 1\r\nDòng 2\r\n\r\nDòng 4\r\n')).toEqual({
+      ok: true,
+      value: 'Dòng 1\nDòng 2\n\nDòng 4',
+    });
+    expect(norm('Dòng 1\rDòng 2')).toEqual(rejected);
+    expect(norm('Dòng 1\r\rDòng 2')).toEqual(rejected);
+    expect(norm('Dòng 1\n\tDòng 2')).toEqual(rejected);
+    expect(norm(`Dòng 1${LS}Dòng 2`)).toEqual(rejected);
   });
 });

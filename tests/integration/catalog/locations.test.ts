@@ -189,6 +189,45 @@ describe('FR-001 create', () => {
     expect(addressError.message).toBe('Địa chỉ dài tối đa 200 ký tự');
   });
 
+  it('R6-1 address with a control, invisible, bidi or separator character → 422 naming the address, nothing written', async () => {
+    const count = await locationCount();
+    const ch = (code: number) => String.fromCharCode(code);
+    const forbidden: [string, string][] = [
+      ['U+0000', ch(0x0000)],
+      ['tab', '\t'],
+      ['LF', '\n'],
+      ['CRLF', '\r\n'],
+      ['U+202E', ch(0x202e)],
+      ['U+200B', ch(0x200b)],
+      ['U+2028', ch(0x2028)],
+      ['U+2029', ch(0x2029)],
+      ['lone surrogate', ch(0xd83d)],
+    ];
+    for (const [label, bad] of forbidden) {
+      const address = `Số 1${bad}Đường Lê Lợi`;
+      const error = await rejected(
+        createLocation(owner, { ...valid(uniqueName('Cơ sở')), address }, ctx()),
+      );
+      expect(error.code, label).toBe('VALIDATION_ERROR');
+      expect(error.status).toBe(422);
+      expect(error.message, label).toBe(LOCATION_MESSAGES.addressInvalidCharacter);
+    }
+    expect(LOCATION_MESSAGES.addressInvalidCharacter).toBe(
+      'Địa chỉ chứa ký tự không hợp lệ (xuống dòng, tab hoặc ký tự ẩn)',
+    );
+    expect(await locationCount()).toBe(count);
+  });
+
+  it('R6-1 Vietnamese address with diacritics and inner spaces is kept; edge white space trimmed', async () => {
+    const address = 'Số 12  Đường Nguyễn Thị Minh Khai, Phường Bến Nghé, Quận 1';
+    const created = await createLocation(
+      owner,
+      { ...valid(uniqueName('Cơ sở')), address: `\t ${address.normalize('NFD')}\r\n` },
+      ctx(),
+    );
+    expect((await getLocation(owner, { locationId: created.id }, ctx())).address).toBe(address);
+  });
+
   it('RP-3 GA-2 a name sent in NFD with edge spaces is stored in NFC, trimmed', async () => {
     const name = uniqueName('Cơ sở Thủ Đức');
     const created = await createLocation(owner, valid(`  ${name.normalize('NFD')} `), ctx());

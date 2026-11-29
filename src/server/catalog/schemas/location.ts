@@ -3,12 +3,7 @@
 // (NFR-002). Names go through nameSchema (T008, the one normalization of names); phones through
 // src/lib/phone.ts (GA-1). Values come out normalized, exactly as they are stored and compared.
 import { z } from 'zod';
-import {
-  charLength,
-  NAME_MAX_LENGTH,
-  nameSchema,
-  normalizeOptionalText,
-} from '../../../lib/normalize';
+import { charLength, NAME_MAX_LENGTH, nameSchema, normalizeFreeText } from '../../../lib/normalize';
 import { isValidVnPhone, normalizePhone } from '../../../lib/phone';
 import { expectedVersionSchema } from '../version';
 
@@ -19,6 +14,7 @@ export const LOCATION_MESSAGES = {
   idRequired: 'Thiếu mã cơ sở',
   addressRequired: 'Địa chỉ không được để trống',
   addressTooLong: `Địa chỉ dài tối đa ${ADDRESS_MAX_LENGTH} ký tự`,
+  addressInvalidCharacter: 'Địa chỉ chứa ký tự không hợp lệ (xuống dòng, tab hoặc ký tự ẩn)',
   phoneRequired: 'Số điện thoại không được để trống',
   phoneInvalid: 'Số điện thoại không hợp lệ',
   activeRequired: 'Trạng thái hoạt động không hợp lệ',
@@ -26,18 +22,25 @@ export const LOCATION_MESSAGES = {
 
 const locationId = z.string({ error: LOCATION_MESSAGES.idRequired });
 
-/** NFC, leading/trailing White_Space stripped (as normalizeOptionalText); required, ≤ 200. */
+/**
+ * Free text (R6-1, normalizeFreeText without line breaks): NFC, leading/trailing White_Space
+ * stripped, no Cc/Cf/Cs/Zl/Zp anywhere; required, ≤ 200 characters.
+ */
 const address = z.string({ error: LOCATION_MESSAGES.addressRequired }).transform((raw, ctx) => {
-  const value = normalizeOptionalText(raw);
-  if (value === null) {
+  const result = normalizeFreeText(raw);
+  if (!result.ok) {
+    ctx.addIssue({ code: 'custom', message: LOCATION_MESSAGES.addressInvalidCharacter });
+    return z.NEVER;
+  }
+  if (result.value === null) {
     ctx.addIssue({ code: 'custom', message: LOCATION_MESSAGES.addressRequired });
     return z.NEVER;
   }
-  if (charLength(value) > ADDRESS_MAX_LENGTH) {
+  if (charLength(result.value) > ADDRESS_MAX_LENGTH) {
     ctx.addIssue({ code: 'custom', message: LOCATION_MESSAGES.addressTooLong });
     return z.NEVER;
   }
-  return value;
+  return result.value;
 });
 
 /** GA-1: spaces, dots, hyphens removed, +84/84 → 0; stored in that normalized form. */
