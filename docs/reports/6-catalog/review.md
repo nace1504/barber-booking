@@ -176,3 +176,32 @@ Không có.
 
 ### Bất đồng
 Không có.
+
+## Đợt 7: sửa sau review đợt 5-6 và T017 (`git diff 9276078..80e66c6`, 2026-11-29)
+Phạm vi: 17 commit (việc 7 "output `next build`" chỉ xác nhận, gộp vào `d3492e3`), gồm R6-4 `f13c899`, R6-1 `490e913`, R6-2 `af4a8c1`, R6-3 `6e92a6c`, R6-G7 `ba4505a`, R5-G1 `8c3b09f`, R5-G3..G7, R6-G2/G4/G5/G8, docs `689afad`, T017 `80e66c6`. Hai reviewer xác nhận: `sql.unsafe` chỉ ở `tx.ts` với hằng cố định, tham số bind `$1`; `normalizeFreeText` và giới hạn thô đúng quyết định, không lách được; T017 đúng giao thức và thứ tự khóa, audit chỉ thêm, người thao tác lấy từ actor (TM-10), quyền D1/G-11 đúng; FR-002 (1)-(7), FR-003 (1), VC-2, VC-12, VC-13 (a)(c)(d) có test thật.
+
+### Phải sửa
+Không có.
+
+### Nên sửa
+| # | Nguồn | Vị trí | Vấn đề | Xử lý |
+| --- | --- | --- | --- | --- |
+| R7-1 | code + security | `tests/unit/db/unsafe-sql.test.ts:34-66` | Test chốt `unsafe` lách được: phần kiểm `tx.ts` đếm cả lời gọi trong comment; che hằng bằng biến cục bộ cùng tên; bỏ comment bằng `//.*$` xóa cả code sau `://` trong chuỗi; `sql['uns'+'afe']`; thiếu `.cts`/`.cjs`. Code hiện tại vẫn an toàn. | Đề xuất: luật ESLint `no-restricted-properties`/`no-restricted-syntax` cấm `unsafe` ngoài `tx.ts` (AST); test chỉ còn kiểm hằng khai báo đúng một lần và rp02 khớp. |
+| R7-2 | code | `tests/integration/catalog/services.test.ts` | Chưa có test chứng minh ghi `service_audit` nằm trong cùng giao dịch với UPDATE (chuyển ra sau COMMIT hay dùng client khác thì test vẫn xanh). | Đề xuất: ca làm INSERT audit ném lỗi (client bọc hoặc móc) → `INTERNAL_ERROR`, giá/version/số mục nhật ký không đổi. |
+| R7-3 | code | `schemas/service.ts:290-333`, `services.ts:113-118` | Sửa mà không gửi `description` thì mô tả bị xóa âm thầm; chưa có test. | Chờ chủ dự án: (a) bắt buộc có khóa `description` khi sửa (cho `null`/`""`), thiếu → 422 (reviewer khuyến nghị); (b) giữ, thêm test chốt và ghi ràng buộc vào T037. |
+
+### Gợi ý
+| # | Nguồn | Vấn đề | Xử lý |
+| --- | --- | --- | --- |
+| R7-G1 | security | Ký tự vô hình không thuộc Cc/Cf vẫn lọt (Hangul filler U+3164/U+115F/U+FFA0, U+034F, U+FE00-FE0F, U+2800, dấu kết hợp chồng); hai tên trông giống nhau qua được UNIQUE. Chỉ owner ghi được. | Chờ chủ dự án: chấp nhận rủi ro hoặc thêm danh sách đen filler. |
+| R7-G2 | security | `description` lưu xuống dòng thật: hiển thị bằng CSS `white-space: pre-line`, không `dangerouslySetInnerHTML`, không thay `\n` bằng `<br>` qua HTML. | Ghi vào T037. |
+| R7-G3 | security | `listServices` không giới hạn số dòng. | Đề xuất `LIMIT` an toàn (ví dụ 1000). |
+| R7-G4 | security | `DATABASE_MIGRATOR_URL` rỗng/khoảng trắng coi như chưa đặt: không có kịch bản biến URL production thành local. | Chấp nhận. |
+| R7-G5 | code | `normalizeOptionalText` không còn ai dùng, lại cho `\n` và Cc; T027/T028 có thể dùng nhầm. | Đề xuất bỏ hoặc `@deprecated`, sửa mô tả T008. |
+| R7-G6 | code | Chưa có ca tạo dịch vụ không có mô tả (mục `create` của nhật ký bỏ trường `Mô tả`). | Đề xuất thêm. |
+| R7-G7 | code | `updateService` bước 6 dùng hai câu thay vì một `SELECT ... FOR UPDATE` như plan; đúng về logic. | Ghi nhận; xem lại nếu đo thấy chậm. |
+| R7-G8 | code | Comment quá dài ở `migrate.mjs:14`, `resolveMigratorUrl`, `rp02-lock-required.test.ts:19`. | Thẩm mỹ. |
+| R7-G9 | code | R6-4 sửa `tx.ts` (khóa/giao dịch) nhưng đợt này chạy liền sang T017. | Theo chỉ thị của chủ dự án ("làm nốt ... rồi T017"); ghi nhận. |
+
+### Bất đồng
+Không có.
