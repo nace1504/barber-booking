@@ -126,6 +126,26 @@ describe('instrumentation register()', () => {
     expect(output).not.toContain('mysql://');
   });
 
+  it('R5-G7 a production build with DB_LOCK_TIMEOUT_MS=abc exits 1 at startup, logging only the variable name', async () => {
+    vi.stubEnv('NEXT_RUNTIME', 'nodejs');
+    vi.stubEnv('NODE_ENV', 'production');
+    vi.stubEnv('DATABASE_URL', FAKE_DATABASE_URL);
+    // Sentinel-like values: neither the bad timeout nor the URL may appear in the log.
+    for (const value of ['abc', 'sentinel-r5-g7-lock-timeout-9d41']) {
+      exitSpy.mockClear();
+      stderr = [];
+      vi.stubEnv('DB_LOCK_TIMEOUT_MS', value);
+      await register();
+      expect(exitSpy, value).toHaveBeenCalledTimes(1);
+      expect(exitSpy, value).toHaveBeenCalledWith(1);
+      const output = stderr.join('');
+      expect(output, value).toContain('"event":"startup.invalid_db_config"');
+      expect(output, value).toContain('DB_LOCK_TIMEOUT_MS');
+      expect(output, value).not.toContain(value);
+      expect(output, value).not.toContain('not-a-secret');
+    }
+  });
+
   it('R4-G3 outside a production build a missing DATABASE_URL keeps the local default', async () => {
     vi.stubEnv('NEXT_RUNTIME', 'nodejs');
     for (const nodeEnv of ['development', 'test']) {
