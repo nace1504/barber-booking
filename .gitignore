@@ -45,3 +45,7 @@ playwright-report/
 # typescript / next generated
 *.tsbuildinfo
 next-env.d.ts
+
+# chế độ đêm (không commit)
+.night/
+.night-stop
