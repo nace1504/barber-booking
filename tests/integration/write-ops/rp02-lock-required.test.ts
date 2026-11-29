@@ -16,9 +16,9 @@
 //
 // It must also be the lock statement of the helper itself (withLocationLock / withServiceLock /
 // lockServicesShared: exactly one of the constants LOCATION_LOCK_SQL / SERVICE_LOCK_SQL /
-// SERVICES_SHARED_LOCK_SQL that tx.ts runs, R6-4), not another locking SELECT on the same row (T015): for the location.version
-// ops the version row IS the location row, so lockVersionRow alone (withLocationLock forgotten)
-// would also wait on a FOR UPDATE of that row. withLocationLock is still required: it runs the
+// SERVICES_SHARED_LOCK_SQL that tx.ts runs, R6-4), not another locking SELECT on the same row
+// (T015): for the location.version ops the version row IS the location row, so lockVersionRow
+// alone (withLocationLock forgotten) would also wait on a FOR UPDATE of that row. withLocationLock is still required: it runs the
 // afterResolveBeforeLock hook (barrier of the race tests) and enforces the lock order.
 import { afterEach, beforeAll, describe, expect, it } from 'vitest';
 import type { Actor } from '../../../src/server/auth/actor';
