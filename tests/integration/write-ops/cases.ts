@@ -98,11 +98,14 @@ export const TEST_OWNER: Actor = {
   locationId: null,
 };
 
-/** An id that never exists (missingInput of every row). */
+/** An id that never exists (used by the missingInput of the rows that have one). */
 export const MISSING_ROW_ID = '9e9e9e9e-9e9e-4e9e-8e9e-9e9e9e9e9e9e';
 
 let seq = 0;
-/** A name unique in the file's database, with Vietnamese diacritics (NFC ≠ NFD). */
+/**
+ * A name unique in the file's database: `label`, a counter and a random suffix. Diacritics (so that
+ * NFC ≠ NFD) come only from the label the caller passes, e.g. 'Cơ sở'.
+ */
 export const uniqueName = (label: string) => `${label} ${++seq} ${randomUUID().slice(0, 8)}`;
 
 /** `updated_at` of a row as an ISO string with microseconds; null when the row is gone. */
@@ -119,7 +122,7 @@ export async function updatedAtOf(
 
 // --- Locations (T015, T016). -------------------------------------------------------------------
 
-/** Stored values of a location fixture (NFC name with diacritics, normalized phone). */
+/** Stored address and phone of a location fixture (NFC, normalized phone); the name comes from uniqueName. */
 export const LOCATION_FIXTURE = { address: 'Số 1 Đường Lê Lợi', phone: '0281234567' } as const;
 
 /** No-break space (U+00A0): White_Space, stripped at either end by normalizeName. */

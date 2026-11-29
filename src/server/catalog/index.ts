@@ -1,7 +1,8 @@
 // Public surface of the catalog service layer (plan F1 "Giao diện"). Server Actions import from
-// here only. Every exported function is either a write op declared through defineWriteOp or listed
-// in READ_OPS (checked by tests/integration/write-ops/vc14-registry.test.ts, T013b). Functional
-// tasks (T015-T032) add their functions below.
+// here only. Functions are defined in their area module (locations.ts, ...) and re-exported below
+// by the functional task that adds them (T015-T032). Every exported function is either a write op
+// declared through defineWriteOp or named in READ_OPS; the other exports are the READ_OPS and
+// CREATE_OPS lists and types (checked by tests/integration/write-ops/vc14-registry.test.ts).
 
 export {
   createLocation,

@@ -29,8 +29,12 @@ export const LOCATION_MESSAGES = {
 } as const;
 
 // R6-2: raw limits (UTF-16 units, before any transform), see RAW_MAX_LENGTH.
+// Missing → "Thiếu mã cơ sở"; present but not a string → "Mã cơ sở không hợp lệ" (R6-G8).
 const locationId = z
-  .string({ error: LOCATION_MESSAGES.idRequired })
+  .string({
+    error: (issue) =>
+      issue.input === undefined ? LOCATION_MESSAGES.idRequired : LOCATION_MESSAGES.idInvalid,
+  })
   .max(RAW_MAX_LENGTH.id, { error: LOCATION_MESSAGES.idInvalid });
 
 /**

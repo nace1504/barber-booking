@@ -112,4 +112,15 @@ describe('R6-2 raw length limits', () => {
     // The proof is the `too_big` code (transform never ran); the time bound only keeps it fast.
     expect(performance.now() - started).toBeLessThan(1000);
   });
+
+  it('R6-G8 locationId: missing → "Thiếu mã cơ sở"; wrong type → "Mã cơ sở không hợp lệ"', () => {
+    const input = { ...base, expectedVersion: 1 };
+    expect(firstIssue(updateLocationSchema.safeParse(input))?.message).toBe('Thiếu mã cơ sở');
+    for (const locationId of [42, null, true, [], {}]) {
+      expect(
+        firstIssue(updateLocationSchema.safeParse({ ...input, locationId }))?.message,
+        JSON.stringify(locationId),
+      ).toBe('Mã cơ sở không hợp lệ');
+    }
+  });
 });
