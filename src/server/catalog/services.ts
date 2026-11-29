@@ -149,9 +149,9 @@ export const updateService = defineWriteOp(
 /**
  * R7-G3 (owner decision): at most this many rows are read by listServices. Beyond it the list is
  * cut, without an error: the rows kept are the first ones by (name_key, id), then sorted as usual.
- * R8-G3: when exactly this many rows come back, `catalog.list_services_truncated` is logged as a
- * warning with the limit only (no name or other value, C1). Exactly 500 services also log it: the
- * query does not read a 501st row to tell the two apart.
+ * R8-G3: when the list is really cut (the query reads one row more than the limit and gets it),
+ * `catalog.list_services_truncated` is logged as a warning with the limit only (no name or other
+ * value, C1). Exactly LIST_SERVICES_LIMIT services are not cut, so they log nothing.
  */
 export const LIST_SERVICES_LIMIT = 500;
 
@@ -171,10 +171,13 @@ export async function listServices(
     const rows = await db.sql<ServiceRow[]>`
       SELECT id, name, description, duration_min, price_vnd, active, version FROM service
       ORDER BY name_key, id
-      LIMIT ${LIST_SERVICES_LIMIT}`;
-    if (rows.length === LIST_SERVICES_LIMIT) {
+      LIMIT ${LIST_SERVICES_LIMIT + 1}`;
+    if (rows.length > LIST_SERVICES_LIMIT) {
       log.warn('catalog.list_services_truncated', { limit: LIST_SERVICES_LIMIT });
     }
-    return rows.map(toView).sort((a, b) => compareVi(a.name, b.name));
+    return rows
+      .slice(0, LIST_SERVICES_LIMIT)
+      .map(toView)
+      .sort((a, b) => compareVi(a.name, b.name));
   });
 }

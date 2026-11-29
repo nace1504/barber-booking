@@ -1,6 +1,7 @@
 // R7-G3 (owner decision: 500): listServices reads at most LIST_SERVICES_LIMIT rows. Own file so
 // that its 501 services do not push the services of other tests out of the list.
-// R8-G3: a full page (exactly LIST_SERVICES_LIMIT rows) logs one warning with the limit only.
+// R8-G3: a cut list (more than LIST_SERVICES_LIMIT services) logs one warning with the limit only;
+// exactly LIST_SERVICES_LIMIT services are not cut and log nothing.
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { compareVi } from '../../../src/lib/normalize';
 import { listServices } from '../../../src/server/catalog/index';
@@ -79,9 +80,11 @@ describe('R7-G3 listServices limit', () => {
     expect(logLines.filter((line) => line.includes('Dịch vụ'))).toEqual([]);
   });
 
-  it('R8-G3 499 services → no warning', async () => {
-    await insertServices(499);
-    expect(await listServices(TEST_OWNER, { db: runtime })).toHaveLength(499);
+  it('R8-G3 500 services → 500 returned, no warning', async () => {
+    await insertServices(500);
+    const listed = await listServices(TEST_OWNER, { db: runtime });
+    expect(listed).toHaveLength(500);
+    expect(listed.map((s) => s.name)).toContain('Dịch vụ 0500');
     expect(truncatedEvents()).toEqual([]);
   });
 });
