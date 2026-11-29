@@ -11,13 +11,8 @@ export {
   setLocationActive,
   updateLocation,
 } from './locations';
-export type {
-  CreateResult,
-  DeleteResult,
-  LocationView,
-  ReadContext,
-  WriteResult,
-} from './locations';
+export type { LocationView } from './locations';
+export type { CreateResult, DeleteResult, ReadContext, WriteResult } from './types';
 export type {
   CreateLocationInput,
   DeleteLocationInput,

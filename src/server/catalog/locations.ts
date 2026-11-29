@@ -27,6 +27,7 @@ import {
   type UpdateLocationInput,
 } from './schemas/location';
 import { expectedVersionOf, parseInput } from './schemas/parse';
+import type { CreateResult, DeleteResult, ReadContext, WriteResult } from './types';
 import { parseExpectedVersion } from './version';
 
 /** A location as the admin screens see it (with both version units, QĐ-G2-1). */
@@ -41,14 +42,6 @@ export type LocationView = {
   /** `location.schedule_version`: opening hours and closures. */
   scheduleVersion: number;
 };
-
-export type CreateResult = { ok: true; id: string; newVersion: number };
-export type WriteResult = { ok: true; newVersion: number };
-/** A deletion leaves no row, hence no version to return. */
-export type DeleteResult = { ok: true };
-
-/** Context of an admin read: only the database client (default: the shared runtime client). */
-export type ReadContext = Pick<WriteContext, 'db'>;
 
 type LocationRow = {
   id: string;
