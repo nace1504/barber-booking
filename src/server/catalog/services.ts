@@ -13,6 +13,7 @@ import { bumpVersion, lockVersionRow } from '../db/version';
 import { AppError } from '../errors';
 import { log } from '../log';
 import {
+  activeChange,
   deletedServiceChanges,
   insertServiceAudit,
   serviceChanges,
@@ -163,7 +164,7 @@ export const updateService = defineWriteOp(
  * FR-006 (3)(4) (data side; eligibility is T030, the customer side T031): deactivates or
  * reactivates a service. Owner only; service.version. Only `active` changes: the assignments to
  * barbers are kept, so they apply again after reactivation. Logs a 'deactivate' or 'reactivate'
- * entry (no field: the action says it). Requesting the current state is a no-op, no entry (VC-13).
+ * entry with the change of `active` (before, after). Requesting the current state is a no-op, no entry (VC-13).
  */
 export const setServiceActive = defineWriteOp(
   {
@@ -200,7 +201,7 @@ export const setServiceActive = defineWriteOp(
           serviceId: target.id,
           serviceName: row!.name,
           action: data.active ? 'reactivate' : 'deactivate',
-          changes: [],
+          changes: activeChange(row!.active, data.active),
         });
         return { ok: true as const, newVersion };
       });

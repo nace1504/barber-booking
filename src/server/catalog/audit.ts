@@ -52,8 +52,8 @@ export function serviceChanges(
 /**
  * Entry of a deletion (FR-003 (2), T018): the last stored value of every field that has one
  * (before = value, after = null), the mirror of a creation, so the log keeps what was deleted.
- * Deactivation and reactivation log no field: their action ('deactivate' / 'reactivate', stable
- * keys of service_audit_action_check) already says that `active` went true → false or back.
+ * Deactivation and reactivation log the one field that changes: `active`, before and after
+ * (activeChange below, FR-003 "trường thay đổi, giá trị trước và sau").
  */
 export function deletedServiceChanges(stored: ServiceFields): ServiceAuditChange[] {
   return serviceChanges(null, stored).map((change) => ({
@@ -61,6 +61,11 @@ export function deletedServiceChanges(stored: ServiceFields): ServiceAuditChange
     before: change.after,
     after: null,
   }));
+}
+
+/** Entry of a deactivation (true → false) or reactivation (false → true), FR-003, T018. */
+export function activeChange(before: boolean, after: boolean): ServiceAuditChange[] {
+  return [{ field: 'active', before, after }];
 }
 
 /** Appends one entry to service_audit inside the write transaction `tx`. */

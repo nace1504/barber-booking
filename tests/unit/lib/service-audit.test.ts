@@ -9,13 +9,15 @@ describe('service audit field labels', () => {
       description: 'Mô tả',
       duration_min: 'Thời lượng',
       price_vnd: 'Giá',
+      active: 'Trạng thái',
     });
     expect(serviceAuditFieldLabel('price_vnd')).toBe('Giá');
     expect(serviceAuditFieldLabel('duration_min')).toBe('Thời lượng');
+    expect(serviceAuditFieldLabel('active')).toBe('Trạng thái');
   });
 
   it('an unknown key is shown as is, inherited object keys are not labels', () => {
-    expect(serviceAuditFieldLabel('active')).toBe('active');
+    expect(serviceAuditFieldLabel('is_active')).toBe('is_active');
     expect(serviceAuditFieldLabel('toString')).toBe('toString');
     expect(serviceAuditFieldLabel('__proto__')).toBe('__proto__');
   });

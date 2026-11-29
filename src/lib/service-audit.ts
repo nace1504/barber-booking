@@ -1,5 +1,5 @@
 // Stable keys of service_audit.changes[].field (FR-003, D12; owner decision after review 7): the
-// column names of the service table (migration 0001), never a display label, so that renaming a
+// column names of the service table (migration 0001; `active` for deactivate / reactivate), never a display label, so that renaming a
 // label never changes stored history. The log screen (T037) shows them through the labels below.
 // Shared by the server (writing) and the admin UI (display): no server-only import here.
 
@@ -9,6 +9,7 @@ export const SERVICE_AUDIT_FIELD_LABELS = {
   description: 'Mô tả',
   duration_min: 'Thời lượng',
   price_vnd: 'Giá',
+  active: 'Trạng thái',
 } as const;
 
 export type ServiceAuditField = keyof typeof SERVICE_AUDIT_FIELD_LABELS;

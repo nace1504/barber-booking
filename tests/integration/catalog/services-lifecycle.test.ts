@@ -132,8 +132,8 @@ describe('FR-006 deactivate and reactivate a service', () => {
 
     const log = await listServiceAudit(owner, { serviceId: f.serviceId }, ctx());
     expect(log.map((e) => [e.action, e.serviceName, e.changes, e.actorName])).toEqual([
-      ['reactivate', f.name, [], owner.displayName],
-      ['deactivate', f.name, [], owner.displayName],
+      ['reactivate', f.name, [{ field: 'active', before: false, after: true }], owner.displayName],
+      ['deactivate', f.name, [{ field: 'active', before: true, after: false }], owner.displayName],
     ]);
   });
 
