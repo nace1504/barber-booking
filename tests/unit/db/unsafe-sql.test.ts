@@ -178,6 +178,29 @@ describe('R7-1 ESLint refuses sql.unsafe outside the allowed calls', { timeout: 
     }
   });
 
+  it('R9-G4 src/ cannot import from tests/ (import, import type, re-export); other paths can', async () => {
+    const importReports = async (code: string) => {
+      const [result] = await eslint.lintText(code, {
+        filePath: path.join(root, `${OTHER_FILE}.ts`),
+      });
+      return result!.messages.filter((m) => m.ruleId === 'no-restricted-imports').length;
+    };
+    for (const code of [
+      "import { TEST_OWNER } from '../../../tests/integration/write-ops/cases';",
+      "import type { Case } from '../../tests/x';",
+      "export { x } from '../../tests/x';",
+    ]) {
+      expect(await importReports(code), code).toBe(1);
+    }
+    for (const code of [
+      "import { log } from '../log';",
+      "import { a } from './latest/contests';",
+      "import { b } from '@scope/tests-utils';",
+    ]) {
+      expect(await importReports(code), code).toBe(0);
+    }
+  });
+
   it('R8-G1 tests/ and the root config files are out of scope', async () => {
     for (const file of ['tests/__unsafe_probe__.ts', 'tests/unit/__unsafe_probe__.jsx']) {
       expect(await rawSqlReports(file, 'await s.unsafe(a); await s.file(b);'), file).toBe(0);

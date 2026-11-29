@@ -173,6 +173,26 @@ export default defineConfig(
       ],
     },
   },
+  // R9-G4: tests/ is out of the raw SQL scope, so application code must not import from it
+  // (`import`, `import type` and `export … from`; a dynamic `import()` or `require` is not seen).
+  {
+    files: ['src/**'],
+    rules: {
+      'no-restricted-imports': [
+        'error',
+        {
+          patterns: [
+            {
+              regex: String.raw`(^|[\\/])tests([\\/]|$)`,
+              message:
+                'src/ must not import from tests/ (R9-G4): tests/ is not checked by the raw SQL ' +
+                'rules. Move shared code into src/.',
+            },
+          ],
+        },
+      ],
+    },
+  },
   {
     files: [TX_FILE],
     rules: {
