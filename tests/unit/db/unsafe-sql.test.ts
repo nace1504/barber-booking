@@ -4,6 +4,7 @@
 // migration file. This file checks that the rule reports what it must (samples linted through the
 // ESLint API, comments never count), and the two things the rule cannot see: each lock constant
 // is declared exactly once in tx.ts (no shadowing local), with the statement rp02 compares against.
+// R8-1: `sql.file` (raw SQL read from a file) is refused by the same rule, with no exception.
 import { readFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -16,20 +17,29 @@ const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../.
 const TX_FILE = 'src/server/db/tx.ts';
 const LOCK_CONSTANTS = ['LOCATION_LOCK_SQL', 'SERVICE_LOCK_SQL', 'SERVICES_SHARED_LOCK_SQL'];
 const UNSAFE_MESSAGE_START = 'sql.unsafe is allowed only in';
+const FILE_MESSAGE_START = 'sql.file (raw SQL read from a file by postgres.js) is forbidden';
 
 const eslint = new ESLint({ cwd: root });
 
-/** Messages of the `unsafe` rule for `code` linted as `file` (fatal parse errors fail the test). */
-async function unsafeReports(file: string, code: string): Promise<number> {
+/** Messages of the `unsafe` or `file` rule for `code` linted as `file` (parse errors fail). */
+async function rawSqlReports(
+  file: string,
+  code: string,
+  start: string[] = [UNSAFE_MESSAGE_START, FILE_MESSAGE_START],
+): Promise<number> {
   const [result] = await eslint.lintText(code, { filePath: path.join(root, file) });
   const fatal = result!.messages.filter((m) => m.fatal);
   if (fatal.length > 0) throw new Error(`${file}: ${fatal[0]!.message}`);
   // A file no config block matches is skipped with a warning: that would make a 0 meaningless.
   expect(result!.messages.filter((m) => m.ruleId === null).map((m) => m.message)).toEqual([]);
   return result!.messages.filter(
-    (m) => m.ruleId === 'no-restricted-syntax' && m.message.startsWith(UNSAFE_MESSAGE_START),
+    (m) => m.ruleId === 'no-restricted-syntax' && start.some((p) => m.message.startsWith(p)),
   ).length;
 }
+
+const unsafeReports = (file: string, code: string) =>
+  rawSqlReports(file, code, [UNSAFE_MESSAGE_START]);
+const fileReports = (file: string, code: string) => rawSqlReports(file, code, [FILE_MESSAGE_START]);
 
 const OTHER_FILE = 'src/server/catalog/__unsafe_probe__';
 
@@ -111,6 +121,57 @@ describe('R7-1 ESLint refuses sql.unsafe outside the allowed calls', { timeout: 
     expect(await unsafeReports('tests/__unsafe_probe__.ts', 'await s.unsafe(text);')).toBe(0);
   });
 });
+
+describe(
+  'R8-1 ESLint refuses sql.file (raw SQL from a file) everywhere in scope',
+  {
+    timeout: 60_000,
+  },
+  () => {
+    it('R8-1 .file, ?.file, ["file"], [`file`], destructuring, Reflect.get → reported', async () => {
+      for (const code of [
+        'await sql.file(path);',
+        'await sql?.file(path);',
+        "await sql['file'](path);",
+        'await sql[`file`](path);',
+        'await tx.sql.file(path, [id]);',
+        'const run = sql.file;',
+        'const { file } = sql;',
+        'const { file: run } = sql;',
+        "const { 'file': run } = sql;",
+        'const { [`file`]: run } = sql;',
+        "const run = Reflect.get(sql, 'file');",
+      ]) {
+        expect(await fileReports(`${OTHER_FILE}.ts`, code), code).toBe(1);
+      }
+    });
+
+    it('R8-1 no exception in tx.ts or migrate.mjs; tests/ stay out of scope', async () => {
+      expect(await fileReports(TX_FILE, 'await tx.sql.file(LOCATION_LOCK_SQL);')).toBe(1);
+      expect(await fileReports('scripts/migrate.mjs', 'await tx.file(next.upPath);')).toBe(1);
+      expect(await fileReports('tests/__unsafe_probe__.ts', 'await s.file(path);')).toBe(0);
+    });
+
+    it('R8-1 the word "file" elsewhere is not reported (names, object keys, strings, comments)', async () => {
+      expect(
+        await fileReports(
+          `${OTHER_FILE}.tsx`,
+          [
+            '// sql.file(path) is forbidden',
+            "const file = 'a.sql';",
+            'const o = { file: 1, [`file`]: 2 };',
+            'const files = input.files;',
+            "const picked = form.get('file');",
+            'const kind = `file`;',
+            'const run = sql[file];',
+            'export const field = <input type="file" name="file" />;',
+            'export { file, o, files, picked, kind, run };',
+          ].join('\n'),
+        ),
+      ).toBe(0);
+    });
+  },
+);
 
 /** Names declared anywhere in a source file (variables, parameters, bindings, imports, ...). */
 function declaredNames(source: string): { name: string; topLevelExportConst: boolean }[] {

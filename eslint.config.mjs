@@ -36,6 +36,7 @@ const noDangerousHtml = [
 // Known limits: a computed key built at run time (`sql['uns' + 'afe']`, `sql[key]`) cannot be
 // seen statically, and an inline `eslint-disable` comment switches the rule off; both are left to
 // code review. Shadowing a lock constant in tx.ts is pinned by tests/unit/db/unsafe-sql.test.ts.
+// The same limits apply to `file` (R8-1, below).
 const TX_FILE = 'src/server/db/tx.ts';
 const MIGRATE_FILE = 'scripts/migrate.mjs';
 const LOCK_SQL_CONSTANTS = /^(LOCATION_LOCK_SQL|SERVICE_LOCK_SQL|SERVICES_SHARED_LOCK_SQL)$/;
@@ -59,6 +60,28 @@ const unsafeOtherForms = [
   "TemplateLiteral[expressions.length=0][quasis.0.value.cooked='unsafe']",
   "ObjectPattern > Property[computed=false][key.name='unsafe']",
 ].map((selector) => ({ selector, message: UNSAFE_MESSAGE }));
+
+// R8-1: `file` of postgres.js runs the SQL text of a file, so it is refused like `unsafe`, with no
+// exception. The rule cannot tell a postgres client from another object, so `x.file` and
+// `const { file } = x` are refused for every object in scope (no such use in src/ or scripts/).
+// Unlike "unsafe", the plain string "file" stays allowed (`<input type="file">`,
+// `form.get('file')`): only a computed key, a destructuring key or a Reflect argument equal to
+// "file" is refused.
+const FILE_MESSAGE =
+  'sql.file (raw SQL read from a file by postgres.js) is forbidden (R8-1). ' +
+  'Use tagged templates instead.';
+/** A string literal or a template literal without expressions, equal to "file". */
+const FILE_TEXT = [
+  "Literal[value='file']",
+  "TemplateLiteral[expressions.length=0][quasis.0.value.cooked='file']",
+];
+const fileForms = [
+  "MemberExpression[computed=false][property.name='file']",
+  ...FILE_TEXT.map((text) => `MemberExpression[computed=true] > ${text}.property`),
+  "ObjectPattern > Property[computed=false][key.name='file']",
+  ...FILE_TEXT.map((text) => `ObjectPattern > Property > ${text}.key`),
+  ...FILE_TEXT.map((text) => `CallExpression[callee.object.name='Reflect'] > ${text}`),
+].map((selector) => ({ selector, message: FILE_MESSAGE }));
 
 const txAllowedCall =
   `CallExpression[arguments.0.type='Identifier']` +
@@ -99,7 +122,13 @@ export default defineConfig(
   {
     files: [`src/${ALL_SOURCES}`, `scripts/${ALL_SOURCES}`],
     rules: {
-      'no-restricted-syntax': ['error', ...noDangerousHtml, unsafeMember(), ...unsafeOtherForms],
+      'no-restricted-syntax': [
+        'error',
+        ...noDangerousHtml,
+        unsafeMember(),
+        ...unsafeOtherForms,
+        ...fileForms,
+      ],
     },
   },
   {
@@ -110,6 +139,7 @@ export default defineConfig(
         ...noDangerousHtml,
         unsafeMember(txAllowedCall),
         ...unsafeOtherForms,
+        ...fileForms,
       ],
     },
   },
@@ -121,6 +151,7 @@ export default defineConfig(
         ...noDangerousHtml,
         unsafeMember(migrateAllowedCall),
         ...unsafeOtherForms,
+        ...fileForms,
       ],
     },
   },
