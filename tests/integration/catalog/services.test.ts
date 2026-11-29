@@ -144,6 +144,26 @@ describe('FR-002 create', () => {
     });
   });
 
+  it('R7-G6 create without a description (missing, null, "") → the "create" entry has no description field', async () => {
+    for (const description of [undefined, null, '', '  ']) {
+      const name = uniqueName('Cắt tóc');
+      const input = { name, durationMin: 30, priceVnd: 100_000 };
+      const created = await createService(
+        owner,
+        description === undefined ? input : { ...input, description },
+        ctx(),
+      );
+      const entries = await auditOf(created.id);
+      expect(entries, JSON.stringify(description)).toHaveLength(1);
+      expect(entries[0]!.changes).toEqual([
+        { field: 'name', before: null, after: name },
+        { field: 'duration_min', before: null, after: 30 },
+        { field: 'price_vnd', before: null, after: 100_000 },
+      ]);
+      expect(entries[0]!.changes.map((c) => c.field)).not.toContain('description');
+    }
+  });
+
   it('FR-002 (2) duplicate "cắt tóc nam" (case, NFD, edge spaces) rejected; count and log unchanged', async () => {
     const name = uniqueName('Cắt tóc nam');
     await createService(owner, { name, durationMin: 30, priceVnd: 100_000 }, ctx());
