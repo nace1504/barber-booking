@@ -123,6 +123,7 @@ export async function migrateUp(sql, { dir = DEFAULT_MIGRATIONS_DIR } = {}) {
       if (missing) throw new Error(`Applied migration ${missing} is missing on disk`);
       const next = migrations.find((m) => !applied.includes(m.version));
       if (!next) return null;
+      // Migration files are SQL run verbatim; the only unsafe call ESLint allows here (R7-1).
       await tx.unsafe(readFileSync(next.upPath, 'utf8'));
       await tx`INSERT INTO schema_migrations (version, name) VALUES (${next.version}, ${next.name})`;
       return next.version;

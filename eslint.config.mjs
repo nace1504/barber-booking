@@ -14,9 +14,10 @@ const nodeGlobals = {
   clearInterval: 'readonly',
 };
 
+const ALL_SOURCES = '**/*.{js,mjs,cjs,ts,mts,cts,tsx}';
+
 // TM-08: raw HTML injection is forbidden everywhere, via JSX or props objects.
 const noDangerousHtml = [
-  'error',
   {
     selector: "JSXAttribute[name.name='dangerouslySetInnerHTML']",
     message: 'dangerouslySetInnerHTML is forbidden (TM-08). Render text through React instead.',
@@ -26,6 +27,45 @@ const noDangerousHtml = [
     message: 'dangerouslySetInnerHTML is forbidden (TM-08). Render text through React instead.',
   },
 ];
+
+// R7-1: `unsafe` (raw SQL text of postgres.js) is checked on the syntax tree, in src/ and
+// scripts/ (every extension above). Comments are not part of the tree, so they never count.
+// Exceptions: src/server/db/tx.ts may call it with one of the lock statement constants as first
+// argument (R6-4, rp02 compares against them); scripts/migrate.mjs may call it with the text of a
+// migration file read by readFileSync (migrations are SQL files, run verbatim by design).
+// Known limits: a computed key built at run time (`sql['uns' + 'afe']`, `sql[key]`) cannot be
+// seen statically, and an inline `eslint-disable` comment switches the rule off; both are left to
+// code review. Shadowing a lock constant in tx.ts is pinned by tests/unit/db/unsafe-sql.test.ts.
+const TX_FILE = 'src/server/db/tx.ts';
+const MIGRATE_FILE = 'scripts/migrate.mjs';
+const LOCK_SQL_CONSTANTS = /^(LOCATION_LOCK_SQL|SERVICE_LOCK_SQL|SERVICES_SHARED_LOCK_SQL)$/;
+const UNSAFE_MESSAGE =
+  'sql.unsafe is allowed only in src/server/db/tx.ts with a lock statement constant, or in ' +
+  'scripts/migrate.mjs with a migration file (R6-4, R7-1). Use tagged templates instead.';
+
+/** `x.unsafe` (also `x?.unsafe`), except where `allowedCall` says the call is allowed. */
+function unsafeMember(allowedCall) {
+  const member = "MemberExpression[computed=false][property.name='unsafe']";
+  return {
+    selector: allowedCall ? `${member}:not(${allowedCall} > MemberExpression.callee)` : member,
+    message: UNSAFE_MESSAGE,
+  };
+}
+
+/** Every other way to name the property: `x['unsafe']`, `x[\`unsafe\`]`, `Reflect.get(x,
+ * 'unsafe')`, `const { unsafe } = x`. Any string "unsafe" is refused, wherever it appears. */
+const unsafeOtherForms = [
+  "Literal[value='unsafe']",
+  "TemplateLiteral[expressions.length=0][quasis.0.value.cooked='unsafe']",
+  "ObjectPattern > Property[computed=false][key.name='unsafe']",
+].map((selector) => ({ selector, message: UNSAFE_MESSAGE }));
+
+const txAllowedCall =
+  `CallExpression[arguments.0.type='Identifier']` +
+  `[arguments.0.name=${LOCK_SQL_CONSTANTS.toString()}]`;
+const migrateAllowedCall =
+  "CallExpression[arguments.length=1][arguments.0.type='CallExpression']" +
+  "[arguments.0.callee.type='Identifier'][arguments.0.callee.name='readFileSync']";
 
 export default defineConfig(
   {
@@ -44,7 +84,7 @@ export default defineConfig(
   js.configs.recommended,
   tseslint.configs.recommended,
   {
-    files: ['**/*.{js,mjs,cjs,ts,mts,tsx}'],
+    files: [ALL_SOURCES],
     languageOptions: {
       ecmaVersion: 'latest',
       sourceType: 'module',
@@ -52,7 +92,36 @@ export default defineConfig(
       globals: nodeGlobals,
     },
     rules: {
-      'no-restricted-syntax': noDangerousHtml,
+      'no-restricted-syntax': ['error', ...noDangerousHtml],
+    },
+  },
+  // Later blocks replace the options of no-restricted-syntax, so each repeats noDangerousHtml.
+  {
+    files: [`src/${ALL_SOURCES}`, `scripts/${ALL_SOURCES}`],
+    rules: {
+      'no-restricted-syntax': ['error', ...noDangerousHtml, unsafeMember(), ...unsafeOtherForms],
+    },
+  },
+  {
+    files: [TX_FILE],
+    rules: {
+      'no-restricted-syntax': [
+        'error',
+        ...noDangerousHtml,
+        unsafeMember(txAllowedCall),
+        ...unsafeOtherForms,
+      ],
+    },
+  },
+  {
+    files: [MIGRATE_FILE],
+    rules: {
+      'no-restricted-syntax': [
+        'error',
+        ...noDangerousHtml,
+        unsafeMember(migrateAllowedCall),
+        ...unsafeOtherForms,
+      ],
     },
   },
 );

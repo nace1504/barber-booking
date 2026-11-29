@@ -32,9 +32,10 @@ import { findPgError, mapDbError, RETRYABLE_SQLSTATES, type DbErrorContext } fro
 // Why unsafe: rp02-lock-required (T013, R6-4) must tell the helper's own lock from any other
 // locking SELECT on the same row (lockVersionRow also locks the location row), so it compares
 // the statement waiting in pg_stat_activity with these exported constants instead of a copy.
-// Safe: each is a fixed string with no concatenation; the only value is bound as $1. A unit test
-// (tests/unit/db/unsafe-sql.test.ts) pins that `sql.unsafe` in src/ is called only here, only
-// with these constants.
+// Safe: each is a fixed string with no concatenation; the only value is bound as $1. ESLint
+// (eslint.config.mjs, R7-1) refuses `unsafe` in src/ and scripts/ except here with one of these
+// constants as first argument; tests/unit/db/unsafe-sql.test.ts pins that rule and that each
+// constant is declared exactly once.
 /** withLocationLock (step 5). */
 export const LOCATION_LOCK_SQL = 'SELECT id FROM location WHERE id = $1 FOR UPDATE';
 /** withServiceLock. */
