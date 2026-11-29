@@ -1,7 +1,7 @@
 // R6-4, R7-1: `sql.unsafe` is checked by ESLint on the syntax tree (eslint.config.mjs,
-// no-restricted-syntax): refused in the whole repo but tests/ and root config files (R8-G1),
-// except in src/server/db/tx.ts with one of the lock statement constants as first argument, and
-// in scripts/migrate.mjs with the text of a migration file. This file checks that the rule
+// no-restricted-syntax): refused in the whole repo but tests/ and the named root config files
+// (R8-G1, R9-1), except in src/server/db/tx.ts with one of the lock statement constants as first
+// argument, and in scripts/migrate.mjs with the text of a migration file. This file checks that the rule
 // reports what it must (samples linted through the ESLint API, comments never count), and the
 // two things the rule cannot see: each lock constant is declared exactly once in tx.ts (no
 // shadowing local), with the statement rp02 compares against.
@@ -70,6 +70,8 @@ describe('R7-1 ESLint refuses sql.unsafe outside the allowed calls', { timeout: 
         `__unsafe_probe__.${ext}`,
         `migrations/__unsafe_probe__.${ext}`,
         `src/__unsafe_probe__.config.${ext}`,
+        // R9-1: only the named root config files are out of scope, not every `*.config.*`.
+        `__unsafe_probe__.config.${ext}`,
       ]) {
         expect(await rawSqlReports(file, 'sql.unsafe(a); sql.file(b);'), file).toBe(2);
       }

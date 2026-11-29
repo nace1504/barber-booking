@@ -18,9 +18,11 @@ const ALL_SOURCES = '**/*.{js,mjs,cjs,jsx,ts,mts,cts,tsx}';
 
 // R8-G1: the raw SQL rules (R7-1, R8-1) and R8-2 apply to every source file of the repository
 // except tests/ (they build databases and roles with raw SQL) and the configuration files at the
-// repository root (`*.config.*`, which includes eslint.config.mjs: its selectors spell the
-// refused names). A `*.config.*` file below the root (for example in src/) stays in scope.
-const RAW_SQL_SCOPE_IGNORES = ['tests/**', '*.config.*'];
+// repository root. R9-1: those are named one by one (the JS/TS config files of the root today:
+// eslint.config.mjs, whose selectors spell the refused names, next.config.ts, vitest.config.ts),
+// so a new root file such as `db.config.ts` stays in scope. Add a new tool config here on purpose.
+const ROOT_CONFIG_FILES = ['eslint.config.mjs', 'next.config.ts', 'vitest.config.ts'];
+const RAW_SQL_SCOPE_IGNORES = ['tests/**', ...ROOT_CONFIG_FILES];
 
 // TM-08: raw HTML injection is forbidden everywhere, via JSX or props objects.
 const noDangerousHtml = [
