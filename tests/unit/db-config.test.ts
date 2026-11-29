@@ -342,6 +342,25 @@ describe('db config', () => {
     expect(bad.status).toBe(2);
   });
 
+  it('R5-G5 the migrate CLI rejects --node-env without --local as a usage error (exit 2)', () => {
+    type Env = Record<string, string | undefined>;
+    const base: Env = Object.fromEntries(
+      Object.entries(process.env).filter(
+        ([k]) => k !== 'NODE_ENV' && k !== 'DATABASE_MIGRATOR_URL',
+      ),
+    );
+    for (const flags of [[NODE_DEV], ['--node-env=test'], ['--all', NODE_DEV]]) {
+      const run = spawnSync(process.execPath, [MIGRATE_CLI, 'status', ...flags], {
+        env: base as unknown as NodeJS.ProcessEnv,
+        encoding: 'utf8',
+        timeout: 20_000,
+      });
+      expect(run.status, flags.join(' ')).toBe(2);
+      expect(run.stderr).toContain('Usage: node scripts/migrate.mjs');
+      expect(run.stdout).toBe('');
+    }
+  });
+
   it('R4-G1 npm db:migrate scripts pass --local with --node-env=development', () => {
     const pkg = JSON.parse(readFileSync(path.join(ROOT, 'package.json'), 'utf8')) as {
       scripts: Record<string, string>;

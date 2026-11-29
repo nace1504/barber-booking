@@ -10,7 +10,7 @@
 //             other value is refused) and only when DATABASE_MIGRATOR_URL is unset or empty
 //             (R5-G1: refused, exit 1, naming the variable only, nothing migrated)
 //   --node-env=development|test
-//             the NODE_ENV to assume when NODE_ENV is NOT set (plain `node` usually leaves it
+//             only together with --local (alone: usage error, exit 2, R5-G5); the NODE_ENV to assume when NODE_ENV is NOT set (plain `node` usually leaves it
 //             unset and npm scripts cannot set a variable inline on Windows, so
 //             `npm run db:migrate` passes `--node-env=development`). A NODE_ENV that is set,
 //             even empty or "production", always wins over this flag, so it can never turn a
@@ -200,10 +200,12 @@ async function main(argv) {
   const [command, ...flags] = argv;
   const unknown = flags.filter((f) => f !== '--all' && f !== '--local' && !NODE_ENV_FLAGS.has(f));
   const nodeEnvFlags = flags.filter((f) => NODE_ENV_FLAGS.has(f));
+  // R5-G5: --node-env only qualifies --local; alone it would be ignored silently.
   if (
     !['up', 'down', 'status'].includes(command ?? '') ||
     unknown.length > 0 ||
-    nodeEnvFlags.length > 1
+    nodeEnvFlags.length > 1 ||
+    (nodeEnvFlags.length === 1 && !flags.includes('--local'))
   ) {
     console.error(USAGE);
     return 2;
