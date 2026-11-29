@@ -466,6 +466,43 @@ describe('admin reads', () => {
     );
   });
 
+  it('R6-G5 C2 getLocation: location deleted between the lookup and the read → 404 NOT_FOUND', async () => {
+    /**
+     * Wraps the runtime client: runs `afterQuery(n)` after the n-th statement (1-based) returns.
+     * getLocation sends exactly two statements on ctx.db: the lookup (resolveAndAuthorize) and the
+     * read of the row; deleting the row after the first one reaches the C2 branch of the read.
+     */
+    function interceptAfter(inner: DbClient, afterQuery: (n: number) => Promise<void>): DbClient {
+      let count = 0;
+      const tag = async (strings: TemplateStringsArray, ...values: unknown[]) => {
+        const rows = await inner.sql(strings, ...(values as never[]));
+        count += 1;
+        await afterQuery(count);
+        return rows;
+      };
+      return { sql: tag as unknown as DbClient['sql'], db: inner.db };
+    }
+    // Control: the wrapper passes both statements through; nothing deleted → the row is read.
+    const kept = await insertLocationFixture(other);
+    const seen: number[] = [];
+    const control = interceptAfter(runtime, async (n) => {
+      seen.push(n);
+    });
+    expect((await getLocation(owner, { locationId: kept.locationId }, { db: control })).id).toBe(
+      kept.locationId,
+    );
+    expect(seen).toEqual([1, 2]);
+
+    const f = await insertLocationFixture(other);
+    const racing = interceptAfter(runtime, async (n) => {
+      if (n === 1) await other.sql`DELETE FROM location WHERE id = ${f.locationId}`;
+    });
+    const error = await rejected(getLocation(owner, { locationId: f.locationId }, { db: racing }));
+    expect(error.code).toBe('NOT_FOUND');
+    expect(error.status).toBe(404);
+    expect(error.message).toBe(NOT_FOUND_MESSAGE);
+  });
+
   it('GA-10 listLocations sorts by name in Vietnamese order ("Dũng" before "Đức")', async () => {
     const tag = uniqueName('');
     const names = [`Đức ${tag}`, `Dũng ${tag}`, `An ${tag}`];
