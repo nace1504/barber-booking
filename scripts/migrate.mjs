@@ -124,7 +124,8 @@ export async function migrateUp(sql, { dir = DEFAULT_MIGRATIONS_DIR } = {}) {
       if (missing) throw new Error(`Applied migration ${missing} is missing on disk`);
       const next = migrations.find((m) => !applied.includes(m.version));
       if (!next) return null;
-      // Migration files are SQL run verbatim; the only unsafe call ESLint allows here (R7-1).
+      // Migration files are SQL run verbatim. ESLint allows unsafe in this file only in this form,
+      // readFileSync of a migration entry's upPath or downPath (here and in migrateDown; R8-G2).
       await tx.unsafe(readFileSync(next.upPath, 'utf8'));
       await tx`INSERT INTO schema_migrations (version, name) VALUES (${next.version}, ${next.name})`;
       return next.version;
@@ -149,6 +150,7 @@ export async function migrateDown(sql, { dir = DEFAULT_MIGRATIONS_DIR, steps = 1
       if (latest === undefined) return null;
       const m = byVersion.get(latest);
       if (!m) throw new Error(`Applied migration ${latest} is missing on disk`);
+      // Same allowed form as in migrateUp (R8-G2).
       await tx.unsafe(readFileSync(m.downPath, 'utf8'));
       await tx`DELETE FROM schema_migrations WHERE version = ${latest}`;
       return latest;
