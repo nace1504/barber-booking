@@ -36,3 +36,7 @@ coverage/
 # log / dữ liệu lớn
 *.log
 data/raw/
+
+# chế độ đêm (không commit)
+.night/
+.night-stop
