@@ -35,7 +35,7 @@ Hệ thống là một app Next.js (TypeScript, Node runtime) kèm một Postgre
 | Móc test | `src/server/test-hooks/` | Móc chỉ chạy khi `NODE_ENV=test` và `TEST_HOOKS=1` (độ trễ, bỏ kiểm version, đếm lần thử lại); ngoài điều kiện đó là no-op | - | F1 |
 | Truy cập dữ liệu | `src/server/db/` | Schema, kết nối, giao dịch có khóa (`withLocationLock`, `withServiceLock`), thử lại khi deadlock/hết thời gian chờ khóa, ánh xạ lỗi ràng buộc ra thông báo tiếng Việt | PostgreSQL | F1 |
 | Migration | `migrations/` | DDL, `CHECK`, `EXCLUDE`, trigger, role/GRANT | - | Mọi feature |
-| Tiện ích | `src/lib/` | Định dạng VN (giá, giờ, ngày), chuyển HH:mm sang số phút, chuẩn hóa tên (NFC, trim) và SĐT | - | F1 |
+| Tiện ích | `src/lib/` | Định dạng VN (giá, giờ, ngày), chuyển HH:mm sang số phút, chuẩn hóa tên (NFC, trim) và SĐT; `service-audit.ts` (bảng khóa nhật ký dịch vụ → nhãn, dùng chung server và giao diện) | - | F1 |
 | Test | `tests/unit`, `tests/integration`, `tests/e2e` | Vitest (unit, integration với Postgres thật), Playwright | - | Mọi feature |
 
 Mỗi module lớn nên có `CLAUDE.md` riêng (mẫu: `docs/templates/module-CLAUDE.md`).
