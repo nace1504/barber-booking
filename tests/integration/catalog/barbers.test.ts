@@ -113,10 +113,11 @@ describe('FR-004 create', () => {
     expect(await namesIn(elsewhere.locationId)).toEqual([]);
   });
 
-  it('FR-004 (2) no location (missing, "", blank) → 422 naming the location; nothing created', async () => {
+  it('FR-004 (2) no location (missing, null, "", blank) → 422 naming the location; nothing created', async () => {
     const before = await barberCount();
     for (const input of [
       { displayName: 'Minh' },
+      { locationId: null, displayName: 'Minh' },
       { locationId: '', displayName: 'Minh' },
       { locationId: '  ', displayName: 'Minh' },
     ]) {
@@ -131,7 +132,7 @@ describe('FR-004 create', () => {
     expect(await barberCount()).toBe(before);
   });
 
-  it('FR-004 (2) inactive location → RULE_VIOLATION "Cơ sở đang ngừng hoạt động, không thể thêm thợ"; location unchanged', async () => {
+  it('FR-004 (2) inactive location → RULE_VIOLATION "Cơ sở đang ngừng hoạt động, hãy kích hoạt lại cơ sở trước khi thêm thợ"; location unchanged', async () => {
     const b = await insertLocationFixture(other);
     await other.sql`UPDATE location SET active = false WHERE id = ${b.locationId}`;
     const before = await locationSnapshot(other, b.locationId);
@@ -142,7 +143,7 @@ describe('FR-004 create', () => {
       ok: false,
       code: 'RULE_VIOLATION',
       status: 409,
-      message: 'Cơ sở đang ngừng hoạt động, không thể thêm thợ',
+      message: 'Cơ sở đang ngừng hoạt động, hãy kích hoạt lại cơ sở trước khi thêm thợ',
     });
     expect(await locationSnapshot(other, b.locationId)).toEqual(before);
   });
@@ -520,14 +521,15 @@ describe('FR-016 barbers', () => {
     expect((await getBarber(m1, { barberId: t1 }, ctx())).displayName).toBe('Minh A');
 
     const before = await locationSnapshot(other, b2.locationId);
+    // Thunks: each call starts only when awaited, one after the other.
     const denied = [
-      createBarber(m1, { locationId: b2.locationId, displayName: 'Lan' }, ctx()),
-      renameBarber(m1, { barberId: t2, displayName: 'Minh B', expectedVersion: 1 }, ctx()),
-      listBarbers(m1, { locationId: b2.locationId }, ctx()),
-      getBarber(m1, { barberId: t2 }, ctx()),
+      () => createBarber(m1, { locationId: b2.locationId, displayName: 'Lan' }, ctx()),
+      () => renameBarber(m1, { barberId: t2, displayName: 'Minh B', expectedVersion: 1 }, ctx()),
+      () => listBarbers(m1, { locationId: b2.locationId }, ctx()),
+      () => getBarber(m1, { barberId: t2 }, ctx()),
     ];
     for (const call of denied) {
-      expect((await rejected(call)).toResult()).toEqual({
+      expect((await rejected(call())).toResult()).toEqual({
         ok: false,
         code: 'FORBIDDEN',
         status: 403,
@@ -557,12 +559,13 @@ describe('FR-016 barbers', () => {
     const t = await insertBarberFixture(other);
     const before = await barberSnapshot(other, t.barberId);
     for (const call of [
-      createBarber(null, { locationId: t.locationId, displayName: 'Lan' }, ctx()),
-      renameBarber(null, { barberId: t.barberId, displayName: 'Lan', expectedVersion: 1 }, ctx()),
-      listBarbers(null, { locationId: t.locationId }, ctx()),
-      getBarber(null, { barberId: t.barberId }, ctx()),
+      () => createBarber(null, { locationId: t.locationId, displayName: 'Lan' }, ctx()),
+      () =>
+        renameBarber(null, { barberId: t.barberId, displayName: 'Lan', expectedVersion: 1 }, ctx()),
+      () => listBarbers(null, { locationId: t.locationId }, ctx()),
+      () => getBarber(null, { barberId: t.barberId }, ctx()),
     ]) {
-      expect((await rejected(call)).code).toBe('UNAUTHENTICATED');
+      expect((await rejected(call())).code).toBe('UNAUTHENTICATED');
     }
     expect(await barberSnapshot(other, t.barberId)).toEqual(before);
     expect(await namesIn(t.locationId)).toEqual([t.name]);
@@ -589,6 +592,49 @@ describe('admin reads', () => {
     ]);
   });
 
+  it('C2 listBarbers: location deleted between the lookup and the read → 404 NOT_FOUND (not [])', async () => {
+    /**
+     * Wraps the runtime client: runs `afterQuery(n)` after the n-th statement (1-based) returns.
+     * listBarbers sends exactly two statements on ctx.db: the lookup (resolveAndAuthorize) and
+     * the read; deleting the location after the first one reaches the C2 branch of the read.
+     */
+    function interceptAfter(inner: DbClient, afterQuery: (n: number) => Promise<void>): DbClient {
+      let count = 0;
+      const tag = async (strings: TemplateStringsArray, ...values: unknown[]) => {
+        const rows = await inner.sql(strings, ...(values as never[]));
+        count += 1;
+        await afterQuery(count);
+        return rows;
+      };
+      return { sql: tag as unknown as DbClient['sql'], db: inner.db };
+    }
+    // Control: the wrapper passes both statements through; nothing deleted → the list is read,
+    // and a location without barbers is [] (not 404).
+    const kept = await insertBarberFixture(other);
+    const empty = await insertLocationFixture(other);
+    const seen: number[] = [];
+    const control = interceptAfter(runtime, async (n) => {
+      seen.push(n);
+    });
+    expect(
+      (await listBarbers(owner, { locationId: kept.locationId }, { db: control })).map((x) => x.id),
+    ).toEqual([kept.barberId]);
+    expect(seen).toEqual([1, 2]);
+    expect(await listBarbers(owner, { locationId: empty.locationId }, { db: control })).toEqual([]);
+
+    const f = await insertLocationFixture(other);
+    const racing = interceptAfter(runtime, async (n) => {
+      if (n === 1) await other.sql`DELETE FROM location WHERE id = ${f.locationId}`;
+    });
+    const error = await rejected(listBarbers(owner, { locationId: f.locationId }, { db: racing }));
+    expect(error.toResult()).toEqual({
+      ok: false,
+      code: 'NOT_FOUND',
+      status: 404,
+      message: NOT_FOUND_MESSAGE,
+    });
+  });
+
   it('getBarber returns the three versions; a deleted barber → 404', async () => {
     const t = await insertBarberFixture(other);
     await other.sql`
@@ -609,11 +655,14 @@ describe('admin reads', () => {
     );
   });
 
-  it('listBarbers/getBarber: missing or unknown keys → 422 naming the field', async () => {
+  it('listBarbers/getBarber: missing (or null) or unknown keys → 422 naming the field', async () => {
     const b = await insertLocationFixture(other);
-    expect((await rejected(listBarbers(owner, {} as never, ctx()))).message).toBe(
-      BARBER_MESSAGES.locationRequired,
-    );
+    expect(BARBER_MESSAGES.locationNotChosen).toBe('Chưa chọn cơ sở');
+    for (const input of [{}, { locationId: null }, { locationId: ' ' }]) {
+      expect((await rejected(listBarbers(owner, input as never, ctx()))).message).toBe(
+        BARBER_MESSAGES.locationNotChosen,
+      );
+    }
     expect((await rejected(getBarber(owner, {} as never, ctx()))).message).toBe(
       BARBER_MESSAGES.idRequired,
     );

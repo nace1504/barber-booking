@@ -10,11 +10,13 @@ import { expectedVersionSchema } from '../version';
 export const BARBER_MESSAGES = {
   idRequired: 'Thiếu mã thợ',
   idInvalid: 'Mã thợ không hợp lệ',
-  // FR-004 (2): "không chọn cơ sở" (missing or empty field of the form).
+  // FR-004 (2): "không chọn cơ sở" (missing, null or empty field of the add-barber form).
   locationRequired: 'Chưa chọn cơ sở cho thợ',
+  // Same case for the read functions (listBarbers): not about adding a barber.
+  locationNotChosen: 'Chưa chọn cơ sở',
   locationInvalid: 'Mã cơ sở không hợp lệ',
-  // FR-004 (2): "chọn cơ sở đang ngừng".
-  locationInactive: 'Cơ sở đang ngừng hoạt động, không thể thêm thợ',
+  // FR-004 (2): "chọn cơ sở đang ngừng" (C3: says what to do).
+  locationInactive: 'Cơ sở đang ngừng hoạt động, hãy kích hoạt lại cơ sở trước khi thêm thợ',
 } as const;
 
 // Missing → "Thiếu mã thợ"; present but not a string or too long → "Mã thợ không hợp lệ".
@@ -25,22 +27,27 @@ const barberId = z
   })
   .max(RAW_MAX_LENGTH.id, { error: BARBER_MESSAGES.idInvalid });
 
-// Missing or blank → "Chưa chọn cơ sở cho thợ"; not a string (an array of ids included) or too
-// long → "Mã cơ sở không hợp lệ". A well-formed id that does not exist is a 404 later (step 3).
-const locationId = z
-  .string({
-    error: (issue) =>
-      issue.input === undefined
-        ? BARBER_MESSAGES.locationRequired
-        : BARBER_MESSAGES.locationInvalid,
-  })
-  .max(RAW_MAX_LENGTH.id, { error: BARBER_MESSAGES.locationInvalid })
-  .refine((value) => value.trim() !== '', { error: BARBER_MESSAGES.locationRequired });
+// Missing, null or blank → `required`; not a string (an array of ids included) or too long →
+// "Mã cơ sở không hợp lệ". A well-formed id that does not exist is a 404 later (step 3).
+function locationIdSchema(required: string) {
+  return z
+    .string({
+      error: (issue) =>
+        issue.input === undefined || issue.input === null
+          ? required
+          : BARBER_MESSAGES.locationInvalid,
+    })
+    .max(RAW_MAX_LENGTH.id, { error: BARBER_MESSAGES.locationInvalid })
+    .refine((value) => value.trim() !== '', { error: required });
+}
 
 /** GA-2: ≤ 50 characters after normalization, ≤ 200 UTF-16 units before (R6-2). */
 const displayName = nameSchema(NAME_MAX_LENGTH.barber);
 
-export const createBarberSchema = z.strictObject({ locationId, displayName });
+export const createBarberSchema = z.strictObject({
+  locationId: locationIdSchema(BARBER_MESSAGES.locationRequired),
+  displayName,
+});
 
 /** The location is not part of the input: a barber never changes location (A5). */
 export const renameBarberSchema = z.strictObject({
@@ -49,7 +56,9 @@ export const renameBarberSchema = z.strictObject({
   expectedVersion: expectedVersionSchema,
 });
 
-export const listBarbersSchema = z.strictObject({ locationId });
+export const listBarbersSchema = z.strictObject({
+  locationId: locationIdSchema(BARBER_MESSAGES.locationNotChosen),
+});
 
 export const getBarberSchema = z.strictObject({ barberId });
 

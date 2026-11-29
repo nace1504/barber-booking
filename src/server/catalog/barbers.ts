@@ -72,7 +72,8 @@ function toView(row: BarberRow): BarberView {
  * Takes the location lock (not exempt from RP-2): deactivating or deleting the location
  * (setLocationActive, deleteLocation) take it too, so the "active" check below and the D20 check
  * of deleteLocation ("phải xóa thợ trước") both see a final state.
- * - inactive location → RULE_VIOLATION "Cơ sở đang ngừng hoạt động, không thể thêm thợ";
+ * - inactive location → RULE_VIOLATION "Cơ sở đang ngừng hoạt động, hãy kích hoạt lại cơ sở
+ *   trước khi thêm thợ";
  * - same name in the location (case-insensitive, inactive barbers included) → 23505 on
  *   barber_location_name_key_unique → RULE_VIOLATION "Tên thợ đã tồn tại ở cơ sở này".
  */
@@ -171,10 +172,19 @@ export async function listBarbers(
   const db = ctx.db ?? getDbClient();
   return runRead(async () => {
     const target = await resolveAndAuthorize(db, who, 'listBarbers', 'location', locationId);
-    const rows = await db.sql<BarberRow[]>`
-      SELECT id, location_id, display_name, active, version, services_version, schedule_version
-      FROM barber WHERE location_id = ${target.id}`;
-    return rows.map(toView).sort((a, b) => compareVi(a.displayName, b.displayName));
+    // One statement reads the location with its barbers (LEFT JOIN): no row at all means the
+    // location was deleted between the lookup and this read (C2) → 404, like getBarber; a row
+    // with a null barber id is a location without barbers.
+    const rows = await db.sql<(Omit<BarberRow, 'id'> & { id: string | null })[]>`
+      SELECT b.id, b.location_id, b.display_name, b.active, b.version, b.services_version,
+             b.schedule_version
+      FROM location l LEFT JOIN barber b ON b.location_id = l.id
+      WHERE l.id = ${target.id}`;
+    if (rows.length === 0) throw new AppError('NOT_FOUND');
+    return rows
+      .filter((row): row is BarberRow => row.id !== null)
+      .map(toView)
+      .sort((a, b) => compareVi(a.displayName, b.displayName));
   });
 }
 
