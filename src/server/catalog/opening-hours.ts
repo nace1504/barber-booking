@@ -61,9 +61,11 @@ export const setOpeningHours = defineWriteOp(
           expected,
         ); // 6
         // Under the location lock: every write of opening_hours takes it, so this row is final.
+        // FOR UPDATE as well (a child row, after the version row: lock order C6).
         const [stored] = await tx.sql<{ open_min: number; close_min: number }[]>`
           SELECT open_min, close_min FROM opening_hours
-          WHERE location_id = ${target.id} AND weekday = ${data.weekday}`;
+          WHERE location_id = ${target.id} AND weekday = ${data.weekday}
+          FOR UPDATE`;
         // 7
         const unchanged = data.closed
           ? stored === undefined
@@ -71,6 +73,7 @@ export const setOpeningHours = defineWriteOp(
             stored.open_min === data.open &&
             stored.close_min === data.close;
         if (unchanged) return { ok: true as const, newVersion: current };
+        // 8: D19 (T023)
         await testHooks.run('betweenCheckAndWrite', tx.call);
         // 9
         if (data.closed) {

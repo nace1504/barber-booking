@@ -30,7 +30,8 @@ export const LOCATION_MESSAGES = {
 
 // R6-2: raw limits (UTF-16 units, before any transform), see RAW_MAX_LENGTH.
 // Missing → "Thiếu mã cơ sở"; present but not a string → "Mã cơ sở không hợp lệ" (R6-G8).
-const locationId = z
+// Shared by every schema that takes a location id (schedule.ts).
+export const locationIdSchema = z
   .string({
     error: (issue) =>
       issue.input === undefined ? LOCATION_MESSAGES.idRequired : LOCATION_MESSAGES.idInvalid,
@@ -83,7 +84,7 @@ const name = nameSchema(NAME_MAX_LENGTH.location);
 export const createLocationSchema = z.strictObject({ name, address, phone });
 
 export const updateLocationSchema = z.strictObject({
-  locationId,
+  locationId: locationIdSchema,
   name,
   address,
   phone,
@@ -91,17 +92,17 @@ export const updateLocationSchema = z.strictObject({
 });
 
 export const setLocationActiveSchema = z.strictObject({
-  locationId,
+  locationId: locationIdSchema,
   active: z.boolean({ error: LOCATION_MESSAGES.activeRequired }),
   expectedVersion: expectedVersionSchema,
 });
 
 export const deleteLocationSchema = z.strictObject({
-  locationId,
+  locationId: locationIdSchema,
   expectedVersion: expectedVersionSchema,
 });
 
-export const getLocationSchema = z.strictObject({ locationId });
+export const getLocationSchema = z.strictObject({ locationId: locationIdSchema });
 
 export type CreateLocationInput = z.input<typeof createLocationSchema>;
 export type UpdateLocationInput = z.input<typeof updateLocationSchema>;

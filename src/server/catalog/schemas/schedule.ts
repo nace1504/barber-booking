@@ -10,13 +10,15 @@
 // are required (R7-3: every field has its key). One range per weekday (D6): there is no field for
 // a second range, and `open` / `close` must be strings, so a list of ranges is rejected.
 import { z } from 'zod';
-import { RAW_MAX_LENGTH } from '../../../lib/normalize';
+import { rawLimitFor } from '../../../lib/normalize';
 import { parseHHmm } from '../../../lib/time';
 import { expectedVersionSchema } from '../version';
-import { LOCATION_MESSAGES } from './location';
+import { locationIdSchema } from './location';
 
-/** "HH:mm" is exactly 5 characters (GA-3); also the raw limit of a time field (R6-2). */
+/** "HH:mm" is exactly 5 characters (GA-3). */
 const HH_MM_LENGTH = 5;
+/** R6-2 raw limit of a time field: rawLimitFor(5) = 64 (the floor); the format is checked after. */
+const TIME_RAW_MAX_LENGTH = rawLimitFor(HH_MM_LENGTH);
 
 export const SCHEDULE_MESSAGES = {
   weekdayRequired: 'Thiếu thứ trong tuần',
@@ -28,14 +30,6 @@ export const SCHEDULE_MESSAGES = {
   closeInvalid: 'Giờ đóng cửa phải có dạng HH:mm, là mốc 30 phút, từ 00:00 đến 23:30',
   openNotBeforeClose: 'Giờ mở cửa phải sớm hơn giờ đóng cửa',
 } as const;
-
-// Missing → "Thiếu mã cơ sở"; present but not a string → "Mã cơ sở không hợp lệ" (R6-G8).
-const locationId = z
-  .string({
-    error: (issue) =>
-      issue.input === undefined ? LOCATION_MESSAGES.idRequired : LOCATION_MESSAGES.idInvalid,
-  })
-  .max(RAW_MAX_LENGTH.id, { error: LOCATION_MESSAGES.idInvalid });
 
 /** ISO weekday: 1 = Monday ... 7 = Sunday (plan data model). */
 const weekday = z
@@ -53,7 +47,7 @@ const weekday = z
 function timeOfDay(required: string, invalid: string) {
   return z
     .string({ error: (issue) => (issue.input === undefined ? required : invalid) })
-    .max(HH_MM_LENGTH, { error: invalid })
+    .max(TIME_RAW_MAX_LENGTH, { error: invalid })
     .transform((raw, ctx) => {
       const minutes = parseHHmm(raw);
       if (minutes === null) {
@@ -65,7 +59,7 @@ function timeOfDay(required: string, invalid: string) {
 }
 
 const closedDay = z.strictObject({
-  locationId,
+  locationId: locationIdSchema,
   weekday,
   closed: z.literal(true),
   expectedVersion: expectedVersionSchema,
@@ -73,7 +67,7 @@ const closedDay = z.strictObject({
 
 const openDay = z
   .strictObject({
-    locationId,
+    locationId: locationIdSchema,
     weekday,
     closed: z.literal(false),
     open: timeOfDay(SCHEDULE_MESSAGES.openRequired, SCHEDULE_MESSAGES.openInvalid),

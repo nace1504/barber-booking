@@ -126,10 +126,19 @@ describe('T022 opening hours schema', () => {
         message: SCHEDULE_MESSAGES.openInvalid,
       });
     }
-    // R6-2: a long string is refused by its raw length (5, the length of "HH:mm").
+    // R6-2: a long string is refused by its raw length (64, the floor of rawLimitFor).
     expect(firstIssue(open('08:00', '2'.repeat(10_000)))).toMatchObject({
       code: 'too_big',
       path: ['close'],
+      message: SCHEDULE_MESSAGES.closeInvalid,
+    });
+    // Up to 64 units the format check answers (same message); from 65 the raw limit does.
+    expect(firstIssue(open('08:00', '2'.repeat(64)))).toMatchObject({
+      code: 'custom',
+      message: SCHEDULE_MESSAGES.closeInvalid,
+    });
+    expect(firstIssue(open('08:00', '2'.repeat(65)))).toMatchObject({
+      code: 'too_big',
       message: SCHEDULE_MESSAGES.closeInvalid,
     });
   });
