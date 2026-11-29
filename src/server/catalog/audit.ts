@@ -2,6 +2,7 @@
 // the same transaction as the change they describe, only with the fields that really changed.
 // The actor comes from the signed-in `actor` (never from input, TM-10). The table is append-only
 // (T007): this module only inserts.
+import type { ServiceAuditField } from '../../lib/service-audit';
 import type { Actor } from '../auth/actor';
 import type { Tx } from '../db/tx';
 import type { ServiceFields } from './schemas/service';
@@ -9,19 +10,20 @@ import type { ServiceFields } from './schemas/service';
 export type ServiceAuditAction = 'create' | 'update' | 'deactivate' | 'reactivate' | 'delete';
 
 /**
- * Field labels stored in `changes[].field`, as the log shows them (FR-003 (1): "Giá"). Values are
- * stored raw (price in đồng, duration in minutes); formatting happens when the log is displayed.
+ * Key stored in `changes[].field` for each field: the column name of the service table, never a
+ * label (src/lib/service-audit.ts maps it to the label the log shows, price_vnd → "Giá"). Values
+ * are stored raw (price in đồng, duration in minutes); formatting happens when the log is shown.
  */
-export const SERVICE_AUDIT_FIELDS: Readonly<Record<keyof ServiceFields, string>> = {
-  name: 'Tên',
-  description: 'Mô tả',
-  durationMin: 'Thời lượng',
-  priceVnd: 'Giá',
+export const SERVICE_AUDIT_FIELDS: Readonly<Record<keyof ServiceFields, ServiceAuditField>> = {
+  name: 'name',
+  description: 'description',
+  durationMin: 'duration_min',
+  priceVnd: 'price_vnd',
 };
 
 export type ServiceAuditValue = string | number | boolean | null;
 export type ServiceAuditChange = {
-  field: string;
+  field: ServiceAuditField;
   before: ServiceAuditValue;
   after: ServiceAuditValue;
 };

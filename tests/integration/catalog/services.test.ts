@@ -4,6 +4,7 @@
 // VC-13 (b) / FR-016 / RP-2 / VC-14 run on the rows of cases.ts and read-cases.ts.
 import { afterEach, beforeAll, describe, expect, it } from 'vitest';
 import { formatDateTime, formatPrice } from '../../../src/lib/format';
+import { serviceAuditFieldLabel } from '../../../src/lib/service-audit';
 import type { Actor } from '../../../src/server/auth/actor';
 import { createService, listServices, updateService } from '../../../src/server/catalog/index';
 import { SERVICE_MESSAGES } from '../../../src/server/catalog/schemas/service';
@@ -135,10 +136,10 @@ describe('FR-002 create', () => {
       actor_user_id: owner.userId,
       actor_name: owner.displayName,
       changes: [
-        { field: 'Tên', before: null, after: name },
-        { field: 'Mô tả', before: null, after: 'Gội và massage' },
-        { field: 'Thời lượng', before: null, after: 60 },
-        { field: 'Giá', before: null, after: 80_000 },
+        { field: 'name', before: null, after: name },
+        { field: 'description', before: null, after: 'Gội và massage' },
+        { field: 'duration_min', before: null, after: 60 },
+        { field: 'price_vnd', before: null, after: 80_000 },
       ],
     });
   });
@@ -246,7 +247,7 @@ describe('FR-002 / FR-003 update', () => {
     expect(formatPrice(read!.priceVnd)).toBe('120.000 đ');
   });
 
-  it('FR-003 (1) price change writes exactly one entry: actor, time, field "Giá", 100000 → 120000', async () => {
+  it('FR-003 (1) price change writes exactly one entry: actor, time, field price_vnd (shown "Giá"), 100000 → 120000', async () => {
     const f = await insertServiceFixture(other);
     const before = new Date(Date.now() - 1000);
     await updateService(owner, edit(f, { priceVnd: 120_000 }), ctx());
@@ -259,12 +260,13 @@ describe('FR-002 / FR-003 update', () => {
       action: 'update',
       actor_user_id: owner.userId,
       actor_name: owner.displayName,
-      changes: [{ field: 'Giá', before: 100_000, after: 120_000 }],
+      changes: [{ field: 'price_vnd', before: 100_000, after: 120_000 }],
     });
     const at = new Date(entry!.occurred_at);
     expect(at.getTime()).toBeGreaterThanOrEqual(before.getTime());
     expect(at.getTime()).toBeLessThanOrEqual(after.getTime());
     expect(formatDateTime(at)).toMatch(/^\d{2}\/\d{2}\/\d{4} \d{2}:\d{2}$/);
+    expect(serviceAuditFieldLabel(entry!.changes[0]!.field)).toBe('Giá');
     expect(formatPrice(entry!.changes[0]!.before as number)).toBe('100.000 đ');
     expect(formatPrice(entry!.changes[0]!.after as number)).toBe('120.000 đ');
   });
@@ -277,9 +279,9 @@ describe('FR-002 / FR-003 update', () => {
     expect(entry).toMatchObject({
       service_name: name,
       changes: [
-        { field: 'Tên', before: f.name, after: name },
-        { field: 'Mô tả', before: null, after: 'Mô tả mới' },
-        { field: 'Thời lượng', before: 30, after: 60 },
+        { field: 'name', before: f.name, after: name },
+        { field: 'description', before: null, after: 'Mô tả mới' },
+        { field: 'duration_min', before: 30, after: 60 },
       ],
     });
   });
@@ -330,7 +332,7 @@ describe('FR-002 / FR-003 update', () => {
       newVersion: 2,
     });
     const [entry] = await auditOf(f.serviceId);
-    expect(entry!.changes).toEqual([{ field: 'Tên', before: f.name, after: name }]);
+    expect(entry!.changes).toEqual([{ field: 'name', before: f.name, after: name }]);
   });
 
   it('VC-13 (d) the no-op input with a stale version → 409, nothing written', async () => {
@@ -417,7 +419,7 @@ describe('FR-002 / FR-003 update', () => {
     expect(row!.description).toBeNull();
     const entries = await auditOf(f.serviceId);
     expect(entries).toHaveLength(2);
-    expect(entries[1]!.changes).toEqual([{ field: 'Mô tả', before: 'X', after: null }]);
+    expect(entries[1]!.changes).toEqual([{ field: 'description', before: 'X', after: null }]);
     // "" is the same as null: no change, no entry.
     expect(
       await updateService(owner, edit(f, { description: '', expectedVersion: 3 }), ctx()),
