@@ -1,8 +1,9 @@
-// T019, NFR-007 (1) and VC-5 (a) for barbers, T020 VC-5 (d) (deleteBarber ↔ renameBarber), by the concurrency conventions of tasks.md
-// ("Quy ước test đồng thời" 1-8): two sides on two clients (`max: 1` each) plus an observer,
-// a barrier at afterResolveBeforeLock, a 50 ms delay at betweenCheckAndWrite for the side that
-// gets the lock first, lock-wait evidence, the exact error of the loser, fresh data and an
-// invariant query on every iteration, runs() iterations (5 by default, 50 with --full / CI).
+// T019, NFR-007 (1) and VC-5 (a) for barbers, T020 VC-5 (d) (deleteBarber ↔ renameBarber),
+// by the concurrency conventions of tasks.md ("Quy ước test đồng thời" 1-8): two sides on two
+// clients (`max: 1` each) plus an observer, a barrier at afterResolveBeforeLock, a 50 ms delay
+// at betweenCheckAndWrite for the side that gets the lock first, lock-wait evidence, the exact
+// error of the loser, fresh data and an invariant query on every iteration, runs() iterations
+// (5 by default, 50 with --full / CI).
 //
 // Note (tasks.md T019): the duplicate-name and delete-location ↔ add-barber cases are also held
 // by UNIQUE / the RESTRICT foreign key without any lock, so they check the constraints and the

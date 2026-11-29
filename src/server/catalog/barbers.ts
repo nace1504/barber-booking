@@ -185,6 +185,9 @@ export const setBarberActive = defineWriteOp(
       return withLocationLock(tx, target.locationId!, async () => {
         // 5
         const current = await lockVersionRow(tx, 'barber', target.id, 'version', expected); // 6
+        // Assumes the FOR UPDATE row lock of step 6: the row cannot change or vanish before this
+        // read. With the skipVersionCheck test hook the row is not locked, so this holds only
+        // through the location lock (every barber write takes it).
         const [row] = await tx.sql<{ active: boolean }[]>`
           SELECT active FROM barber WHERE id = ${target.id}`;
         if (row!.active === data.active) return { ok: true as const, newVersion: current }; // 7

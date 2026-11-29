@@ -200,7 +200,7 @@ describe('FR-006 deactivate and reactivate a barber', () => {
     expect(await childrenOf(f.barberId)).toEqual(children);
   });
 
-  it('NFR-002 invalid "active" or an unknown key (locationId, displayName) → VALIDATION_ERROR naming the field, DB unchanged', async () => {
+  it('NFR-002 setBarberActive (invalid or missing "active", unknown key locationId/displayName) and deleteBarber (missing or invalid id, unknown key) → VALIDATION_ERROR naming the field, DB unchanged', async () => {
     const f = await insertBarberFixture(other);
     const before = await barberSnapshot(other, f.barberId);
     const other2 = await insertBarberFixture(other);
@@ -439,6 +439,9 @@ describe('D8 / C4 the two 23503 branches of deleteBarber', () => {
 
   it('R6-G4 deleteBarber sends exactly one statement that can raise 23503: the DELETE (the others are SELECTs)', async () => {
     // Closed with the file's database (useFreshDb drops every client it opened).
+    // Deliberately red if deleteBarber gains any other write statement (SET LOCAL, UPDATE, ...):
+    // the delete option of runWriteTx covers the whole transaction, so such a statement would
+    // need its own review against the 23503 mapping first.
     const spy = querySpy(db());
     const f = await barberWithChildren();
     spy.clear();
