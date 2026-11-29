@@ -2,7 +2,12 @@
 // functional task that exports a read function (listed in READ_OPS of the catalog barrel) adds one
 // row; fr016-permissions and vc14-registry run for every row automatically.
 import type { Actor } from '../../../src/server/auth/actor';
-import { getLocation, listLocations, listServices } from '../../../src/server/catalog/index';
+import {
+  getLocation,
+  listLocations,
+  listServiceAudit,
+  listServices,
+} from '../../../src/server/catalog/index';
 import type { DbClient } from '../../../src/server/db/client';
 import type { WriteContext } from '../../../src/server/db/tx';
 import {
@@ -45,7 +50,10 @@ export function readCase<F, I>(row: ReadCase<F, I>): ReadCase {
   return row as ReadCase;
 }
 
-/** Rows of every read op in READ_OPS (T015: listLocations, getLocation; T017: listServices). */
+/**
+ * Rows of every read op in READ_OPS (T015: listLocations, getLocation; T017: listServices; T018:
+ * listServiceAudit).
+ */
 export const READ_CASES: readonly ReadCase[] = [
   readCase<LocationFixture, Record<string, never>>({
     name: 'listLocations',
@@ -74,6 +82,18 @@ export const READ_CASES: readonly ReadCase[] = [
     setup: (db) => insertServiceFixture(db),
     call: (ctx, actor) => listServices(actor, ctx),
     validInput: () => ({}),
+    locationOf: () => null,
+  }),
+  // FR-003 (3): owner only (rule `owner`): every manager → 403, null → 401; an id that is neither
+  // a service nor in the log → 404 before 403.
+  readCase<ServiceFixture, { serviceId: string }>({
+    name: 'listServiceAudit',
+    action: 'listServiceAudit',
+    scope: 'target',
+    setup: (db) => insertServiceFixture(db),
+    call: (ctx, actor, input) => listServiceAudit(actor, input, ctx),
+    validInput: (f) => ({ serviceId: f.serviceId }),
+    missingInput: () => ({ serviceId: MISSING_ROW_ID }),
     locationOf: () => null,
   }),
 ];

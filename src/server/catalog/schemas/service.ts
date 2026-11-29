@@ -38,6 +38,8 @@ export const SERVICE_MESSAGES = {
   priceInvalid: 'Giá phải là số nguyên dương (đồng), không có phần lẻ',
   // GA-4.
   priceTooHigh: 'Giá tối đa 2.147.483.647 đ',
+  // FR-006 (T018): same wording as LOCATION_MESSAGES.activeRequired.
+  activeRequired: 'Trạng thái hoạt động không hợp lệ',
 } as const;
 
 // Missing → "Thiếu mã dịch vụ"; present but not a string or too long → "Mã dịch vụ không hợp lệ".
@@ -113,7 +115,25 @@ export const updateServiceSchema = z.strictObject({
   expectedVersion: expectedVersionSchema,
 });
 
+/** FR-006 (3)(4): the requested state; no optional field (R7-3 has nothing to apply to). */
+export const setServiceActiveSchema = z.strictObject({
+  serviceId,
+  active: z.boolean({ error: SERVICE_MESSAGES.activeRequired }),
+  expectedVersion: expectedVersionSchema,
+});
+
+export const deleteServiceSchema = z.strictObject({
+  serviceId,
+  expectedVersion: expectedVersionSchema,
+});
+
+/** FR-003 (3): the log of one service, also after the service was deleted (FR-003 (2)). */
+export const listServiceAuditSchema = z.strictObject({ serviceId });
+
 export type CreateServiceInput = z.input<typeof createServiceSchema>;
 export type UpdateServiceInput = z.input<typeof updateServiceSchema>;
+export type SetServiceActiveInput = z.input<typeof setServiceActiveSchema>;
+export type DeleteServiceInput = z.input<typeof deleteServiceSchema>;
+export type ListServiceAuditInput = z.input<typeof listServiceAuditSchema>;
 /** Normalized fields of a service, exactly as stored and compared (VC-13). */
 export type ServiceFields = z.output<typeof createServiceSchema>;

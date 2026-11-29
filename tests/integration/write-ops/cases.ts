@@ -8,13 +8,17 @@ import {
   createLocation,
   createService,
   deleteLocation,
+  deleteService,
   setLocationActive,
+  setServiceActive,
   updateLocation,
   updateService,
   type CreateLocationInput,
   type CreateServiceInput,
   type DeleteLocationInput,
+  type DeleteServiceInput,
   type SetLocationActiveInput,
+  type SetServiceActiveInput,
   type UpdateLocationInput,
   type UpdateServiceInput,
 } from '../../../src/server/catalog/index';
@@ -369,7 +373,36 @@ const updateServiceRow = writeCase<ServiceFixture, UpdateServiceInput>({
   snapshot: (db, f) => serviceSnapshot(db, f.serviceId),
 });
 
-/** Rows of every write op (T015, T016: the location ops; T017: createService, updateService). */
+// T018. No optional field in these inputs (R7-3 does not apply).
+const setServiceActiveRow = writeCase<ServiceFixture, SetServiceActiveInput>({
+  op: setServiceActive,
+  setup: (db) => insertServiceFixture(db),
+  call: (ctx, actor, input) => setServiceActive(actor, input, ctx),
+  validInput: (f) => ({ serviceId: f.serviceId, active: false, expectedVersion: 1 }),
+  // The fixture is active: requesting "active" again changes nothing, no log entry.
+  noOpInput: (f) => ({ serviceId: f.serviceId, active: true, expectedVersion: 1 }),
+  missingInput: () => ({ serviceId: MISSING_ROW_ID, active: false, expectedVersion: 1 }),
+  lockTarget: (f) => ({ table: 'service', id: f.serviceId }),
+  unitId: (f) => f.serviceId,
+  snapshot: (db, f) => serviceSnapshot(db, f.serviceId),
+});
+
+const deleteServiceRow = writeCase<ServiceFixture, DeleteServiceInput>({
+  op: deleteService,
+  setup: (db) => insertServiceFixture(db),
+  call: (ctx, actor, input) => deleteService(actor, input, ctx),
+  validInput: (f) => ({ serviceId: f.serviceId, expectedVersion: 1 }),
+  // No noOpInput: a deletion is always a change (plan "Định nghĩa không đổi gì").
+  missingInput: () => ({ serviceId: MISSING_ROW_ID, expectedVersion: 1 }),
+  lockTarget: (f) => ({ table: 'service', id: f.serviceId }),
+  unitId: (f) => f.serviceId,
+  snapshot: (db, f) => serviceSnapshot(db, f.serviceId),
+});
+
+/**
+ * Rows of every write op (T015, T016: the location ops; T017: createService, updateService;
+ * T018: setServiceActive, deleteService).
+ */
 export const WRITE_CASES: readonly WriteCase[] = [
   createLocationRow,
   updateLocationRow,
@@ -377,4 +410,6 @@ export const WRITE_CASES: readonly WriteCase[] = [
   deleteLocationRow,
   createServiceRow,
   updateServiceRow,
+  setServiceActiveRow,
+  deleteServiceRow,
 ];
