@@ -18,7 +18,7 @@ const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../.
 const TX_FILE = 'src/server/db/tx.ts';
 const LOCK_CONSTANTS = ['LOCATION_LOCK_SQL', 'SERVICE_LOCK_SQL', 'SERVICES_SHARED_LOCK_SQL'];
 const UNSAFE_MESSAGE_START = 'sql.unsafe is allowed only in';
-const FILE_MESSAGE_START = 'sql.file (raw SQL read from a file by postgres.js) is forbidden';
+const FILE_MESSAGE_START = 'A property or key named "file" is forbidden outside tests/';
 
 const eslint = new ESLint({ cwd: root });
 

@@ -77,9 +77,11 @@ const unsafeOtherForms = [
 // Unlike "unsafe", the plain string "file" stays allowed (`<input type="file">`,
 // `form.get('file')`): only a computed key, a destructuring key or a Reflect argument equal to
 // "file" is refused.
+// R9-2: there is no way around it in scope (noInlineConfig), so the message says to rename.
 const FILE_MESSAGE =
-  'sql.file (raw SQL read from a file by postgres.js) is forbidden (R8-1). ' +
-  'Use tagged templates instead.';
+  'A property or key named "file" is forbidden outside tests/: it would reach sql.file of ' +
+  'postgres.js (raw SQL read from a file, R8-1). Rename it (for example "upload" or ' +
+  '"attachment"); for SQL use tagged templates.';
 /** A string literal or a template literal without expressions, equal to "file". */
 const FILE_TEXT = [
   "Literal[value='file']",
