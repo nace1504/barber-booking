@@ -109,16 +109,6 @@ export function nameSchema(maxLength: number) {
     });
 }
 
-/**
- * NFC, strip leading/trailing White_Space, empty → null; no character check. Input fields of
- * free text (address, description, reasons) use {@link normalizeFreeText} instead (R6-1).
- */
-export function normalizeOptionalText(raw: string | null | undefined): string | null {
-  if (raw === null || raw === undefined) return null;
-  const value = trimWhiteSpace(raw.normalize('NFC'));
-  return value === '' ? null : value;
-}
-
 export type FreeTextOptions = {
   /**
    * Accept line breaks inside (only `description`, T017): CRLF is first turned into LF, then LF

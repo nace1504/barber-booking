@@ -1,4 +1,4 @@
-// T008: normalizeName (owner decision 2026-11-29), normalizeOptionalText, compareVi.
+// T008: normalizeName (owner decision 2026-11-29), normalizeFreeText (R6-1), compareVi.
 import { describe, expect, it } from 'vitest';
 import { z } from 'zod';
 import {
@@ -9,7 +9,6 @@ import {
   nameSchema,
   normalizeFreeText,
   normalizeName,
-  normalizeOptionalText,
 } from '../../../src/lib/normalize';
 
 const NBSP = ' ';
@@ -181,15 +180,7 @@ describe('nameSchema (zod helper for T015, T017, T019)', () => {
   });
 });
 
-describe('normalizeOptionalText and compareVi', () => {
-  it("normalizeOptionalText('  ') === null", () => {
-    expect(normalizeOptionalText('  ')).toBeNull();
-    expect(normalizeOptionalText('')).toBeNull();
-    expect(normalizeOptionalText(undefined)).toBeNull();
-    expect(normalizeOptionalText(null)).toBeNull();
-    expect(normalizeOptionalText(' Nghỉ lễ\nTết ')).toBe('Nghỉ lễ\nTết');
-  });
-
+describe('compareVi', () => {
   it('GA-10 compareVi sorts "Đức" after "Dũng"', () => {
     expect(compareVi('Đức', 'Dũng')).toBeGreaterThan(0);
     expect(['Đức', 'Bình', 'Dũng', 'An'].sort(compareVi)).toEqual(['An', 'Bình', 'Dũng', 'Đức']);
