@@ -15,6 +15,7 @@ import {
   setBarberActive,
   setBarberServices,
   setLocationActive,
+  setOpeningHours,
   setServiceActive,
   updateLocation,
   updateService,
@@ -28,6 +29,7 @@ import {
   type SetBarberActiveInput,
   type SetBarberServicesInput,
   type SetLocationActiveInput,
+  type SetOpeningHoursInput,
   type SetServiceActiveInput,
   type UpdateLocationInput,
   type UpdateServiceInput,
@@ -600,10 +602,60 @@ const setBarberServicesRow = writeCase<BarberWithChildrenFixture, SetBarberServi
   snapshot: (db, f) => barberSnapshot(db, f.barberId),
 });
 
+// --- Opening hours (T022). ----------------------------------------------------------------------
+
+/** Opening hours of the fixture below: Monday (FIXTURE_WEEKDAY) 08:00-21:00, other days closed. */
+export const OPENING_HOURS_FIXTURE = { weekday: FIXTURE_WEEKDAY, open: 480, close: 1260 } as const;
+
+/** A location (versions 1) open on Monday 08:00-21:00 only, with no barber. */
+export async function insertLocationWithHoursFixture(db: DbClient): Promise<LocationFixture> {
+  const f = await insertLocationFixture(db);
+  await db.sql`
+    INSERT INTO opening_hours (location_id, weekday, open_min, close_min)
+    VALUES (${f.locationId}, ${OPENING_HOURS_FIXTURE.weekday}, ${OPENING_HOURS_FIXTURE.open},
+            ${OPENING_HOURS_FIXTURE.close})`;
+  return f;
+}
+
+// Unit location.schedule_version; locationSnapshot reads the opening_hours rows of the location.
+// Every field has its key (R7-3): `closed` always, `open` / `close` with closed: false.
+const setOpeningHoursRow = writeCase<LocationFixture, SetOpeningHoursInput>({
+  op: setOpeningHours,
+  setup: (db) => insertLocationWithHoursFixture(db),
+  call: (ctx, actor, input) => setOpeningHours(actor, input, ctx),
+  // Widens Monday (never blocked by D19, T023).
+  validInput: (f) => ({
+    locationId: f.locationId,
+    weekday: OPENING_HOURS_FIXTURE.weekday,
+    closed: false,
+    open: '08:00',
+    close: '22:00',
+    expectedVersion: 1,
+  }),
+  // VC-13: the stored range of Monday again.
+  noOpInput: (f) => ({
+    locationId: f.locationId,
+    weekday: OPENING_HOURS_FIXTURE.weekday,
+    closed: false,
+    open: '08:00',
+    close: '21:00',
+    expectedVersion: 1,
+  }),
+  missingInput: () => ({
+    locationId: MISSING_ROW_ID,
+    weekday: 7,
+    closed: true,
+    expectedVersion: 1,
+  }),
+  lockTarget: (f) => ({ table: 'location', id: f.locationId }),
+  unitId: (f) => f.locationId,
+  snapshot: (db, f) => locationSnapshot(db, f.locationId),
+});
+
 /**
  * Rows of every write op (T015, T016: the location ops; T017: createService, updateService;
  * T018: setServiceActive, deleteService; T019: createBarber, renameBarber; T020:
- * setBarberActive, deleteBarber; T021: setBarberServices).
+ * setBarberActive, deleteBarber; T021: setBarberServices; T022: setOpeningHours).
  */
 export const WRITE_CASES: readonly WriteCase[] = [
   createLocationRow,
@@ -619,4 +671,5 @@ export const WRITE_CASES: readonly WriteCase[] = [
   setBarberActiveRow,
   deleteBarberRow,
   setBarberServicesRow,
+  setOpeningHoursRow,
 ];

@@ -21,6 +21,7 @@ export {
   setLocationActive,
   updateLocation,
 } from './locations';
+export { setOpeningHours } from './opening-hours';
 export {
   createService,
   deleteService,
@@ -49,6 +50,7 @@ export type {
   SetLocationActiveInput,
   UpdateLocationInput,
 } from './schemas/location';
+export type { SetOpeningHoursInput } from './schemas/schedule';
 export type {
   CreateServiceInput,
   DeleteServiceInput,
