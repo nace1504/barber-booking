@@ -190,6 +190,10 @@ export const setLocationActive = defineWriteOp(
  * - any other row referencing the location (appointment from F3) makes the DELETE fail with
  *   23503, mapped by runWriteTx with `operation: 'delete'` to "chỉ có thể ngừng hoạt động"
  *   (by table name, never by message text; decision of 2026-11-29).
+ * Limit (R6-G4): `{ operation: 'delete' }` applies to the whole transaction, so a 23503 raised by
+ * any other statement of this function would be reported as a deletion error too. Keep the
+ * DELETE the only statement here that can raise 23503 (same rule for deleteService, T018, and
+ * deleteBarber, T020).
  */
 export const deleteLocation = defineWriteOp(
   {
