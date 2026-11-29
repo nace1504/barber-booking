@@ -15,6 +15,12 @@
 //             `npm run db:migrate` passes `--node-env=development`). A NODE_ENV that is set,
 //             even empty or "production", always wins over this flag, so it can never turn a
 //             production environment into a local one.
+//
+// Note (R5-G6): `npm run db:migrate` / `db:migrate:down` always pass `--local
+// --node-env=development`, so on a machine without NODE_ENV they are accepted as development.
+// The consequence is bounded: they can only reach the local default (localhost:5432), and since
+// R5-G1 they refuse to run when DATABASE_MIGRATOR_URL is set. Real environments run
+// `node scripts/migrate.mjs up` with DATABASE_MIGRATOR_URL, never the npm scripts.
 import { readdirSync, readFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
