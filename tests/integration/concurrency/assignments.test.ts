@@ -34,6 +34,7 @@ import {
   assertBothPassedBarrier,
   assertSawLockWait,
   createRace,
+  lockWaiters,
   openRaceClients,
   runs,
   waitForLockWait,
@@ -167,6 +168,31 @@ function hookLog() {
       events.lastIndexOf(before) >= 0 && events.lastIndexOf(before) < events.lastIndexOf(after),
     events: () => [...events],
   };
+}
+
+/**
+ * Statements side A (client A) was seen waiting on while `during` runs, polled by the observer
+ * next to the race's own watcher (the observer client queues the two loops).
+ */
+async function watchSideAWaits<T>(
+  during: () => Promise<T>,
+): Promise<{ value: T; waits: string[] }> {
+  const waits: string[] = [];
+  let done = false;
+  const watch = (async () => {
+    while (!done) {
+      for (const w of await lockWaiters(clients.observer.sql, [clients.pids.a])) {
+        waits.push(w.query ?? '<null>');
+      }
+      await new Promise((resolve) => setTimeout(resolve, 2));
+    }
+  })();
+  try {
+    return { value: await during(), waits };
+  } finally {
+    done = true;
+    await watch;
+  }
 }
 
 /**
@@ -307,15 +333,25 @@ describe('B-05 setBarberServices ↔ deleteService', () => {
     const log = hookLog();
     const race = createRace(clients, { delay: DELAY });
     const results: RaceResult<unknown, unknown>[] = [];
+    let sideAWaited = 0;
     for (let i = 0; i < N; i += 1) {
       const f = await fixture();
       log.clear();
-      const r = await race.run(
-        (callTag) => assign(f.barberId, f.serviceId, clients.a, callTag),
-        (callTag) => remove(f.serviceId, clients.b, callTag),
+      const { value: r, waits } = await watchSideAWaits(() =>
+        race.run(
+          (callTag) => assign(f.barberId, f.serviceId, clients.a, callTag),
+          (callTag) => remove(f.serviceId, clients.b, callTag),
+        ),
       );
       results.push(r);
       const where = `run ${i + 1} (hooks ${log.events().join(',')})`;
+      // C7: whenever the assigning side waits, it waits on its FOR SHARE of the service (step 5),
+      // never on a later write or FK check (without FOR SHARE it would wait on the INSERT).
+      expect(
+        waits.filter((q) => q !== SERVICES_SHARED_LOCK_SQL),
+        `${where}: other statements side A waited on`,
+      ).toEqual([]);
+      if (waits.length > 0) sideAWaited += 1;
       expect(r.b, where).toEqual({ ok: true, value: { ok: true } });
       if (r.a.ok) {
         expect(r.a.value, where).toEqual({ ok: true, newVersion: 2 });
@@ -332,5 +368,7 @@ describe('B-05 setBarberServices ↔ deleteService', () => {
       await expectCleanInvariants(where);
     }
     checkEvidence(results);
+    // The assigning side was seen waiting (on its FOR SHARE) at least once.
+    expect(sideAWaited, 'iterations where side A waited on a lock').toBeGreaterThan(0);
   });
 });
