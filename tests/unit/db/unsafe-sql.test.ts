@@ -124,14 +124,53 @@ describe('R7-1 ESLint refuses sql.unsafe outside the allowed calls', { timeout: 
     }
   });
 
-  it('scripts/migrate.mjs: only unsafe(readFileSync(...)) is allowed; other scripts get no exception', async () => {
+  it('R8-G2 scripts/migrate.mjs: only unsafe(readFileSync(X.upPath | X.downPath, "utf8")); other files get no exception', async () => {
     const migrationRun = "await tx.unsafe(readFileSync(next.upPath, 'utf8'));";
-    expect(await unsafeReports('scripts/migrate.mjs', migrationRun)).toBe(0);
-    for (const code of ['await tx.unsafe(text);', 'await tx.unsafe(`DROP ${x}`);']) {
+    for (const code of [migrationRun, "await tx.unsafe(readFileSync(m.downPath, 'utf8'));"]) {
+      expect(await unsafeReports('scripts/migrate.mjs', code), code).toBe(0);
+    }
+    for (const code of [
+      'await tx.unsafe(text);',
+      'await tx.unsafe(`DROP ${x}`);',
+      "await tx.unsafe(readFileSync(path, 'utf8'));",
+      "await tx.unsafe(readFileSync(process.argv[2], 'utf8'));",
+      "await tx.unsafe(readFileSync(next.sqlPath, 'utf8'));",
+      "await tx.unsafe(readFileSync(next['upPath'], 'utf8'));",
+      'await tx.unsafe(readFileSync(next.upPath));',
+      "await tx.unsafe(readFileSync(next.upPath, 'latin1'));",
+      "await tx.unsafe(readFileSync(next.upPath, 'utf8'), [x]);",
+      "await tx.unsafe(fs.readFileSync(next.upPath, 'utf8'));",
+    ]) {
       expect(await unsafeReports('scripts/migrate.mjs', code), code).toBe(1);
     }
     expect(await unsafeReports('scripts/__unsafe_probe__.mjs', migrationRun)).toBe(1);
     expect(await unsafeReports(`${OTHER_FILE}.ts`, migrationRun)).toBe(1);
+  });
+
+  it('R8-G2 import or re-export of unsafe (any module) and of file (postgres) → reported', async () => {
+    for (const code of [
+      "import { unsafe } from 'postgres';",
+      "import { unsafe as run } from './db';",
+      "export { unsafe } from 'postgres';",
+    ]) {
+      expect(await unsafeReports(`${OTHER_FILE}.ts`, code), code).toBe(1);
+    }
+    for (const code of [
+      "import { file } from 'postgres';",
+      "import { file as run } from 'postgres';",
+      "import { 'file' as run } from 'postgres';",
+      "import { file } from 'postgres/cjs';",
+      "export { file } from 'postgres';",
+    ]) {
+      expect(await fileReports(`${OTHER_FILE}.ts`, code), code).toBe(1);
+    }
+    for (const code of [
+      "import { file } from './upload';",
+      "import { file } from 'postgres-like';",
+      "import postgres, { type Sql } from 'postgres';",
+    ]) {
+      expect(await rawSqlReports(`${OTHER_FILE}.ts`, code), code).toBe(0);
+    }
   });
 
   it('R8-G1 tests/ and the root config files are out of scope', async () => {

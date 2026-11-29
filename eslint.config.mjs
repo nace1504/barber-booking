@@ -37,8 +37,9 @@ const noDangerousHtml = [
 // R7-1: `unsafe` (raw SQL text of postgres.js) is checked on the syntax tree, in the scope of
 // R8-G1 above (every extension). Comments are not part of the tree, so they never count.
 // Exceptions: src/server/db/tx.ts may call it with one of the lock statement constants as first
-// argument (R6-4, rp02 compares against them); scripts/migrate.mjs may call it with the text of a
-// migration file read by readFileSync (migrations are SQL files, run verbatim by design).
+// argument (R6-4, rp02 compares against them); scripts/migrate.mjs may call it only as
+// `….unsafe(readFileSync(X.upPath, 'utf8'))` or with `X.downPath` (R8-G2): the path is a field of
+// a migration entry from listMigrations (migrations are SQL files, run verbatim by design).
 // Known limits: a computed key built at run time (`sql['uns' + 'afe']`, `sql[key]`) cannot be
 // seen statically and is left to code review; inline `eslint-disable` comments are ignored
 // (R8-2). Shadowing a lock constant in tx.ts is pinned by tests/unit/db/unsafe-sql.test.ts.
@@ -65,6 +66,9 @@ const unsafeOtherForms = [
   "Literal[value='unsafe']",
   "TemplateLiteral[expressions.length=0][quasis.0.value.cooked='unsafe']",
   "ObjectPattern > Property[computed=false][key.name='unsafe']",
+  // R8-G2: `import { unsafe } from '…'` and `export { unsafe } from '…'`, whatever the module.
+  "ImportSpecifier[imported.name='unsafe']",
+  "ExportNamedDeclaration[source] > ExportSpecifier[local.name='unsafe']",
 ].map((selector) => ({ selector, message: UNSAFE_MESSAGE }));
 
 // R8-1: `file` of postgres.js runs the SQL text of a file, so it is refused like `unsafe`, with no
@@ -81,20 +85,32 @@ const FILE_TEXT = [
   "Literal[value='file']",
   "TemplateLiteral[expressions.length=0][quasis.0.value.cooked='file']",
 ];
+/** "postgres" or a subpath ("postgres/…"); an esquery regex cannot hold a plain slash. */
+const POSTGRES_MODULE = '/^postgres($|[^-_.a-z0-9])/';
 const fileForms = [
   "MemberExpression[computed=false][property.name='file']",
   ...FILE_TEXT.map((text) => `MemberExpression[computed=true] > ${text}.property`),
   "ObjectPattern > Property[computed=false][key.name='file']",
   ...FILE_TEXT.map((text) => `ObjectPattern > Property > ${text}.key`),
   ...FILE_TEXT.map((text) => `CallExpression[callee.object.name='Reflect'] > ${text}`),
+  // R8-G2: `import { file } from 'postgres'` (also `'file' as x`) and its re-export. Only from
+  // postgres: `file` is a common export name of other modules.
+  `ImportDeclaration[source.value=${POSTGRES_MODULE}] > ImportSpecifier[imported.name='file']`,
+  `ImportDeclaration[source.value=${POSTGRES_MODULE}] > ImportSpecifier[imported.value='file']`,
+  `ExportNamedDeclaration[source.value=${POSTGRES_MODULE}] > ExportSpecifier[local.name='file']`,
 ].map((selector) => ({ selector, message: FILE_MESSAGE }));
 
 const txAllowedCall =
   `CallExpression[arguments.0.type='Identifier']` +
   `[arguments.0.name=${LOCK_SQL_CONSTANTS.toString()}]`;
+// R8-G2: exactly `….unsafe(readFileSync(X.upPath, 'utf8'))` or `X.downPath`, nothing else.
 const migrateAllowedCall =
   "CallExpression[arguments.length=1][arguments.0.type='CallExpression']" +
-  "[arguments.0.callee.type='Identifier'][arguments.0.callee.name='readFileSync']";
+  "[arguments.0.callee.type='Identifier'][arguments.0.callee.name='readFileSync']" +
+  "[arguments.0.arguments.length=2][arguments.0.arguments.0.type='MemberExpression']" +
+  '[arguments.0.arguments.0.computed=false]' +
+  '[arguments.0.arguments.0.property.name=/^(upPath|downPath)$/]' +
+  "[arguments.0.arguments.1.value='utf8']";
 
 export default defineConfig(
   {
