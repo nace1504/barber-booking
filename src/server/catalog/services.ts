@@ -27,6 +27,7 @@ import { expectedVersionOf, parseInput } from './schemas/parse';
 import {
   createServiceSchema,
   deleteServiceSchema,
+  LIST_SERVICES_LIMIT,
   listServiceAuditSchema,
   setServiceActiveSchema,
   updateServiceSchema,
@@ -355,13 +356,14 @@ export async function listServiceAudit(
 }
 
 /**
- * R7-G3 (owner decision): at most this many rows are read by listServices. Beyond it the list is
+ * R7-G3 (owner decision): at most LIST_SERVICES_LIMIT rows are read by listServices (constant in
+ * schemas/service.ts, re-exported here). Beyond it the list is
  * cut, without an error: the rows kept are the first ones by (name_key, id), then sorted as usual.
  * R8-G3: when the list is really cut (the query reads one row more than the limit and gets it),
  * `catalog.list_services_truncated` is logged as a warning with the limit only (no name or other
  * value, C1). Exactly LIST_SERVICES_LIMIT services are not cut, so they log nothing.
  */
-export const LIST_SERVICES_LIMIT = 500;
+export { LIST_SERVICES_LIMIT };
 
 /**
  * G-11: the chain-wide list of services, active or not, for the owner and every manager (to

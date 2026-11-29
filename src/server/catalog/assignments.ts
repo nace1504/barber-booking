@@ -33,7 +33,7 @@ const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/
  *   before any barber_service row is touched, like deleteService / setServiceActive which lock
  *   the service first): a missing one (never existed, or deleted meanwhile) → 404;
  * - 6: lockVersionRow(barber, services_version) → 404 / 409;
- * - 7: same set (ids compared as a sorted, de-duplicated, lowercase list) → no-op, so the same
+ * - 7: same set (ids compared as a de-duplicated, lowercase set) → no-op, so the same
  *   set in another order changes nothing (VC-13);
  * - 8: a newly added service that is inactive → RULE_VIOLATION naming it (FR-005 (3)). A service
  *   already assigned and deactivated later may stay (FR-006 (3)(4): the assignment is kept);
@@ -66,16 +66,16 @@ export const setBarberServices = defineWriteOp(
       ); // 3, 4
       // C2: an id that is not a UUID can never exist (checked after 404/403 of the barber).
       if (data.serviceIds.some((id) => !UUID_RE.test(id))) throw new AppError('NOT_FOUND');
-      const wanted = [...new Set(data.serviceIds.map((id) => id.toLowerCase()))].sort();
+      const wanted = new Set(data.serviceIds.map((id) => id.toLowerCase()));
       return withLocationLock(tx, target.locationId!, async () => {
         // 5
         const storedRows = await tx.sql<{ service_id: string }[]>`
           SELECT service_id FROM barber_service WHERE barber_id = ${target.id}`;
         const stored = new Set(storedRows.map((r) => r.service_id));
-        const added = wanted.filter((id) => !stored.has(id));
+        const added = [...wanted].filter((id) => !stored.has(id)).sort();
         const locked = await lockServicesShared(tx, added); // missing → 404
         const current = await lockVersionRow(tx, 'barber', target.id, 'services_version', expected); // 6
-        const removed = [...stored].filter((id) => !wanted.includes(id));
+        const removed = [...stored].filter((id) => !wanted.has(id));
         if (added.length === 0 && removed.length === 0) {
           return { ok: true as const, newVersion: current }; // 7
         }

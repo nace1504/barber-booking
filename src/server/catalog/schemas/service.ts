@@ -23,6 +23,12 @@ export const DURATION_MAX = 240;
 export const DURATION_STEP = 30;
 /** GA-4: the price column is a Postgres integer. */
 export const PRICE_MAX_VND = 2_147_483_647;
+/**
+ * R7-G3 (owner decision): at most this many services are read by listServices, and so at most
+ * this many can be assigned to one barber (setBarberServices). Kept here, with the other input
+ * limits, so schemas need not import the service functions.
+ */
+export const LIST_SERVICES_LIMIT = 500;
 
 export const SERVICE_MESSAGES = {
   idRequired: 'Thiếu mã dịch vụ',

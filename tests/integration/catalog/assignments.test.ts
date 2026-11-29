@@ -58,6 +58,13 @@ async function assignedOf(barberId: string): Promise<string[]> {
   return rows.map((r) => r.service_id);
 }
 
+/** Stored names of these services, in the given order. */
+async function namesOf(ids: readonly string[]): Promise<string[]> {
+  const rows = await other.sql<{ id: string; name: string }[]>`
+    SELECT id, name FROM service WHERE id IN ${other.sql(ids)}`;
+  return ids.map((id) => rows.find((r) => r.id === id)!.name);
+}
+
 async function namedService(name: string, active = true): Promise<string> {
   const [row] = await other.sql<{ id: string }[]>`
     INSERT INTO service (name, duration_min, price_vnd, active)
@@ -121,6 +128,52 @@ describe('FR-005 assign and unassign services', () => {
     );
     expect(error.message).toBe(ASSIGNMENT_MESSAGES.serviceInactive([name]));
     expect(await barberSnapshot(other, f.barberId)).toEqual(before);
+  });
+
+  it('FR-005 (3) two inactive services → both named, in name_key order (not input order)', async () => {
+    const t = await insertBarberFixture(other);
+    // Created and sent in reverse order of their names.
+    const uon = await namedService('Uốn', false);
+    const goi = await namedService('Gội', false);
+    const names = await namesOf([goi, uon]);
+    const error = await rejected(
+      setBarberServices(
+        owner,
+        { barberId: t.barberId, serviceIds: [uon, goi], expectedVersion: 1 },
+        ctx(),
+      ),
+    );
+    expect([error.code, error.message]).toEqual([
+      'RULE_VIOLATION',
+      `Dịch vụ đang ngừng hoạt động: "${names[0]}", "${names[1]}". ` +
+        'Hãy kích hoạt lại dịch vụ trước khi gán cho thợ',
+    ]);
+    expect(await assignedOf(t.barberId)).toEqual([]);
+  });
+
+  it('FR-005 (3) seven inactive services → the first 5 by name_key are named, then "và 2 dịch vụ khác"', async () => {
+    const t = await insertBarberFixture(other);
+    const ids: string[] = [];
+    for (const letter of ['G', 'F', 'E', 'D', 'C', 'B', 'A']) {
+      ids.push(await namedService(`Dịch vụ ${letter}`, false));
+    }
+    const names = await namesOf([...ids].reverse()); // A .. G
+    const error = await rejected(
+      setBarberServices(
+        owner,
+        { barberId: t.barberId, serviceIds: ids, expectedVersion: 1 },
+        ctx(),
+      ),
+    );
+    expect([error.code, error.message]).toEqual([
+      'RULE_VIOLATION',
+      `Dịch vụ đang ngừng hoạt động: ${names
+        .slice(0, 5)
+        .map((n) => `"${n}"`)
+        .join(', ')} và 2 dịch vụ khác. Hãy kích hoạt lại dịch vụ trước khi gán cho thợ`,
+    ]);
+    expect(error.message).toBe(ASSIGNMENT_MESSAGES.serviceInactive(names));
+    expect(await assignedOf(t.barberId)).toEqual([]);
   });
 
   it('FR-006 (3)(4) keeping an already-assigned service that was later deactivated is allowed (only newly added services are checked); reactivation keeps the assignment', async () => {
@@ -279,6 +332,11 @@ describe('NFR-002 / R7-3 validation', () => {
       [{ ...base, serviceIds: [42] }, ASSIGNMENT_MESSAGES.servicesInvalid],
       [{ ...base, serviceIds: ['x'.repeat(65)] }, ASSIGNMENT_MESSAGES.servicesInvalid],
       [{ ...base, serviceIds: tooMany }, ASSIGNMENT_MESSAGES.servicesTooMany],
+      // The length is checked before the elements: 501 non-strings are "too many", not "invalid".
+      [
+        { ...base, serviceIds: Array.from({ length: LIST_SERVICES_LIMIT + 1 }, () => 42) },
+        ASSIGNMENT_MESSAGES.servicesTooMany,
+      ],
       [{ ...base, serviceIds: [], locationId: f.locationId }, INPUT_MESSAGES.unknownField],
       [{ serviceIds: [], expectedVersion: 1 }, BARBER_MESSAGES.idRequired],
     ] as const) {
