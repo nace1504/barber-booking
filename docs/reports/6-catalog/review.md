@@ -193,7 +193,7 @@ Không có.
 ### Gợi ý
 | # | Nguồn | Vấn đề | Xử lý |
 | --- | --- | --- | --- |
-| R7-G1 | security | Ký tự vô hình không thuộc Cc/Cf vẫn lọt (Hangul filler U+3164/U+115F/U+FFA0, U+034F, U+FE00-FE0F, U+2800, dấu kết hợp chồng); hai tên trông giống nhau qua được UNIQUE. Chỉ owner ghi được. | Chờ chủ dự án: chấp nhận rủi ro hoặc thêm danh sách đen filler. |
+| R7-G1 | security | Ký tự vô hình không thuộc Cc/Cf vẫn lọt (Hangul filler U+3164/U+115F/U+FFA0, U+034F, U+FE00-FE0F, U+2800, dấu kết hợp chồng); hai tên trông giống nhau qua được UNIQUE. Chỉ owner ghi được. | Chủ dự án chấp nhận rủi ro (sau báo cáo T017): không lập danh sách đen. |
 | R7-G2 | security | `description` lưu xuống dòng thật: hiển thị bằng CSS `white-space: pre-line`, không `dangerouslySetInnerHTML`, không thay `\n` bằng `<br>` qua HTML. | Ghi vào T037. |
 | R7-G3 | security | `listServices` không giới hạn số dòng. | Đề xuất `LIMIT` an toàn (ví dụ 1000). |
 | R7-G4 | security | `DATABASE_MIGRATOR_URL` rỗng/khoảng trắng coi như chưa đặt: không có kịch bản biến URL production thành local. | Chấp nhận. |
@@ -202,6 +202,33 @@ Không có.
 | R7-G7 | code | `updateService` bước 6 dùng hai câu thay vì một `SELECT ... FOR UPDATE` như plan; đúng về logic. | Ghi nhận; xem lại nếu đo thấy chậm. |
 | R7-G8 | code | Comment quá dài ở `migrate.mjs:14`, `resolveMigratorUrl`, `rp02-lock-required.test.ts:19`. | Thẩm mỹ. |
 | R7-G9 | code | R6-4 sửa `tx.ts` (khóa/giao dịch) nhưng đợt này chạy liền sang T017. | Theo chỉ thị của chủ dự án ("làm nốt ... rồi T017"); ghi nhận. |
+
+### Bất đồng
+Không có.
+
+## Đợt 8: merge `main` và sửa sau review đợt 7 (`git diff 711f4ca..85340f4`, 2026-11-29)
+Phạm vi: merge `711f4ca` (gộp `main` có công cụ `/night`; chỉ thêm 6 file `/night` và 4 dòng `.gitignore`, không đổi file nào của F1; `.gitignore` vẫn bỏ qua `.env*`, `.next/`, `.night/`), rồi `121244d` (R7-1), `8eb1257` (R7-2), `299b525` (R7-3), `d561a89` (khóa nhật ký theo tên cột thật `name`, `description`, `duration_min`, `price_vnd`), `073f767` (R7-G3 LIMIT 500), `c67ccf1` (R7-G5), `9ffa42d` (R7-G6), `ff33eb0` (R7-G8), `2b81974` (tasks), `85340f4` (báo cáo). Hai reviewer xác nhận các mục đợt 7 làm đúng quyết định; luật ESLint bắt đủ các dạng truy cập `unsafe` thường gặp và có ca đối chứng; khóa nhật ký lấy từ hằng phía server, không giả mạo được từ ứng dụng.
+
+### Phải sửa
+Không có.
+
+### Nên sửa
+| # | Nguồn | Vị trí | Vấn đề | Xử lý |
+| --- | --- | --- | --- | --- |
+| R8-1 | security | `eslint.config.mjs:31-68` | Luật R7-1 không chặn `sql.file(path)` của postgres.js, cũng chạy SQL thô (đã thử: lint không báo). | Đề xuất: thêm `file` vào cùng bộ selector, kèm ca test. |
+| R8-2 | security | `eslint.config.mjs:98-126` | Một dòng `eslint-disable` tắt được luật; hiện `src/`, `scripts/` không có comment nào như vậy. | Chờ chủ dự án: bật `linterOptions.noInlineConfig` cho `src/`, `scripts/` (security khuyến nghị bật), kèm ca test. |
+| R8-3 | code | `tests/integration/catalog/services.test.ts:450`, `P4-T017.md` | Tên test và báo cáo nói kiểm `updated_at` nhưng `serviceSnapshot` không đọc cột này. | Đề xuất: đọc `updated_at` trước/sau trong ca này. |
+| R8-4 | code | `rp02-lock-required.test.ts:21` | Comment R7-G8 vẫn dài 130 ký tự (ghép nhầm). | Thẩm mỹ. |
+
+### Gợi ý
+| # | Nguồn | Vấn đề | Xử lý |
+| --- | --- | --- | --- |
+| R8-G1 | security | `.jsx` và file `.ts` ngoài `src/`, `scripts/` không được lint (thoát cả luật `unsafe` lẫn TM-08). | Đề xuất: thêm `jsx`, áp luật cho toàn repo trừ `tests/**` và file cấu hình. |
+| R8-G2 | code + security | Ngoại lệ `migrate.mjs` chỉ đòi tham số là lời gọi hàm tên `readFileSync`; `import { unsafe }` (ImportSpecifier) không bị bắt. Code hiện không có nguồn SQL ngoài thư mục migration. | Đề xuất: siết selector (đối số `upPath`/`downPath` hoặc một helper duy nhất), thêm selector `ImportSpecifier`. |
+| R8-G3 | code + security | `listServices` cắt ở 500 dòng mà không báo; không ảnh hưởng quyền. | Chờ chủ dự án: thêm cờ `truncated` hoặc `log.warn`, hay giữ. |
+| R8-G4 | code | `tasks.md` T017 chưa đồng bộ "File chạm" và danh sách test (còn `field "Giá"`). | Đề xuất đồng bộ. |
+| R8-G5 | code | Comment `migrate.mjs:127` "the only unsafe call" sai (có hai lời gọi). | Đề xuất sửa chữ. |
+| R8-G6 | code | `docs/architecture.md:38` chưa nhắc `src/lib/service-audit.ts`. | Đề xuất cập nhật (tech-writer). |
 
 ### Bất đồng
 Không có.
