@@ -228,6 +228,29 @@ describe('FR-001 create', () => {
     expect((await getLocation(owner, { locationId: created.id }, ctx())).address).toBe(address);
   });
 
+  it('R6-2 a 1 MB name/address/phone → 422 naming the field at once, nothing written', async () => {
+    const count = await locationCount();
+    const huge = 'ạ'.repeat(1024 * 1024);
+    for (const [field, message] of [
+      ['name', 'Tên dài tối đa 100 ký tự'],
+      ['address', LOCATION_MESSAGES.addressTooLong],
+      ['phone', LOCATION_MESSAGES.phoneInvalid],
+    ] as const) {
+      const error = await rejected(
+        createLocation(owner, { ...valid(uniqueName('Cơ sở')), [field]: huge }, ctx()),
+      );
+      expect(error.code, field).toBe('VALIDATION_ERROR');
+      expect(error.message, field).toBe(message);
+    }
+    const f = await insertLocationFixture(other);
+    const error = await rejected(
+      updateLocation(owner, { ...valid(f.name), locationId: huge, expectedVersion: 1 }, ctx()),
+    );
+    expect(error.code).toBe('VALIDATION_ERROR');
+    expect(error.message).toBe(LOCATION_MESSAGES.idInvalid);
+    expect(await locationCount()).toBe(count + 1);
+  });
+
   it('RP-3 GA-2 a name sent in NFD with edge spaces is stored in NFC, trimmed', async () => {
     const name = uniqueName('Cơ sở Thủ Đức');
     const created = await createLocation(owner, valid(`  ${name.normalize('NFD')} `), ctx());

@@ -18,6 +18,33 @@ const FORBIDDEN_FREE_TEXT_EXCEPT_LF = /(?!\n)[\p{Cc}\p{Cf}\p{Cs}\p{Zl}\p{Zp}]/u;
 /** Maximum name lengths in characters (code points), measured on the normalized value (GA-2). */
 export const NAME_MAX_LENGTH = { location: 100, service: 100, barber: 50 } as const;
 
+/** GA-2 maximum lengths of free text, in characters (code points) of the normalized value. */
+export const FREE_TEXT_MAX_LENGTH = { address: 200, description: 500, reason: 200 } as const;
+
+/** Raw limit for a field whose GA-2 limit is `normalizedMax`: 4 × GA-2, at least 64 (R6-2). */
+export function rawLimitFor(normalizedMax: number): number {
+  return Math.max(64, 4 * normalizedMax);
+}
+
+/**
+ * Raw length limits (review R6-2, owner decision): checked with zod `.max(N)` in UTF-16 code
+ * units on the string as received, before any normalization or transform, so a very long input
+ * is rejected in O(1) without being normalized. 4 × the GA-2 limit (a code point is at most two
+ * UTF-16 units, NFD may split a Vietnamese letter into up to three code points), at least 64.
+ * The GA-2 limit is still checked after normalization. Phone (no GA-2 figure: 11 digits → 44)
+ * and ids get the floor of 64.
+ */
+export const RAW_MAX_LENGTH = {
+  locationName: rawLimitFor(NAME_MAX_LENGTH.location), // 400
+  serviceName: rawLimitFor(NAME_MAX_LENGTH.service), // 400
+  barberName: rawLimitFor(NAME_MAX_LENGTH.barber), // 200
+  address: rawLimitFor(FREE_TEXT_MAX_LENGTH.address), // 800
+  description: rawLimitFor(FREE_TEXT_MAX_LENGTH.description), // 2000
+  reason: rawLimitFor(FREE_TEXT_MAX_LENGTH.reason), // 800
+  phone: rawLimitFor(11), // 64
+  id: 64,
+} as const;
+
 export type NameRejectionReason = 'empty' | 'invalid_character';
 
 export type NormalizeNameResult =
@@ -60,21 +87,26 @@ export function charLength(value: string): number {
 /**
  * Zod schema for a name field: accepts a string, outputs the normalized name, and fails with a
  * Vietnamese message when normalizeName rejects it or the normalized value exceeds `maxLength`.
+ * A raw string longer than rawLimitFor(maxLength) UTF-16 units is rejected first, unnormalized.
  * Feature schemas (T015, T017, T019) must use this instead of their own trim/NFC logic.
  */
 export function nameSchema(maxLength: number) {
-  return z.string({ error: NAME_REJECTION_MESSAGES.empty }).transform((raw, ctx) => {
-    const result = normalizeName(raw);
-    if (!result.ok) {
-      ctx.addIssue({ code: 'custom', message: NAME_REJECTION_MESSAGES[result.reason] });
-      return z.NEVER;
-    }
-    if (charLength(result.value) > maxLength) {
-      ctx.addIssue({ code: 'custom', message: `Tên dài tối đa ${maxLength} ký tự` });
-      return z.NEVER;
-    }
-    return result.value;
-  });
+  const tooLong = `Tên dài tối đa ${maxLength} ký tự`;
+  return z
+    .string({ error: NAME_REJECTION_MESSAGES.empty })
+    .max(rawLimitFor(maxLength), { error: tooLong }) // R6-2: raw limit, before normalization
+    .transform((raw, ctx) => {
+      const result = normalizeName(raw);
+      if (!result.ok) {
+        ctx.addIssue({ code: 'custom', message: NAME_REJECTION_MESSAGES[result.reason] });
+        return z.NEVER;
+      }
+      if (charLength(result.value) > maxLength) {
+        ctx.addIssue({ code: 'custom', message: tooLong });
+        return z.NEVER;
+      }
+      return result.value;
+    });
 }
 
 /**
