@@ -106,6 +106,8 @@ const fileForms = [
   `ImportDeclaration[source.value=${POSTGRES_MODULE}] > ImportSpecifier[imported.name='file']`,
   `ImportDeclaration[source.value=${POSTGRES_MODULE}] > ImportSpecifier[imported.value='file']`,
   `ExportNamedDeclaration[source.value=${POSTGRES_MODULE}] > ExportSpecifier[local.name='file']`,
+  // R9-G2: `export { 'file' as x } from 'postgres'`, like the string form of the import above.
+  `ExportNamedDeclaration[source.value=${POSTGRES_MODULE}] > ExportSpecifier[local.value='file']`,
 ].map((selector) => ({ selector, message: FILE_MESSAGE }));
 
 const txAllowedCall =

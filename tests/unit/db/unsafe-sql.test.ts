@@ -163,6 +163,7 @@ describe('R7-1 ESLint refuses sql.unsafe outside the allowed calls', { timeout: 
       "import { 'file' as run } from 'postgres';",
       "import { file } from 'postgres/cjs';",
       "export { file } from 'postgres';",
+      "export { 'file' as run } from 'postgres';",
     ]) {
       expect(await fileReports(`${OTHER_FILE}.ts`, code), code).toBe(1);
     }
