@@ -1,18 +1,122 @@
 // Opening hours of a location, one weekday at a time (FR-008 (1)-(5), D4, D6, D16; plan flow 3,
 // "Kiểm phiên bản": location.schedule_version). Follows the 10-step protocol of the plan (see
 // locations.ts). Signature: (actor, input, ctx); `ctx` is built by server code or tests only.
-// The D19 check (shifts outside the new hours block the change, G-6) is added at step 8 by T023.
+// Step 8 is the D19 check (T023, G-6): shifts outside the new hours block the change.
+import { formatDate, formatTime, formatWeekday } from '../../lib/format';
+import { compareVi } from '../../lib/normalize';
 import type { Actor } from '../auth/actor';
 import { requireActor } from '../auth/authorize';
 import { resolveAndAuthorize } from '../auth/resolve';
-import { runWriteTx, withLocationLock, type WriteContext } from '../db/tx';
+import { todayVN } from '../db/today';
+import { runWriteTx, withLocationLock, type Tx, type WriteContext } from '../db/tx';
 import { bumpVersion, lockVersionRow } from '../db/version';
+import { AppError } from '../errors';
 import { testHooks } from '../test-hooks';
 import { defineWriteOp } from './define-op';
 import { setOpeningHoursSchema, type SetOpeningHoursInput } from './schemas/schedule';
 import { expectedVersionOf, parseInput } from './schemas/parse';
 import type { WriteResult } from './types';
 import { parseExpectedVersion } from './version';
+
+/** A shift that would fall outside the new opening hours (D19). `workDate` null = template. */
+export type BlockingShift = {
+  barberName: string;
+  barberId: string;
+  workDate: string | null;
+  startMin: number;
+  endMin: number;
+};
+
+/** "T, Mẫu tuần, Thứ Hai, 08:00-12:00" or "T, 14/12/2026, 19:00-20:00" (plan "Giao diện"). */
+function describeShift(shift: BlockingShift, weekday: number): string {
+  const when =
+    shift.workDate === null ? `Mẫu tuần, ${formatWeekday(weekday)}` : formatDate(shift.workDate);
+  return `${shift.barberName}, ${when}, ${formatTime(shift.startMin)}-${formatTime(shift.endMin)}`;
+}
+
+export const OPENING_HOURS_MESSAGES = {
+  /**
+   * D19 / FR-008 (6)-(9): every blocking shift, in the order given (by barber name, then the
+   * template before exceptions, then date and start time). C3: says what to do.
+   */
+  shiftsOutsideHours: (
+    weekday: number,
+    hours: { open: number; close: number } | null,
+    shifts: readonly BlockingShift[],
+  ) => {
+    const day = formatWeekday(weekday);
+    const head =
+      hours === null
+        ? `Không thể đóng cửa ${day} vì còn các ca làm sau vào ngày này`
+        : `Không thể đổi giờ mở cửa ${day} thành ${formatTime(hours.open)}-${formatTime(hours.close)} vì các ca làm sau nằm ngoài giờ mới`;
+    const list = shifts.map((s) => describeShift(s, weekday)).join('; ');
+    return `${head}: ${list}. Hãy sửa hoặc xóa các ca này trước rồi lưu lại`;
+  },
+} as const;
+
+/** Code-unit order (ids, 'YYYY-MM-DD' dates): stable whatever the locale. */
+function compareText(a: string, b: string): number {
+  return a < b ? -1 : a > b ? 1 : 0;
+}
+
+/**
+ * D19 (plan flow 3): in one query, every template shift of weekday X and every exception shift
+ * dated today or later (Vietnam time, NFR-003 (2)) on weekday X, of the barbers of the location
+ * (active or not, GT-12), that lies outside [open, close); every such shift when closed. A shift
+ * touching the new bounds is inside (ranges are half-open). Runs under the location lock, which
+ * every write of shifts takes, so the result cannot change before the write.
+ */
+async function findBlockingShifts(
+  tx: Tx,
+  locationId: string,
+  weekday: number,
+  hours: { open: number; close: number } | null,
+): Promise<BlockingShift[]> {
+  const today = await todayVN(tx);
+  const closed = hours === null;
+  const open = hours?.open ?? 0;
+  const close = hours?.close ?? 0;
+  const rows = await tx.sql<
+    {
+      barber_name: string;
+      barber_id: string;
+      work_date: string | null;
+      start_min: number;
+      end_min: number;
+    }[]
+  >`
+    WITH shifts AS (
+      SELECT t.barber_id, NULL::text AS work_date, t.start_min, t.end_min
+      FROM shift_template t
+      WHERE t.weekday = ${weekday}
+      UNION ALL
+      SELECT e.barber_id, e.work_date::text, e.start_min, e.end_min
+      FROM shift_exception e
+      WHERE e.work_date >= ${today}::date AND extract(isodow FROM e.work_date) = ${weekday}
+    )
+    SELECT b.display_name AS barber_name, b.id AS barber_id, s.work_date,
+           s.start_min::int AS start_min, s.end_min::int AS end_min
+    FROM shifts s
+    JOIN barber b ON b.id = s.barber_id
+    WHERE b.location_id = ${locationId}
+      AND (${closed}::boolean OR s.start_min < ${open} OR s.end_min > ${close})`;
+  return rows
+    .map((r) => ({
+      barberName: r.barber_name,
+      barberId: r.barber_id,
+      workDate: r.work_date,
+      startMin: r.start_min,
+      endMin: r.end_min,
+    }))
+    .sort(
+      (a, b) =>
+        compareVi(a.barberName, b.barberName) ||
+        compareText(a.barberId, b.barberId) ||
+        // The template (no date) first, then exceptions by date ('YYYY-MM-DD' sorts as text).
+        compareText(a.workDate ?? '', b.workDate ?? '') ||
+        a.startMin - b.startMin,
+    );
+}
 
 /**
  * FR-008: sets one weekday of a location to closed (no opening_hours row, FR-008 (5)) or to one
@@ -23,7 +127,7 @@ import { parseExpectedVersion } from './version';
  * - 5: withLocationLock (a location deleted after step 3 → 404, VC-8 (4));
  * - 6: lockVersionRow(location, schedule_version) → 404 / 409;
  * - 7: same state as stored (closed and no row, or the same range) → no-op (VC-13);
- * - 8: (T023: D19);
+ * - 8: D19, a shift outside the new hours → RULE_VIOLATION listing them all (FR-008 (6)-(9));
  * - 9: deletes the row (closed) or upserts it, then bumps schedule_version.
  * Format, 30-minute marks, open < close and the weekday are checked by the schema (step 2), so
  * the opening_hours CHECK constraints are only the last line.
@@ -73,7 +177,15 @@ export const setOpeningHours = defineWriteOp(
             stored.open_min === data.open &&
             stored.close_min === data.close;
         if (unchanged) return { ok: true as const, newVersion: current };
-        // 8: D19 (T023)
+        // 8: D19
+        const hours = data.closed ? null : { open: data.open, close: data.close };
+        const blocking = await findBlockingShifts(tx, target.id, data.weekday, hours);
+        if (blocking.length > 0) {
+          throw new AppError(
+            'RULE_VIOLATION',
+            OPENING_HOURS_MESSAGES.shiftsOutsideHours(data.weekday, hours, blocking),
+          );
+        }
         await testHooks.run('betweenCheckAndWrite', tx.call);
         // 9
         if (data.closed) {
