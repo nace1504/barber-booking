@@ -9,7 +9,7 @@ import type { Actor } from '../auth/actor';
 import { authorize, requireActor } from '../auth/authorize';
 import { resolveAndAuthorize } from '../auth/resolve';
 import { getDbClient } from '../db/client';
-import { DB_MESSAGES, mapDbError } from '../db/errors';
+import { DB_MESSAGES } from '../db/errors';
 import { runWriteTx, withLocationLock, type WriteContext } from '../db/tx';
 import { bumpVersion, lockVersionRow } from '../db/version';
 import { AppError } from '../errors';
@@ -26,6 +26,7 @@ import {
   type SetLocationActiveInput,
   type UpdateLocationInput,
 } from './schemas/location';
+import { runRead } from './read';
 import { expectedVersionOf, parseInput } from './schemas/parse';
 import type { CreateResult, DeleteResult, ReadContext, WriteResult } from './types';
 import { parseExpectedVersion } from './version';
@@ -63,15 +64,6 @@ function toView(row: LocationRow): LocationView {
     version: row.version,
     scheduleVersion: row.schedule_version,
   };
-}
-
-/** Admin reads: any database error becomes an AppError (C1: no raw error reaches the client). */
-async function runRead<T>(fn: () => Promise<T>): Promise<T> {
-  try {
-    return await fn();
-  } catch (error) {
-    throw mapDbError(error);
-  }
 }
 
 /** FR-001: creates an active location. Owner only; no target and no lock (LOCK_EXEMPT_OPS). */

@@ -6,13 +6,17 @@ import type { Actor } from '../../../src/server/auth/actor';
 import type { WriteOp } from '../../../src/server/catalog/define-op';
 import {
   createLocation,
+  createService,
   deleteLocation,
   setLocationActive,
   updateLocation,
+  updateService,
   type CreateLocationInput,
+  type CreateServiceInput,
   type DeleteLocationInput,
   type SetLocationActiveInput,
   type UpdateLocationInput,
+  type UpdateServiceInput,
 } from '../../../src/server/catalog/index';
 import type { DbClient } from '../../../src/server/db/client';
 import type { WriteContext } from '../../../src/server/db/tx';
@@ -254,10 +258,122 @@ const deleteLocationRow = writeCase<LocationFixture, DeleteLocationInput>({
   snapshot: (db, f) => locationSnapshot(db, f.locationId),
 });
 
-/** Rows of every write op (T015, T016: the location ops). */
+// --- Services (T017). --------------------------------------------------------------------------
+
+/** Stored values of a service fixture (description NULL: VC-13 (a) sends "" for it). */
+export const SERVICE_FIXTURE = { durationMin: 30, priceVnd: 100_000 } as const;
+
+export type ServiceFixture = { serviceId: string; name: string };
+
+export async function insertServiceFixture(
+  db: DbClient,
+  label = 'Dịch vụ',
+): Promise<ServiceFixture> {
+  const name = uniqueName(label);
+  const [row] = await db.sql<{ id: string }[]>`
+    INSERT INTO service (name, duration_min, price_vnd)
+    VALUES (${name}, ${SERVICE_FIXTURE.durationMin}, ${SERVICE_FIXTURE.priceVnd}) RETURNING id`;
+  return { serviceId: row!.id, name };
+}
+
+/** Number of service_audit entries of a service (the log is append-only and shared, GT-8). */
+export async function auditCountOf(db: DbClient, serviceId: string): Promise<number> {
+  const [row] = await db.sql<{ n: number }[]>`
+    SELECT count(*)::int AS n FROM service_audit WHERE service_id = ${serviceId}`;
+  return row!.n;
+}
+
+/** Service row, its version and its audit entries. */
+export async function serviceSnapshot(db: DbClient, serviceId: string): Promise<CaseSnapshot> {
+  const [row] = await db.sql<
+    {
+      name: string;
+      description: string | null;
+      duration_min: number;
+      price_vnd: number;
+      active: boolean;
+      version: number;
+    }[]
+  >`
+    SELECT name, description, duration_min, price_vnd, active, version
+    FROM service WHERE id = ${serviceId}`;
+  return {
+    versions: row ? { 'service.version': row.version } : {},
+    children: {
+      service: row
+        ? {
+            name: row.name,
+            description: row.description,
+            durationMin: row.duration_min,
+            priceVnd: row.price_vnd,
+            active: row.active,
+          }
+        : null,
+    },
+    auditEntries: await auditCountOf(db, serviceId),
+    updatedAt: await updatedAtOf(db, 'service', serviceId),
+  };
+}
+
+const createServiceRow = writeCase<{ name: string }, CreateServiceInput>({
+  op: createService,
+  setup: async () => ({ name: uniqueName('Dịch vụ mới') }),
+  call: (ctx, actor, input) => createService(actor, input, ctx),
+  validInput: (f) => ({ name: f.name, durationMin: 30, priceVnd: 100_000 }),
+  // No lockTarget (LOCK_EXEMPT_OPS), no missingInput (TARGETLESS_CREATE_OPS), no versionUnit.
+  async snapshot(db, f) {
+    const rows = await db.sql<{ name: string }[]>`
+      SELECT name FROM service WHERE name_key = lower(${f.name})`;
+    const [audit] = await db.sql<{ n: number }[]>`
+      SELECT count(*)::int AS n FROM service_audit WHERE lower(service_name) = lower(${f.name})`;
+    return {
+      versions: {},
+      children: rows.map((r) => r.name),
+      auditEntries: audit!.n,
+      updatedAt: null,
+    };
+  },
+});
+
+const updateServiceRow = writeCase<ServiceFixture, UpdateServiceInput>({
+  op: updateService,
+  setup: (db) => insertServiceFixture(db),
+  call: (ctx, actor, input) => updateService(actor, input, ctx),
+  validInput: (f) => ({
+    serviceId: f.serviceId,
+    name: f.name,
+    description: 'Gội và sấy',
+    durationMin: 60,
+    priceVnd: 120_000,
+    expectedVersion: 1,
+  }),
+  // VC-13 (a): equal after normalization: NFD name with edge spaces, "" description for NULL.
+  noOpInput: (f) => ({
+    serviceId: f.serviceId,
+    name: `  ${f.name.normalize('NFD')}${NBSP}`,
+    description: '',
+    durationMin: SERVICE_FIXTURE.durationMin,
+    priceVnd: SERVICE_FIXTURE.priceVnd,
+    expectedVersion: 1,
+  }),
+  missingInput: () => ({
+    serviceId: MISSING_ROW_ID,
+    name: uniqueName('Dịch vụ'),
+    durationMin: 30,
+    priceVnd: 100_000,
+    expectedVersion: 1,
+  }),
+  lockTarget: (f) => ({ table: 'service', id: f.serviceId }),
+  unitId: (f) => f.serviceId,
+  snapshot: (db, f) => serviceSnapshot(db, f.serviceId),
+});
+
+/** Rows of every write op (T015, T016: the location ops; T017: createService, updateService). */
 export const WRITE_CASES: readonly WriteCase[] = [
   createLocationRow,
   updateLocationRow,
   setLocationActiveRow,
   deleteLocationRow,
+  createServiceRow,
+  updateServiceRow,
 ];

@@ -12,7 +12,9 @@ export {
   setLocationActive,
   updateLocation,
 } from './locations';
+export { createService, listServices, updateService } from './services';
 export type { LocationView } from './locations';
+export type { ServiceView } from './services';
 export type { CreateResult, DeleteResult, ReadContext, WriteResult } from './types';
 export type {
   CreateLocationInput,
@@ -21,9 +23,10 @@ export type {
   SetLocationActiveInput,
   UpdateLocationInput,
 } from './schemas/location';
+export type { CreateServiceInput, UpdateServiceInput } from './schemas/service';
 
 /** Allowlist of exported read functions (no defineWriteOp). */
-export const READ_OPS: readonly string[] = ['listLocations', 'getLocation'];
+export const READ_OPS: readonly string[] = ['listLocations', 'getLocation', 'listServices'];
 
 /** The only write ops without a version unit (QĐ-G2-1: creations). */
 export const CREATE_OPS = ['createLocation', 'createService', 'createBarber'] as const;

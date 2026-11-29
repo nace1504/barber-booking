@@ -1,0 +1,68 @@
+// Service audit log (FR-003, D12; plan "service_audit", luồng 7; TM-10). Entries are written in
+// the same transaction as the change they describe, only with the fields that really changed.
+// The actor comes from the signed-in `actor` (never from input, TM-10). The table is append-only
+// (T007): this module only inserts.
+import type { Actor } from '../auth/actor';
+import type { Tx } from '../db/tx';
+import type { ServiceFields } from './schemas/service';
+
+export type ServiceAuditAction = 'create' | 'update' | 'deactivate' | 'reactivate' | 'delete';
+
+/**
+ * Field labels stored in `changes[].field`, as the log shows them (FR-003 (1): "Giá"). Values are
+ * stored raw (price in đồng, duration in minutes); formatting happens when the log is displayed.
+ */
+export const SERVICE_AUDIT_FIELDS: Readonly<Record<keyof ServiceFields, string>> = {
+  name: 'Tên',
+  description: 'Mô tả',
+  durationMin: 'Thời lượng',
+  priceVnd: 'Giá',
+};
+
+export type ServiceAuditValue = string | number | boolean | null;
+export type ServiceAuditChange = {
+  field: string;
+  before: ServiceAuditValue;
+  after: ServiceAuditValue;
+};
+
+const FIELD_ORDER = ['name', 'description', 'durationMin', 'priceVnd'] as const;
+
+/**
+ * The fields of `after` that differ from `before` (null for a creation: every field that has a
+ * value), in a fixed order. Compared exactly on the normalized values: "minh" → "Minh" is a change
+ * (VC-13 (c)), a description "" equals NULL because both normalize to null (VC-13 (a)).
+ */
+export function serviceChanges(
+  before: ServiceFields | null,
+  after: ServiceFields,
+): ServiceAuditChange[] {
+  const changes: ServiceAuditChange[] = [];
+  for (const key of FIELD_ORDER) {
+    const old = before === null ? null : before[key];
+    if (old !== after[key]) {
+      changes.push({ field: SERVICE_AUDIT_FIELDS[key], before: old, after: after[key] });
+    }
+  }
+  return changes;
+}
+
+/** Appends one entry to service_audit inside the write transaction `tx`. */
+export async function insertServiceAudit(
+  tx: Tx,
+  actor: Actor,
+  entry: {
+    serviceId: string;
+    /** Name of the service at the time of the change (after it, for an update). */
+    serviceName: string;
+    action: ServiceAuditAction;
+    changes: readonly ServiceAuditChange[];
+  },
+): Promise<void> {
+  await tx.sql`
+    INSERT INTO service_audit
+      (service_id, service_name, action, changes, actor_user_id, actor_name)
+    VALUES
+      (${entry.serviceId}, ${entry.serviceName}, ${entry.action},
+       ${JSON.stringify(entry.changes)}::jsonb, ${actor.userId}, ${actor.displayName})`;
+}
