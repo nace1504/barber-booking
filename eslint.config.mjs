@@ -14,7 +14,13 @@ const nodeGlobals = {
   clearInterval: 'readonly',
 };
 
-const ALL_SOURCES = '**/*.{js,mjs,cjs,ts,mts,cts,tsx}';
+const ALL_SOURCES = '**/*.{js,mjs,cjs,jsx,ts,mts,cts,tsx}';
+
+// R8-G1: the raw SQL rules (R7-1, R8-1) and R8-2 apply to every source file of the repository
+// except tests/ (they build databases and roles with raw SQL) and the configuration files at the
+// repository root (`*.config.*`, which includes eslint.config.mjs: its selectors spell the
+// refused names). A `*.config.*` file below the root (for example in src/) stays in scope.
+const RAW_SQL_SCOPE_IGNORES = ['tests/**', '*.config.*'];
 
 // TM-08: raw HTML injection is forbidden everywhere, via JSX or props objects.
 const noDangerousHtml = [
@@ -28,8 +34,8 @@ const noDangerousHtml = [
   },
 ];
 
-// R7-1: `unsafe` (raw SQL text of postgres.js) is checked on the syntax tree, in src/ and
-// scripts/ (every extension above). Comments are not part of the tree, so they never count.
+// R7-1: `unsafe` (raw SQL text of postgres.js) is checked on the syntax tree, in the scope of
+// R8-G1 above (every extension). Comments are not part of the tree, so they never count.
 // Exceptions: src/server/db/tx.ts may call it with one of the lock statement constants as first
 // argument (R6-4, rp02 compares against them); scripts/migrate.mjs may call it with the text of a
 // migration file read by readFileSync (migrations are SQL files, run verbatim by design).
@@ -63,7 +69,7 @@ const unsafeOtherForms = [
 
 // R8-1: `file` of postgres.js runs the SQL text of a file, so it is refused like `unsafe`, with no
 // exception. The rule cannot tell a postgres client from another object, so `x.file` and
-// `const { file } = x` are refused for every object in scope (no such use in src/ or scripts/).
+// `const { file } = x` are refused for every object in scope (no such use today).
 // Unlike "unsafe", the plain string "file" stays allowed (`<input type="file">`,
 // `form.get('file')`): only a computed key, a destructuring key or a Reflect argument equal to
 // "file" is refused.
@@ -102,6 +108,7 @@ export default defineConfig(
       '.claude/**',
       '.github/**',
       'docs/**',
+      '.night/**',
     ],
   },
   js.configs.recommended,
@@ -122,7 +129,8 @@ export default defineConfig(
   // R8-2: in this scope `eslint-disable` (and every other inline config comment) has no effect,
   // so a comment cannot switch the raw SQL or TM-08 rules off; ESLint warns about such a comment.
   {
-    files: [`src/${ALL_SOURCES}`, `scripts/${ALL_SOURCES}`],
+    files: [ALL_SOURCES],
+    ignores: RAW_SQL_SCOPE_IGNORES,
     linterOptions: { noInlineConfig: true },
     rules: {
       'no-restricted-syntax': [

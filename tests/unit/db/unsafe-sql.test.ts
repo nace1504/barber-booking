@@ -1,9 +1,10 @@
 // R6-4, R7-1: `sql.unsafe` is checked by ESLint on the syntax tree (eslint.config.mjs,
-// no-restricted-syntax): refused in src/ and scripts/ except in src/server/db/tx.ts with one of
-// the lock statement constants as first argument, and in scripts/migrate.mjs with the text of a
-// migration file. This file checks that the rule reports what it must (samples linted through the
-// ESLint API, comments never count), and the two things the rule cannot see: each lock constant
-// is declared exactly once in tx.ts (no shadowing local), with the statement rp02 compares against.
+// no-restricted-syntax): refused in the whole repo but tests/ and root config files (R8-G1),
+// except in src/server/db/tx.ts with one of the lock statement constants as first argument, and
+// in scripts/migrate.mjs with the text of a migration file. This file checks that the rule
+// reports what it must (samples linted through the ESLint API, comments never count), and the
+// two things the rule cannot see: each lock constant is declared exactly once in tx.ts (no
+// shadowing local), with the statement rp02 compares against.
 // R8-1: `sql.file` (raw SQL read from a file) is refused by the same rule, with no exception.
 import { readFileSync } from 'node:fs';
 import path from 'node:path';
@@ -60,13 +61,29 @@ describe('R7-1 ESLint refuses sql.unsafe outside the allowed calls', { timeout: 
     }
   });
 
-  it('every extension of src/ and scripts/ is covered: .ts .tsx .mts .cts .js .mjs .cjs', async () => {
-    for (const ext of ['ts', 'tsx', 'mts', 'cts', 'js', 'mjs', 'cjs']) {
-      expect(await unsafeReports(`${OTHER_FILE}.${ext}`, 'sql.unsafe(text);'), ext).toBe(1);
-      expect(await unsafeReports(`scripts/__unsafe_probe__.${ext}`, 'sql.unsafe(text);'), ext).toBe(
-        1,
-      );
+  it('R8-G1 every extension, in src/, scripts/ and anywhere else in the repo, is covered', async () => {
+    for (const ext of ['ts', 'tsx', 'mts', 'cts', 'js', 'mjs', 'cjs', 'jsx']) {
+      for (const file of [
+        `${OTHER_FILE}.${ext}`,
+        `src/app/(public)/__unsafe_probe__.${ext}`,
+        `scripts/__unsafe_probe__.${ext}`,
+        `__unsafe_probe__.${ext}`,
+        `migrations/__unsafe_probe__.${ext}`,
+        `src/__unsafe_probe__.config.${ext}`,
+      ]) {
+        expect(await rawSqlReports(file, 'sql.unsafe(a); sql.file(b);'), file).toBe(2);
+      }
     }
+  });
+
+  it('R8-G1 TM-08 dangerouslySetInnerHTML is reported in .jsx too', async () => {
+    const [result] = await eslint.lintText(
+      'export const A = () => <div dangerouslySetInnerHTML={{ __html: x }} />;',
+      { filePath: path.join(root, 'src/app/(public)/__probe__.jsx') },
+    );
+    expect(result!.messages.map((m) => m.message)).toContain(
+      'dangerouslySetInnerHTML is forbidden (TM-08). Render text through React instead.',
+    );
   });
 
   it('comments and other names do not count', async () => {
@@ -117,8 +134,13 @@ describe('R7-1 ESLint refuses sql.unsafe outside the allowed calls', { timeout: 
     expect(await unsafeReports(`${OTHER_FILE}.ts`, migrationRun)).toBe(1);
   });
 
-  it('tests/ are out of scope (they build databases and roles with raw SQL)', async () => {
-    expect(await unsafeReports('tests/__unsafe_probe__.ts', 'await s.unsafe(text);')).toBe(0);
+  it('R8-G1 tests/ and the root config files are out of scope', async () => {
+    for (const file of ['tests/__unsafe_probe__.ts', 'tests/unit/__unsafe_probe__.jsx']) {
+      expect(await rawSqlReports(file, 'await s.unsafe(a); await s.file(b);'), file).toBe(0);
+    }
+    for (const file of ['vitest.config.ts', 'next.config.ts', 'eslint.config.mjs']) {
+      expect(await rawSqlReports(file, 'await s.unsafe(a); await s.file(b);'), file).toBe(0);
+    }
   });
 });
 
@@ -187,7 +209,12 @@ describe('R8-2 inline config comments cannot switch the rules off', { timeout: 6
   }
 
   it('R8-2 eslint-disable-next-line before x.unsafe(y) or x.file(y) is ignored, the call is reported', async () => {
-    for (const file of [`${OTHER_FILE}.ts`, 'scripts/__unsafe_probe__.mjs', TX_FILE]) {
+    for (const file of [
+      `${OTHER_FILE}.ts`,
+      'scripts/__unsafe_probe__.mjs',
+      TX_FILE,
+      '__unsafe_probe__.jsx',
+    ]) {
       for (const call of ['x.unsafe(y);', 'x.file(y);']) {
         expect(
           await lintIds(file, `// eslint-disable-next-line no-restricted-syntax\n${call}`),
