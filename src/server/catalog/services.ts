@@ -18,7 +18,7 @@ import {
   insertServiceAudit,
   serviceChanges,
   type ServiceAuditAction,
-  type ServiceAuditChange,
+  type ServiceAuditValue,
 } from './audit';
 import { defineWriteOp } from './define-op';
 import { runRead } from './read';
@@ -271,14 +271,25 @@ export const deleteService = defineWriteOp(
 );
 
 /** One entry of the service log as the log screen (T037) sees it. */
+/** One change of a log entry as read back from service_audit. */
+export type ServiceAuditEntryChange = {
+  field: string;
+  before: ServiceAuditValue;
+  after: ServiceAuditValue;
+};
+
 export type ServiceAuditEntryView = {
   id: string;
   serviceId: string;
   /** Name of the service at the time of the entry. */
   serviceName: string;
   action: ServiceAuditAction;
-  /** Stable keys (column names); src/lib/service-audit.ts gives the labels. */
-  changes: ServiceAuditChange[];
+  /**
+   * Stable keys (column names); src/lib/service-audit.ts gives the labels. Read side: `field` is a
+   * plain string, since stored history may hold a key the code no longer writes (the write side
+   * keeps ServiceAuditField).
+   */
+  changes: ServiceAuditEntryChange[];
   actorUserId: string;
   actorName: string;
   occurredAt: Date;
@@ -289,7 +300,7 @@ type ServiceAuditRow = {
   service_id: string;
   service_name: string;
   action: ServiceAuditAction;
-  changes: ServiceAuditChange[];
+  changes: ServiceAuditEntryChange[];
   actor_user_id: string;
   actor_name: string;
   occurred_at: Date | string;

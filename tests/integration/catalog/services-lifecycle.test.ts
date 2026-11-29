@@ -105,7 +105,7 @@ async function assignmentsOf(serviceId: string): Promise<string[]> {
 }
 
 describe('FR-006 deactivate and reactivate a service', () => {
-  it('FR-006 (3)(4) deactivation keeps the assignment, reactivation keeps it too; one entry each', async () => {
+  it('FR-006 (4) reactivation keeps assignments (and deactivation, FR-006 (3), keeps them too); one entry each', async () => {
     const f = await insertServiceFixture(other);
     const barberId = await assign(f.serviceId);
     expect(
@@ -363,6 +363,12 @@ describe('D8 / C4 the two 23503 branches of deleteService', () => {
       const viaOp = await rejected(deleteService(owner, { serviceId, expectedVersion: 1 }, ctx()));
       expect(viaOp.code).toBe('RULE_VIOLATION');
       expect(await serviceExists(serviceId)).toBe(true);
+      // R6-G4: the branch above relies on the audit INSERT never raising 23503, i.e. on
+      // service_audit having no foreign key at all.
+      const fks = await other.sql`
+        SELECT conname FROM pg_constraint
+        WHERE conrelid = 'service_audit'::regclass AND contype = 'f'`;
+      expect(fks).toHaveLength(0);
     });
   });
 });
@@ -426,5 +432,37 @@ describe('FR-003 the service log', () => {
     expect(await listServiceAudit(owner, { serviceId: f.serviceId.toUpperCase() }, ctx())).toEqual(
       [],
     );
+  });
+
+  it('FR-003 (3) manager on a deleted service that still has entries → FORBIDDEN, no data', async () => {
+    const { id } = await createService(
+      owner,
+      { name: uniqueName('Dịch vụ'), description: null, durationMin: 30, priceVnd: 100_000 },
+      ctx(),
+    );
+    await deleteService(owner, { serviceId: id, expectedVersion: 1 }, ctx());
+    expect(await serviceExists(id)).toBe(false);
+    expect(await auditCountOf(other, id)).toBe(2);
+    const own = await insertLocationFixture(other);
+    const result = await outcomeOf(listServiceAudit(manager(own.locationId), { serviceId: id }, ctx()));
+    expect(result.value).toBeUndefined();
+    expect(result.error).toBeInstanceOf(AppError);
+    const denied = result.error as AppError;
+    expect([denied.code, denied.status, denied.message]).toEqual([
+      'FORBIDDEN',
+      403,
+      FORBIDDEN_MESSAGE,
+    ]);
+  });
+
+  it('listServiceAudit: owner with the id of a location or a barber → 404', async () => {
+    const f = await insertServiceFixture(other);
+    const barberId = await assign(f.serviceId);
+    const loc = await insertLocationFixture(other);
+    for (const serviceId of [loc.locationId, barberId]) {
+      const error = await rejected(listServiceAudit(owner, { serviceId }, ctx()));
+      expect(error.code, serviceId).toBe('NOT_FOUND');
+      expect(error.message).toBe(NOT_FOUND_MESSAGE);
+    }
   });
 });
