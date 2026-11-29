@@ -495,6 +495,14 @@ describe('FR-002 / FR-003 update', () => {
 
     const f = await insertServiceFixture(other);
     const before = await serviceSnapshot(other, f.serviceId);
+    // R8-3: serviceSnapshot does not read updated_at, so it is compared here, as text (keeps the
+    // microseconds a JS Date would drop).
+    const updatedAt = async () => {
+      const [row] = await other.sql<{ updated_at: string }[]>`
+        SELECT updated_at::text AS updated_at FROM service WHERE id = ${f.serviceId}`;
+      return row!.updated_at;
+    };
+    const updatedAtBefore = await updatedAt();
     const error = await rejected(
       updateService(owner, edit(f, { priceVnd: 120_000 }), { db: wrapped }),
     );
@@ -506,11 +514,14 @@ describe('FR-002 / FR-003 update', () => {
     expect(after.children).toMatchObject({ service: { priceVnd: 100_000 } });
     expect(after.versions).toEqual({ 'service.version': 1 });
     expect(after.auditEntries).toBe(0);
+    expect(await updatedAt()).toBe(updatedAtBefore);
     // The same edit through the plain client succeeds: the failure came only from the wrapper.
     expect(await updateService(owner, edit(f, { priceVnd: 120_000 }), ctx())).toEqual({
       ok: true,
       newVersion: 2,
     });
+    // Control: a committed edit does move updated_at, so the equality above is meaningful.
+    expect(await updatedAt()).not.toBe(updatedAtBefore);
   });
 
   it('C2 service deleted between lookup and lock → 404, nothing logged', async () => {
