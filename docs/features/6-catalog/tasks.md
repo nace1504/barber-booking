@@ -415,6 +415,7 @@ Mỗi task trong nhóm này: hàm ở `src/server/catalog/<area>.ts`, khai báo 
 
 #### T021. Gán dịch vụ cho thợ
 - **Mục tiêu:** `setBarberServices(barberId, serviceIds[], expectedVersion)` thay toàn bộ tập; khóa cơ sở rồi `service FOR SHARE` các dịch vụ **mới thêm**, tăng dần theo id; dịch vụ mới thêm phải đang hoạt động.
+- **Lưu ý (từ B-05):** `setBarberServices` phải khóa `service FOR SHARE` (theo thứ tự id tăng) trước khi ghi `barber_service`, để không deadlock với `deleteService`; thêm test đồng thời cho cặp này.
 - **Ghi chú review T011 của chủ dự án (2026-11-29):**
   - **Thứ tự trong hàm:** `withLocationLock` → `lockServicesShared` (dịch vụ mới thêm) → **rồi mới** `lockVersionRow(barber, 'services_version')`. Khóa dịch vụ phải đứng trước khóa hàng mang version của thợ (đúng thứ tự `location` → `service` → hàng mang version mà `tx.ts` kiểm lúc chạy; làm ngược thì `tx.ts` báo lỗi thứ tự khóa).
   - **Id dịch vụ không tồn tại:** `lockServicesShared` trả ít hàng hơn số id gửi lên (dịch vụ không có hoặc bị xóa giữa chừng) thì `setBarberServices` trả **404 `NOT_FOUND`** như plan bước 5, không để lỗi nội bộ hay lỗi FK thô lọt ra. Người gọi tự chuyển mã; test: id ngẫu nhiên không tồn tại → 404, tập gán không đổi; dịch vụ bị xóa giữa bước tìm và bước khóa (móc `afterResolveBeforeLock`) → 404.
