@@ -75,6 +75,17 @@ Thứ tự thực hiện nhóm D: T008, T009, T010, **T011b, T011**, T012, T013,
 - **Chạy liền** (tối đa 5 task, mỗi task một commit, `check.sh` xanh mới sang task kế) với task thường: UI admin, test bổ sung, docs, helper thuần.
 - **Luôn dừng** khi: `check.sh` hoặc CI đỏ mà không tự sửa được sau 2 lần; cần sửa file ngoài phạm vi (`docs/process/`, `.claude/`, plan, spec, ADR); cần xin quyền (⚠).
 
+**B2. Quy tắc chạy liền (chủ dự án đặt sau T020, thay phần "dừng sau mỗi task chạm giao dịch/khóa" của B).** Sau mỗi task: `bash scripts/check.sh --full` (phải in 0), `/review` độc lập, push, rồi làm tiếp task kế trong tasks.md nếu không có điều kiện dừng nào dưới đây. Dừng và báo cáo một trang khi có **bất kỳ** điều kiện nào:
+1. Review còn mục "phải sửa" sau 2 vòng sửa, hoặc `check.sh --full` đỏ mà chưa tự sửa được sau 2 lần.
+2. Lỗi bảo mật có đường khai thác cụ thể.
+3. Cần quyết định mới: đổi hành vi nhìn thấy được, đổi plan/spec/ADR/threat-model, thêm dependency, hoặc câu thông báo người dùng mới (liệt kê để chủ dự án duyệt nhanh sau; không dừng chỉ vì câu thông báo, trừ khi trái quy tắc đã chốt).
+4. Hai reviewer bất đồng.
+5. Hết một nhóm task (A–H), tức là task kế thuộc nhóm khác.
+6. Task kế cần phép đặc biệt (cột "Cần phép?") hoặc chạm `.claude/`, `docs/process/`, `.github/`, migrations đã duyệt.
+7. Mỗi phiên tối đa 4 task; làm đủ 4 thì dừng, ghi rõ "tiếp tục từ Txxx".
+
+Mỗi task vẫn một hoặc vài commit riêng, chỉ commit khi `check.sh` in 0; không force-push. Báo cáo cuối phiên một trang: task đã xong, điều kiện dừng nào kích hoạt, các mục đã tự quyết (chỉ tên), câu thông báo mới (nếu có), backlog thêm gì.
+
 **C. Chính sách quyết định đã chốt** (tự áp dụng, ghi vào báo cáo, không hỏi lại):
 1. Lỗi không rõ → `INTERNAL_ERROR` 500, thông báo chung chung; chi tiết chỉ vào log. Log chỉ chứa SQLSTATE, tên ràng buộc/bảng, op, requestId; không bao giờ ghi message/detail/cause/giá trị của lỗi Postgres.
 2. Id không tồn tại (sai từ đầu hoặc bị xóa giữa chừng) → 404 `NOT_FOUND`.
