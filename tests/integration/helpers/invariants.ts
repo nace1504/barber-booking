@@ -78,6 +78,12 @@ export type LateAssignment = { barber_id: string; service_id: string };
  * than `s.updated_at` and the violation is missed. This query therefore misses roughly half of
  * the violating interleavings; the FR-005 concurrency test (T021) must check the loser's result
  * directly (error code, assignment absent), not rely on this invariant.
+ *
+ * WARNING (T021, backlog B-18): it also gives FALSE POSITIVES under a race. Comparing
+ * transaction start times reports the valid order "assign commits, then deactivate" whenever the
+ * assigning transaction happened to BEGIN after the deactivating one (seen in the reverse checks
+ * of T021). Do not assert it empty after a concurrent assign/deactivate run; the T021 50x tests
+ * skip it and check the loser's result and the hook order instead. To be fixed or dropped in T034.
  */
 export async function assignmentsToInactiveServiceCreatedAfterDeactivation(
   sql: Sql,
