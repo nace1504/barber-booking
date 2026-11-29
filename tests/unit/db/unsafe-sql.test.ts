@@ -173,6 +173,42 @@ describe(
   },
 );
 
+describe('R8-2 inline config comments cannot switch the rules off', { timeout: 60_000 }, () => {
+  /** no-restricted-syntax reports for `code` linted as `file`; warnings about ignored comments. */
+  async function lintIds(file: string, code: string) {
+    const [result] = await eslint.lintText(code, { filePath: path.join(root, file) });
+    expect(result!.messages.filter((m) => m.fatal)).toEqual([]);
+    return {
+      restricted: result!.messages.filter((m) => m.ruleId === 'no-restricted-syntax').length,
+      ignoredComments: result!.messages.filter(
+        (m) => m.ruleId === null && m.message.includes('noInlineConfig'),
+      ).length,
+    };
+  }
+
+  it('R8-2 eslint-disable-next-line before x.unsafe(y) or x.file(y) is ignored, the call is reported', async () => {
+    for (const file of [`${OTHER_FILE}.ts`, 'scripts/__unsafe_probe__.mjs', TX_FILE]) {
+      for (const call of ['x.unsafe(y);', 'x.file(y);']) {
+        expect(
+          await lintIds(file, `// eslint-disable-next-line no-restricted-syntax\n${call}`),
+          `${file}: ${call}`,
+        ).toEqual({ restricted: 1, ignoredComments: 1 });
+      }
+    }
+  });
+
+  it('R8-2 block and file-level disable comments are ignored too', async () => {
+    for (const code of [
+      '/* eslint-disable */\nx.unsafe(y);',
+      '/* eslint-disable no-restricted-syntax */\nx.unsafe(y);',
+      'x.unsafe(y); // eslint-disable-line no-restricted-syntax',
+      '/* eslint no-restricted-syntax: "off" */\nx.unsafe(y);',
+    ]) {
+      expect((await lintIds(`${OTHER_FILE}.ts`, code)).restricted, code).toBe(1);
+    }
+  });
+});
+
 /** Names declared anywhere in a source file (variables, parameters, bindings, imports, ...). */
 function declaredNames(source: string): { name: string; topLevelExportConst: boolean }[] {
   const file = ts.createSourceFile(TX_FILE, source, ts.ScriptTarget.Latest, true);

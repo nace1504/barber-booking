@@ -34,8 +34,8 @@ const noDangerousHtml = [
 // argument (R6-4, rp02 compares against them); scripts/migrate.mjs may call it with the text of a
 // migration file read by readFileSync (migrations are SQL files, run verbatim by design).
 // Known limits: a computed key built at run time (`sql['uns' + 'afe']`, `sql[key]`) cannot be
-// seen statically, and an inline `eslint-disable` comment switches the rule off; both are left to
-// code review. Shadowing a lock constant in tx.ts is pinned by tests/unit/db/unsafe-sql.test.ts.
+// seen statically and is left to code review; inline `eslint-disable` comments are ignored
+// (R8-2). Shadowing a lock constant in tx.ts is pinned by tests/unit/db/unsafe-sql.test.ts.
 // The same limits apply to `file` (R8-1, below).
 const TX_FILE = 'src/server/db/tx.ts';
 const MIGRATE_FILE = 'scripts/migrate.mjs';
@@ -119,8 +119,11 @@ export default defineConfig(
     },
   },
   // Later blocks replace the options of no-restricted-syntax, so each repeats noDangerousHtml.
+  // R8-2: in this scope `eslint-disable` (and every other inline config comment) has no effect,
+  // so a comment cannot switch the raw SQL or TM-08 rules off; ESLint warns about such a comment.
   {
     files: [`src/${ALL_SOURCES}`, `scripts/${ALL_SOURCES}`],
+    linterOptions: { noInlineConfig: true },
     rules: {
       'no-restricted-syntax': [
         'error',
