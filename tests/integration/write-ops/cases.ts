@@ -13,6 +13,7 @@ import {
   deleteService,
   renameBarber,
   setBarberActive,
+  setBarberServices,
   setLocationActive,
   setServiceActive,
   updateLocation,
@@ -25,6 +26,7 @@ import {
   type DeleteServiceInput,
   type RenameBarberInput,
   type SetBarberActiveInput,
+  type SetBarberServicesInput,
   type SetLocationActiveInput,
   type SetServiceActiveInput,
   type UpdateLocationInput,
@@ -420,7 +422,36 @@ export async function insertBarberFixture(db: DbClient, label = 'Thợ'): Promis
   return { locationId, barberId: row!.id, name };
 }
 
-/** Barber row (location included, A5) and its three versions. */
+/** Weekday of the template shift of the fixtures (Monday) and its opening hours. */
+const FIXTURE_WEEKDAY = 1;
+
+/**
+ * Child rows of a barber in a stable order (B-17): assignments with their created_at /
+ * updated_at (so that rewriting a kept assignment is seen), weekly template, exceptions, time off.
+ */
+export async function barberChildrenOf(db: DbClient, barberId: string) {
+  const assignments = await db.sql<{ service_id: string; created: string; updated: string }[]>`
+    SELECT service_id,
+           to_char(created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS created,
+           to_char(updated_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS updated
+    FROM barber_service WHERE barber_id = ${barberId} ORDER BY service_id`;
+  const template = await db.sql<{ weekday: number; start_min: number; end_min: number }[]>`
+    SELECT weekday, start_min, end_min FROM shift_template
+    WHERE barber_id = ${barberId} ORDER BY weekday, start_min`;
+  const exceptions = await db.sql<{ work_date: string; start_min: number; end_min: number }[]>`
+    SELECT work_date::text AS work_date, start_min, end_min FROM shift_exception
+    WHERE barber_id = ${barberId} ORDER BY work_date, start_min`;
+  const timeOff = await db.sql<{ days: string }[]>`
+    SELECT days::text AS days FROM barber_time_off WHERE barber_id = ${barberId} ORDER BY days`;
+  return {
+    assignments: assignments.map((r) => [r.service_id, r.created, r.updated]),
+    template: template.map((r) => [r.weekday, r.start_min, r.end_min]),
+    exceptions: exceptions.map((r) => [r.work_date, r.start_min, r.end_min]),
+    timeOff: timeOff.map((r) => r.days),
+  };
+}
+
+/** Barber row (location included, A5), its three versions and its child rows (B-17). */
 export async function barberSnapshot(db: DbClient, barberId: string): Promise<CaseSnapshot> {
   const [row] = await db.sql<
     {
@@ -446,10 +477,47 @@ export async function barberSnapshot(db: DbClient, barberId: string): Promise<Ca
       barber: row
         ? { locationId: row.location_id, displayName: row.display_name, active: row.active }
         : null,
+      ...(await barberChildrenOf(db, barberId)),
     },
     auditEntries: 0,
     updatedAt: await updatedAtOf(db, 'barber', barberId),
   };
+}
+
+/**
+ * A barber fixture with child rows (B-17), so that VC-3 / VC-4 / VC-13 / FR-016 see them stay:
+ * two assigned services (`assigned`, ascending id), one active service not assigned (`free`),
+ * opening hours on Monday, a Monday template shift inside them, an exception and a time off in
+ * 2030 (future, so the invariant queries stay clean).
+ */
+export type BarberWithChildrenFixture = BarberFixture & {
+  assigned: [string, string];
+  free: string;
+};
+
+export async function insertBarberWithChildrenFixture(
+  db: DbClient,
+): Promise<BarberWithChildrenFixture> {
+  const f = await insertBarberFixture(db);
+  const ids: string[] = [];
+  for (let i = 0; i < 3; i += 1) ids.push((await insertServiceFixture(db)).serviceId);
+  const [a1, a2, free] = ids as [string, string, string];
+  const assigned = [a1, a2].sort() as [string, string];
+  await db.sql`
+    INSERT INTO barber_service (barber_id, service_id)
+    VALUES (${f.barberId}, ${assigned[0]}), (${f.barberId}, ${assigned[1]})`;
+  await db.sql`
+    INSERT INTO opening_hours (location_id, weekday, open_min, close_min)
+    VALUES (${f.locationId}, ${FIXTURE_WEEKDAY}, 480, 1260)`;
+  await db.sql`
+    INSERT INTO shift_template (barber_id, weekday, start_min, end_min)
+    VALUES (${f.barberId}, ${FIXTURE_WEEKDAY}, 540, 720)`;
+  await db.sql`
+    INSERT INTO shift_exception (barber_id, work_date, start_min, end_min)
+    VALUES (${f.barberId}, '2030-01-07', 600, 660)`;
+  await db.sql`
+    INSERT INTO barber_time_off (barber_id, days) VALUES (${f.barberId}, '[2030-02-01,2030-02-03)')`;
+  return { ...f, assigned, free };
 }
 
 // createBarber has a target (the location it joins, R2-2) and a lock (RP-2): it has both
@@ -465,9 +533,9 @@ const createBarberRow = writeCase<LocationFixture, CreateBarberInput>({
 });
 
 // The location is not part of the input (A5); no optional field (R7-3 does not apply).
-const renameBarberRow = writeCase<BarberFixture, RenameBarberInput>({
+const renameBarberRow = writeCase<BarberWithChildrenFixture, RenameBarberInput>({
   op: renameBarber,
-  setup: (db) => insertBarberFixture(db),
+  setup: (db) => insertBarberWithChildrenFixture(db),
   call: (ctx, actor, input) => renameBarber(actor, input, ctx),
   validInput: (f) => ({ barberId: f.barberId, displayName: `${f.name} A`, expectedVersion: 1 }),
   // Equal to the stored name after normalization: NFD with edge spaces.
@@ -483,9 +551,9 @@ const renameBarberRow = writeCase<BarberFixture, RenameBarberInput>({
 });
 
 // T020. Lock target: the barber's location (read from the database, A5); no optional field.
-const setBarberActiveRow = writeCase<BarberFixture, SetBarberActiveInput>({
+const setBarberActiveRow = writeCase<BarberWithChildrenFixture, SetBarberActiveInput>({
   op: setBarberActive,
-  setup: (db) => insertBarberFixture(db),
+  setup: (db) => insertBarberWithChildrenFixture(db),
   call: (ctx, actor, input) => setBarberActive(actor, input, ctx),
   validInput: (f) => ({ barberId: f.barberId, active: false, expectedVersion: 1 }),
   // The fixture is active: requesting "active" again changes nothing.
@@ -496,9 +564,9 @@ const setBarberActiveRow = writeCase<BarberFixture, SetBarberActiveInput>({
   snapshot: (db, f) => barberSnapshot(db, f.barberId),
 });
 
-const deleteBarberRow = writeCase<BarberFixture, DeleteBarberInput>({
+const deleteBarberRow = writeCase<BarberWithChildrenFixture, DeleteBarberInput>({
   op: deleteBarber,
-  setup: (db) => insertBarberFixture(db),
+  setup: (db) => insertBarberWithChildrenFixture(db),
   call: (ctx, actor, input) => deleteBarber(actor, input, ctx),
   validInput: (f) => ({ barberId: f.barberId, expectedVersion: 1 }),
   // No noOpInput: a deletion is always a change (plan "Định nghĩa không đổi gì").
@@ -508,10 +576,34 @@ const deleteBarberRow = writeCase<BarberFixture, DeleteBarberInput>({
   snapshot: (db, f) => barberSnapshot(db, f.barberId),
 });
 
+// --- Assignments (T021). ------------------------------------------------------------------------
+
+// The whole set is required (R7-3); validInput adds `free` and keeps both assigned services.
+const setBarberServicesRow = writeCase<BarberWithChildrenFixture, SetBarberServicesInput>({
+  op: setBarberServices,
+  setup: (db) => insertBarberWithChildrenFixture(db),
+  call: (ctx, actor, input) => setBarberServices(actor, input, ctx),
+  validInput: (f) => ({
+    barberId: f.barberId,
+    serviceIds: [...f.assigned, f.free],
+    expectedVersion: 1,
+  }),
+  // VC-13: the same set in another order, one id in upper case and one duplicated.
+  noOpInput: (f) => ({
+    barberId: f.barberId,
+    serviceIds: [f.assigned[1].toUpperCase(), f.assigned[0], f.assigned[1]],
+    expectedVersion: 1,
+  }),
+  missingInput: (f) => ({ barberId: MISSING_ROW_ID, serviceIds: [f.free], expectedVersion: 1 }),
+  lockTarget: (f) => ({ table: 'location', id: f.locationId }),
+  unitId: (f) => f.barberId,
+  snapshot: (db, f) => barberSnapshot(db, f.barberId),
+});
+
 /**
  * Rows of every write op (T015, T016: the location ops; T017: createService, updateService;
  * T018: setServiceActive, deleteService; T019: createBarber, renameBarber; T020:
- * setBarberActive, deleteBarber).
+ * setBarberActive, deleteBarber; T021: setBarberServices).
  */
 export const WRITE_CASES: readonly WriteCase[] = [
   createLocationRow,
@@ -526,4 +618,5 @@ export const WRITE_CASES: readonly WriteCase[] = [
   renameBarberRow,
   setBarberActiveRow,
   deleteBarberRow,
+  setBarberServicesRow,
 ];

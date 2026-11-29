@@ -4,6 +4,7 @@
 // declared through defineWriteOp or named in READ_OPS; the other exports are the READ_OPS and
 // CREATE_OPS lists and types (checked by tests/integration/write-ops/vc14-registry.test.ts).
 
+export { setBarberServices } from './assignments';
 export {
   createBarber,
   deleteBarber,
@@ -32,6 +33,7 @@ export type { BarberView } from './barbers';
 export type { LocationView } from './locations';
 export type { ServiceAuditEntryView, ServiceView } from './services';
 export type { CreateResult, DeleteResult, ReadContext, WriteResult } from './types';
+export type { SetBarberServicesInput } from './schemas/assignment';
 export type {
   CreateBarberInput,
   DeleteBarberInput,

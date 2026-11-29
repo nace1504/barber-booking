@@ -12,6 +12,7 @@ import { runWriteTx, withServiceLock, type WriteContext } from '../db/tx';
 import { bumpVersion, lockVersionRow } from '../db/version';
 import { AppError } from '../errors';
 import { log } from '../log';
+import { testHooks } from '../test-hooks';
 import {
   activeChange,
   deletedServiceChanges,
@@ -195,6 +196,8 @@ export const setServiceActive = defineWriteOp(
         const [row] = await tx.sql<{ name: string; active: boolean }[]>`
           SELECT name, active FROM service WHERE id = ${target.id}`;
         if (row!.active === data.active) return { ok: true as const, newVersion: current }; // 7
+        // Test hook only (T021: setBarberServices ↔ setServiceActive in a fixed order).
+        await testHooks.run('betweenCheckAndWrite', tx.call);
         await tx.sql`UPDATE service SET active = ${data.active} WHERE id = ${target.id}`; // 9
         const newVersion = await bumpVersion(tx, 'service', target.id, 'version', expected);
         await insertServiceAudit(tx, who, {
@@ -252,6 +255,8 @@ export const deleteService = defineWriteOp(
             SELECT id, name, description, duration_min, price_vnd, active, version
             FROM service WHERE id = ${target.id}`;
           const stored = toView(row!);
+          // Test hook only (T021: setBarberServices ↔ deleteService in a fixed order).
+          await testHooks.run('betweenCheckAndWrite', tx.call);
           // 9: the version condition is defence in depth (the row is locked since step 6).
           const deleted = await tx.sql`
             DELETE FROM service WHERE id = ${target.id} AND version = ${current}`;
