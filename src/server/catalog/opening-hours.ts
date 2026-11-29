@@ -27,11 +27,15 @@ export type BlockingShift = {
   endMin: number;
 };
 
-/** "T, Mẫu tuần, Thứ Hai, 08:00-12:00" or "T, 14/12/2026, 19:00-20:00" (plan "Giao diện"). */
+/**
+ * "T, Thứ Hai, 08:00-12:00 (mẫu tuần)" or "T, 14/12/2026, 19:00-20:00". The template label keeps
+ * the exact text of spec FR-008 (6); the "(mẫu tuần)" suffix tells it apart from an exception.
+ */
 function describeShift(shift: BlockingShift, weekday: number): string {
-  const when =
-    shift.workDate === null ? `Mẫu tuần, ${formatWeekday(weekday)}` : formatDate(shift.workDate);
-  return `${shift.barberName}, ${when}, ${formatTime(shift.startMin)}-${formatTime(shift.endMin)}`;
+  const range = `${formatTime(shift.startMin)}-${formatTime(shift.endMin)}`;
+  return shift.workDate === null
+    ? `${shift.barberName}, ${formatWeekday(weekday)}, ${range} (mẫu tuần)`
+    : `${shift.barberName}, ${formatDate(shift.workDate)}, ${range}`;
 }
 
 export const OPENING_HOURS_MESSAGES = {
@@ -47,8 +51,8 @@ export const OPENING_HOURS_MESSAGES = {
     const day = formatWeekday(weekday);
     const head =
       hours === null
-        ? `Không thể đóng cửa ${day} vì còn các ca làm sau vào ngày này`
-        : `Không thể đổi giờ mở cửa ${day} thành ${formatTime(hours.open)}-${formatTime(hours.close)} vì các ca làm sau nằm ngoài giờ mới`;
+        ? `Không thể đóng cửa ${day} vì còn các ca sau đây vào ngày này`
+        : `Không thể đổi giờ mở cửa ${day} thành ${formatTime(hours.open)}-${formatTime(hours.close)} vì các ca sau đây nằm ngoài giờ mới`;
     const list = shifts.map((s) => describeShift(s, weekday)).join('; ');
     return `${head}: ${list}. Hãy sửa hoặc xóa các ca này trước rồi lưu lại`;
   },
@@ -90,7 +94,7 @@ async function findBlockingShifts(
       FROM shift_template t
       WHERE t.weekday = ${weekday}
       UNION ALL
-      SELECT e.barber_id, e.work_date::text, e.start_min, e.end_min
+      SELECT e.barber_id, to_char(e.work_date, 'YYYY-MM-DD'), e.start_min, e.end_min
       FROM shift_exception e
       WHERE e.work_date >= ${today}::date AND extract(isodow FROM e.work_date) = ${weekday}
     )
@@ -99,6 +103,7 @@ async function findBlockingShifts(
     FROM shifts s
     JOIN barber b ON b.id = s.barber_id
     WHERE b.location_id = ${locationId}
+      -- When closed, open = close = 0 already keeps every shift; the flag states the intent.
       AND (${closed}::boolean OR s.start_min < ${open} OR s.end_min > ${close})`;
   return rows
     .map((r) => ({

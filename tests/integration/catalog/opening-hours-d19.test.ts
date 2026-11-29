@@ -104,7 +104,7 @@ async function blockedMessage(call: Promise<unknown>): Promise<string> {
 }
 
 describe('D19 message text (C3)', () => {
-  it('lists shifts as "<name>, Mẫu tuần, <weekday>, HH:mm-HH:mm" / "<name>, dd/mm/yyyy, HH:mm-HH:mm"', () => {
+  it('lists shifts as "<name>, <weekday>, HH:mm-HH:mm (mẫu tuần)" / "<name>, dd/mm/yyyy, HH:mm-HH:mm"', () => {
     const shifts = [
       { barberName: 'T', barberId: 'a', workDate: null, startMin: H(8), endMin: H(12) },
       { barberName: 'T', barberId: 'a', workDate: '2026-12-14', startMin: H(19), endMin: H(20) },
@@ -112,19 +112,19 @@ describe('D19 message text (C3)', () => {
     expect(
       OPENING_HOURS_MESSAGES.shiftsOutsideHours(MONDAY, { open: H(9), close: H(19) }, shifts),
     ).toBe(
-      'Không thể đổi giờ mở cửa Thứ Hai thành 09:00-19:00 vì các ca làm sau nằm ngoài giờ mới: ' +
-        'T, Mẫu tuần, Thứ Hai, 08:00-12:00; T, 14/12/2026, 19:00-20:00. ' +
+      'Không thể đổi giờ mở cửa Thứ Hai thành 09:00-19:00 vì các ca sau đây nằm ngoài giờ mới: ' +
+        'T, Thứ Hai, 08:00-12:00 (mẫu tuần); T, 14/12/2026, 19:00-20:00. ' +
         'Hãy sửa hoặc xóa các ca này trước rồi lưu lại',
     );
     expect(OPENING_HOURS_MESSAGES.shiftsOutsideHours(7, null, shifts.slice(0, 1))).toBe(
-      'Không thể đóng cửa Chủ Nhật vì còn các ca làm sau vào ngày này: ' +
-        'T, Mẫu tuần, Chủ Nhật, 08:00-12:00. Hãy sửa hoặc xóa các ca này trước rồi lưu lại',
+      'Không thể đóng cửa Chủ Nhật vì còn các ca sau đây vào ngày này: ' +
+        'T, Chủ Nhật, 08:00-12:00 (mẫu tuần). Hãy sửa hoặc xóa các ca này trước rồi lưu lại',
     );
   });
 });
 
 describe('FR-008 (6)-(9) D19: shifts outside the new hours block the change', () => {
-  it('FR-008 (6) narrowing Monday to 09:00-20:00 blocked, lists "T, Thứ Hai, 08:00-12:00", hours unchanged, version unchanged', async () => {
+  it('FR-008 (6) narrowing Monday to 09:00-20:00 blocked, lists "T, Thứ Hai, 08:00-12:00 (mẫu tuần)", hours unchanged, version unchanged', async () => {
     const locationId = await locationOpen(MONDAY);
     await template(await barber(locationId, 'T'), MONDAY, H(8), H(12));
     const before = await stateOf(locationId);
@@ -132,8 +132,8 @@ describe('FR-008 (6)-(9) D19: shifts outside the new hours block the change', ()
       setOpeningHours(owner, openInput(locationId, MONDAY, '09:00', '20:00'), ctx()),
     );
     expect(message).toBe(
-      'Không thể đổi giờ mở cửa Thứ Hai thành 09:00-20:00 vì các ca làm sau nằm ngoài giờ mới: ' +
-        'T, Mẫu tuần, Thứ Hai, 08:00-12:00. Hãy sửa hoặc xóa các ca này trước rồi lưu lại',
+      'Không thể đổi giờ mở cửa Thứ Hai thành 09:00-20:00 vì các ca sau đây nằm ngoài giờ mới: ' +
+        'T, Thứ Hai, 08:00-12:00 (mẫu tuần). Hãy sửa hoặc xóa các ca này trước rồi lưu lại',
     );
     expect(await stateOf(locationId)).toEqual(before);
     expect(before.versions).toEqual({ version: 1, schedule_version: 1 });
@@ -160,7 +160,7 @@ describe('FR-008 (6)-(9) D19: shifts outside the new hours block the change', ()
       setOpeningHours(owner, openInput(locationId, MONDAY, '08:00', '19:00'), ctx()),
     );
     expect(message).toBe(
-      'Không thể đổi giờ mở cửa Thứ Hai thành 08:00-19:00 vì các ca làm sau nằm ngoài giờ mới: ' +
+      'Không thể đổi giờ mở cửa Thứ Hai thành 08:00-19:00 vì các ca sau đây nằm ngoài giờ mới: ' +
         'T, 14/12/2026, 19:00-20:00. Hãy sửa hoặc xóa các ca này trước rồi lưu lại',
     );
     expect(await stateOf(locationId)).toEqual(before);
@@ -183,10 +183,10 @@ describe('FR-008 (6)-(9) D19: shifts outside the new hours block the change', ()
       setOpeningHours(owner, openInput(locationId, MONDAY, '09:00', '19:00'), ctx()),
     );
     expect(message).toBe(
-      'Không thể đổi giờ mở cửa Thứ Hai thành 09:00-19:00 vì các ca làm sau nằm ngoài giờ mới: ' +
-        'Dũng, Mẫu tuần, Thứ Hai, 08:00-09:00; ' +
-        'Đức, Mẫu tuần, Thứ Hai, 08:00-12:00; ' +
-        'Đức, Mẫu tuần, Thứ Hai, 17:00-20:00; ' +
+      'Không thể đổi giờ mở cửa Thứ Hai thành 09:00-19:00 vì các ca sau đây nằm ngoài giờ mới: ' +
+        'Dũng, Thứ Hai, 08:00-09:00 (mẫu tuần); ' +
+        'Đức, Thứ Hai, 08:00-12:00 (mẫu tuần); ' +
+        'Đức, Thứ Hai, 17:00-20:00 (mẫu tuần); ' +
         'Đức, 14/12/2026, 08:00-10:00; ' +
         'Đức, 14/12/2026, 19:00-20:00; ' +
         'Đức, 21/12/2026, 08:00-09:00. ' +
@@ -263,7 +263,7 @@ describe('FR-008 (6)-(9) D19: shifts outside the new hours block the change', ()
     const message = await blockedMessage(
       setOpeningHours(owner, openInput(locationId, MONDAY, '09:00', '20:00'), ctx()),
     );
-    expect(message).toContain(': Ở đây, Mẫu tuần, Thứ Hai, 08:00-12:00.');
+    expect(message).toContain(': Ở đây, Thứ Hai, 08:00-12:00 (mẫu tuần).');
     expect(message).not.toContain('T,');
   });
 
@@ -276,7 +276,7 @@ describe('FR-008 (6)-(9) D19: shifts outside the new hours block the change', ()
     const message = await blockedMessage(
       setOpeningHours(owner, openInput(locationId, MONDAY, '09:00', '19:00'), ctx()),
     );
-    expect(message).toContain(': T, Mẫu tuần, Thứ Hai, 08:00-12:00; T, 14/12/2026, 19:00-20:00.');
+    expect(message).toContain(': T, Thứ Hai, 08:00-12:00 (mẫu tuần); T, 14/12/2026, 19:00-20:00.');
     expect(await stateOf(locationId)).toEqual(before);
   });
 
@@ -297,8 +297,8 @@ describe('FR-008 (6)-(9) D19: shifts outside the new hours block the change', ()
       ),
     );
     expect(message).toBe(
-      'Không thể đóng cửa Thứ Hai vì còn các ca làm sau vào ngày này: ' +
-        'T, Mẫu tuần, Thứ Hai, 09:00-12:00; T, Mẫu tuần, Thứ Hai, 13:00-18:00; ' +
+      'Không thể đóng cửa Thứ Hai vì còn các ca sau đây vào ngày này: ' +
+        'T, Thứ Hai, 09:00-12:00 (mẫu tuần); T, Thứ Hai, 13:00-18:00 (mẫu tuần); ' +
         'T, 14/12/2026, 10:00-11:00. Hãy sửa hoặc xóa các ca này trước rồi lưu lại',
     );
     expect(await stateOf(locationId)).toEqual(before);
