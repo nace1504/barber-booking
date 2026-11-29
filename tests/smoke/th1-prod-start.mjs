@@ -18,11 +18,14 @@
 // FAKE_DATABASE_URL: valid syntax, port 1 on 127.0.0.1, never connected to (no route of the build
 // touches the database yet, and startup only reads the variable); not a secret.
 //
-// Isolation from local env files: Next loads `.env*` from the directory it serves. Every
-// `next start` here serves a throw-away copy of the build (`.next` without its cache,
-// package.json, next.config.ts, and a link to node_modules) in a temp directory that has no
-// `.env*` file, so the outcome depends only on the environment set below. The repository's env
-// files are never read, changed or renamed by this script.
+// Isolation from local env files: Next loads `.env*` from its working directory. Only the
+// `next start` runs are isolated: each serves a throw-away copy of the build (`.next` without its
+// cache, package.json, next.config.ts, and a link to node_modules) in a temp directory that has no
+// `.env*` file, so their outcome depends only on the environment set below. `next build` is NOT
+// isolated (R5-G3): it runs with the repository as `cwd`, so Next still loads the repository's
+// `.env*` files during the build (the R4-3 allowlist only filters this script's process
+// environment). Its output is captured and printed (tail only) only when the build fails. This
+// script never reads, changes or renames those files itself.
 //
 // Interruption (R3-G7): on SIGINT/SIGTERM (Ctrl+C) the script stops the running `next start` and
 // removes the temp directory before exiting. `next start` (Next.js 16.4) serves in its own process
