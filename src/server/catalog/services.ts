@@ -9,6 +9,7 @@ import { authorize, requireActor } from '../auth/authorize';
 import { resolveAndAuthorize } from '../auth/resolve';
 import { getDbClient } from '../db/client';
 import { runWriteTx, withServiceLock, type WriteContext } from '../db/tx';
+import { log } from '../log';
 import { bumpVersion, lockVersionRow } from '../db/version';
 import { insertServiceAudit, serviceChanges } from './audit';
 import { defineWriteOp } from './define-op';
@@ -148,6 +149,9 @@ export const updateService = defineWriteOp(
 /**
  * R7-G3 (owner decision): at most this many rows are read by listServices. Beyond it the list is
  * cut, without an error: the rows kept are the first ones by (name_key, id), then sorted as usual.
+ * R8-G3: when exactly this many rows come back, `catalog.list_services_truncated` is logged as a
+ * warning with the limit only (no name or other value, C1). Exactly 500 services also log it: the
+ * query does not read a 501st row to tell the two apart.
  */
 export const LIST_SERVICES_LIMIT = 500;
 
@@ -168,6 +172,9 @@ export async function listServices(
       SELECT id, name, description, duration_min, price_vnd, active, version FROM service
       ORDER BY name_key, id
       LIMIT ${LIST_SERVICES_LIMIT}`;
+    if (rows.length === LIST_SERVICES_LIMIT) {
+      log.warn('catalog.list_services_truncated', { limit: LIST_SERVICES_LIMIT });
+    }
     return rows.map(toView).sort((a, b) => compareVi(a.name, b.name));
   });
 }
