@@ -232,3 +232,29 @@ Không có.
 
 ### Bất đồng
 Không có.
+
+## Đợt 9: sửa sau review đợt 8 (`git diff 5f36316..cc4a350`, 2026-11-29)
+Phạm vi: `df6bfe8` (R8-1), `05cfe28` (R8-2), `ecf9f7f` (R8-G1), `fed3995` (R8-G2), `9eb720d` (R8-G5), `541449e` (R8-3), `8701509` (R8-4), `5973ecf` (R8-G3), `5581624` (R8-G6), `48dac39` (R8-G4), `cc4a350` (báo cáo). Security-reviewer thử bằng `eslint --stdin` với cấu hình thật: namespace import, `require`, escape `unsafe`, `Reflect['get']`, destructuring dạng chuỗi/computed, import/re-export có alias đều bị chặn; `eslint-disable` không còn tác dụng trong phạm vi lint. Code-reviewer chạy `eslint . --max-warnings 0` (mã 0) và các test liên quan (xanh); mẫu Next/React (`<input type="file">`, `form.get('file')`, `input.files`) không bị chặn nhầm.
+
+### Phải sửa
+Không có.
+
+### Nên sửa
+| # | Nguồn | Vị trí | Vấn đề | Xử lý |
+| --- | --- | --- | --- | --- |
+| R9-1 | security | `eslint.config.mjs:23` | Mẫu `*.config.*` loại khỏi lint mọi file như vậy ở gốc, kể cả file mới (ví dụ `db.config.ts` chứa `sql.unsafe` rồi `src/` import vào). Hiện an toàn. | Đề xuất: liệt kê đích danh `eslint.config.mjs`, `next.config.ts`, `vitest.config.ts`; kèm ca test. |
+| R9-2 | code | `eslint.config.mjs:74-95` | Mọi `x.file` và `{ file }` bị cấm với mọi object, không có lối thoát (vì `noInlineConfig`); thông báo hiện nói về `sql.file` nên dễ khó hiểu khi component có prop `file`. | Đề xuất: sửa `FILE_MESSAGE` nói rõ phải đổi tên (`upload`, `attachment`); ghi vào quy ước nhóm giao diện trong `tasks.md`. |
+
+### Gợi ý
+| # | Nguồn | Vấn đề | Xử lý |
+| --- | --- | --- | --- |
+| R9-G1 | security | `file` lách được qua biến/alias (`const k = 'file'; sql[k]()`, `const R = Reflect; R.get(sql,'file')`); `unsafe` không bị ảnh hưởng. Cần cố ý lách, review sẽ thấy. | Đề xuất ghi giới hạn vào comment luật; chặn triệt để cần typed lint, để sau. |
+| R9-G2 | code + security | `export { 'file' as x } from 'postgres'` chưa bị chặn (postgres.js không có export `file`, không khai thác được). | Đề xuất thêm selector cho đối xứng, hoặc bỏ cả hai selector chuỗi. |
+| R9-G3 | code + security | Ngoại lệ `migrate.mjs` so tên `readFileSync`, `upPath`/`downPath` theo cú pháp, không theo nguồn gốc (che tên hoặc object literal vẫn qua). Code hiện tại không có SQL từ nguồn ngoài. | Đề xuất ràng buộc `object.type='Identifier'`, ghi giới hạn vào comment, thêm ca test che tên. |
+| R9-G4 | security | `tests/**` ngoài phạm vi lint; `src/` hiện không import gì từ `tests/`. | Đề xuất `no-restricted-imports` trong `src/**` cấm đường dẫn chứa `tests/`. |
+| R9-G5 | code | T037: câu "thứ tự trên màn hình là thứ tự của giao diện" dễ hiểu là phải tự sắp lại; thực tế `listServices` đã sắp bằng `compareVi`. | Đề xuất viết rõ "giữ nguyên thứ tự server trả". |
+| R9-G6 | code | Thứ tự import `../log` lệch ở `services.ts:12`. | Thẩm mỹ. |
+| R9-G7 | code | `check.sh` mặc định và `--full` cùng 21 s. | Ghi nhận: nhóm E chưa có test lặp 50x, nên hai chế độ chưa khác nhau; sẽ khác từ T019 (test đồng thời). |
+
+### Bất đồng
+Không có.
