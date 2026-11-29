@@ -146,9 +146,15 @@ export const updateService = defineWriteOp(
 );
 
 /**
+ * R7-G3 (owner decision): at most this many rows are read by listServices. Beyond it the list is
+ * cut, without an error: the rows kept are the first ones by (name_key, id), then sorted as usual.
+ */
+export const LIST_SERVICES_LIMIT = 500;
+
+/**
  * G-11: the chain-wide list of services, active or not, for the owner and every manager (to
  * assign services to barbers). Sorted by name in Vietnamese order (GA-10); never cached (NFR-004).
- * A manager without a location is refused (authorize).
+ * A manager without a location is refused (authorize). At most LIST_SERVICES_LIMIT rows (R7-G3).
  */
 export async function listServices(
   actor: Actor | null,
@@ -159,7 +165,9 @@ export async function listServices(
   const db = ctx.db ?? getDbClient();
   return runRead(async () => {
     const rows = await db.sql<ServiceRow[]>`
-      SELECT id, name, description, duration_min, price_vnd, active, version FROM service`;
+      SELECT id, name, description, duration_min, price_vnd, active, version FROM service
+      ORDER BY name_key, id
+      LIMIT ${LIST_SERVICES_LIMIT}`;
     return rows.map(toView).sort((a, b) => compareVi(a.name, b.name));
   });
 }
