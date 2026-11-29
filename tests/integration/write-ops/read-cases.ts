@@ -3,7 +3,9 @@
 // row; fr016-permissions and vc14-registry run for every row automatically.
 import type { Actor } from '../../../src/server/auth/actor';
 import {
+  getBarber,
   getLocation,
+  listBarbers,
   listLocations,
   listServiceAudit,
   listServices,
@@ -11,19 +13,22 @@ import {
 import type { DbClient } from '../../../src/server/db/client';
 import type { WriteContext } from '../../../src/server/db/tx';
 import {
+  insertBarberFixture,
   insertLocationFixture,
   insertServiceFixture,
   MISSING_ROW_ID,
+  type BarberFixture,
   type LocationFixture,
   type ServiceFixture,
 } from './cases';
 
 /**
- * - `target`: reads one entity (getLocation, getBarber, listServiceAudit of a service...): the
- *   permission depends on the entity's location; a missing id → 404 before 403.
- * - `list`: lists what the actor may see (listLocations, listBarbers, listServices): a manager is
- *   given their own location as the target (authorize JSDoc, review G7), so the call succeeds for
- *   any manager unless the rule is owner-only.
+ * - `target`: reads one entity (getLocation, getBarber, listServiceAudit of a service, the barbers
+ *   of the location named by listBarbers...): the permission depends on the entity's location; a
+ *   missing id → 404 before 403.
+ * - `list`: lists what the actor may see (listLocations, listServices): a manager is given their
+ *   own location as the target (authorize JSDoc, review G7), so the call succeeds for any manager
+ *   unless the rule is owner-only.
  */
 export type ReadScope = 'target' | 'list';
 
@@ -52,7 +57,7 @@ export function readCase<F, I>(row: ReadCase<F, I>): ReadCase {
 
 /**
  * Rows of every read op in READ_OPS (T015: listLocations, getLocation; T017: listServices; T018:
- * listServiceAudit).
+ * listServiceAudit; T019: listBarbers, getBarber).
  */
 export const READ_CASES: readonly ReadCase[] = [
   readCase<LocationFixture, Record<string, never>>({
@@ -95,5 +100,27 @@ export const READ_CASES: readonly ReadCase[] = [
     validInput: (f) => ({ serviceId: f.serviceId }),
     missingInput: () => ({ serviceId: MISSING_ROW_ID }),
     locationOf: () => null,
+  }),
+  // T019: listBarbers names one location (input locationId), so it is a `target` read: a manager
+  // of another location → 403, a location that does not exist → 404 before 403.
+  readCase<BarberFixture, { locationId: string }>({
+    name: 'listBarbers',
+    action: 'listBarbers',
+    scope: 'target',
+    setup: (db) => insertBarberFixture(db),
+    call: (ctx, actor, input) => listBarbers(actor, input, ctx),
+    validInput: (f) => ({ locationId: f.locationId }),
+    missingInput: () => ({ locationId: MISSING_ROW_ID }),
+    locationOf: (f) => f.locationId,
+  }),
+  readCase<BarberFixture, { barberId: string }>({
+    name: 'getBarber',
+    action: 'getBarber',
+    scope: 'target',
+    setup: (db) => insertBarberFixture(db),
+    call: (ctx, actor, input) => getBarber(actor, input, ctx),
+    validInput: (f) => ({ barberId: f.barberId }),
+    missingInput: () => ({ barberId: MISSING_ROW_ID }),
+    locationOf: (f) => f.locationId,
   }),
 ];

@@ -4,6 +4,7 @@
 // declared through defineWriteOp or named in READ_OPS; the other exports are the READ_OPS and
 // CREATE_OPS lists and types (checked by tests/integration/write-ops/vc14-registry.test.ts).
 
+export { createBarber, getBarber, listBarbers, renameBarber } from './barbers';
 export {
   createLocation,
   deleteLocation,
@@ -20,9 +21,16 @@ export {
   setServiceActive,
   updateService,
 } from './services';
+export type { BarberView } from './barbers';
 export type { LocationView } from './locations';
 export type { ServiceAuditEntryView, ServiceView } from './services';
 export type { CreateResult, DeleteResult, ReadContext, WriteResult } from './types';
+export type {
+  CreateBarberInput,
+  GetBarberInput,
+  ListBarbersInput,
+  RenameBarberInput,
+} from './schemas/barber';
 export type {
   CreateLocationInput,
   DeleteLocationInput,
@@ -44,6 +52,8 @@ export const READ_OPS: readonly string[] = [
   'getLocation',
   'listServices',
   'listServiceAudit',
+  'listBarbers',
+  'getBarber',
 ];
 
 /** The only write ops without a version unit (QĐ-G2-1: creations). */

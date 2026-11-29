@@ -5,18 +5,22 @@ import { randomUUID } from 'node:crypto';
 import type { Actor } from '../../../src/server/auth/actor';
 import type { WriteOp } from '../../../src/server/catalog/define-op';
 import {
+  createBarber,
   createLocation,
   createService,
   deleteLocation,
   deleteService,
+  renameBarber,
   setLocationActive,
   setServiceActive,
   updateLocation,
   updateService,
+  type CreateBarberInput,
   type CreateLocationInput,
   type CreateServiceInput,
   type DeleteLocationInput,
   type DeleteServiceInput,
+  type RenameBarberInput,
   type SetLocationActiveInput,
   type SetServiceActiveInput,
   type UpdateLocationInput,
@@ -399,9 +403,84 @@ const deleteServiceRow = writeCase<ServiceFixture, DeleteServiceInput>({
   snapshot: (db, f) => serviceSnapshot(db, f.serviceId),
 });
 
+// --- Barbers (T019). ---------------------------------------------------------------------------
+
+export type BarberFixture = { locationId: string; barberId: string; name: string };
+
+/** An active barber (versions 1) in a new active location; the name has diacritics (NFD ≠ NFC). */
+export async function insertBarberFixture(db: DbClient, label = 'Thợ'): Promise<BarberFixture> {
+  const { locationId } = await insertLocationFixture(db);
+  const name = uniqueName(label);
+  const [row] = await db.sql<{ id: string }[]>`
+    INSERT INTO barber (location_id, display_name) VALUES (${locationId}, ${name}) RETURNING id`;
+  return { locationId, barberId: row!.id, name };
+}
+
+/** Barber row (location included, A5) and its three versions. */
+export async function barberSnapshot(db: DbClient, barberId: string): Promise<CaseSnapshot> {
+  const [row] = await db.sql<
+    {
+      location_id: string;
+      display_name: string;
+      active: boolean;
+      version: number;
+      services_version: number;
+      schedule_version: number;
+    }[]
+  >`
+    SELECT location_id, display_name, active, version, services_version, schedule_version
+    FROM barber WHERE id = ${barberId}`;
+  return {
+    versions: row
+      ? {
+          'barber.version': row.version,
+          'barber.services_version': row.services_version,
+          'barber.schedule_version': row.schedule_version,
+        }
+      : {},
+    children: {
+      barber: row
+        ? { locationId: row.location_id, displayName: row.display_name, active: row.active }
+        : null,
+    },
+    auditEntries: 0,
+    updatedAt: await updatedAtOf(db, 'barber', barberId),
+  };
+}
+
+// createBarber has a target (the location it joins, R2-2) and a lock (RP-2): it has both
+// missingInput and lockTarget. No optional field (R7-3 does not apply).
+const createBarberRow = writeCase<LocationFixture, CreateBarberInput>({
+  op: createBarber,
+  setup: (db) => insertLocationFixture(db),
+  call: (ctx, actor, input) => createBarber(actor, input, ctx),
+  validInput: (f) => ({ locationId: f.locationId, displayName: 'Thợ mới' }),
+  missingInput: () => ({ locationId: MISSING_ROW_ID, displayName: 'Thợ mới' }),
+  lockTarget: (f) => ({ table: 'location', id: f.locationId }),
+  snapshot: (db, f) => locationSnapshot(db, f.locationId),
+});
+
+// The location is not part of the input (A5); no optional field (R7-3 does not apply).
+const renameBarberRow = writeCase<BarberFixture, RenameBarberInput>({
+  op: renameBarber,
+  setup: (db) => insertBarberFixture(db),
+  call: (ctx, actor, input) => renameBarber(actor, input, ctx),
+  validInput: (f) => ({ barberId: f.barberId, displayName: `${f.name} A`, expectedVersion: 1 }),
+  // Equal to the stored name after normalization: NFD with edge spaces.
+  noOpInput: (f) => ({
+    barberId: f.barberId,
+    displayName: `  ${f.name.normalize('NFD')}${NBSP}`,
+    expectedVersion: 1,
+  }),
+  missingInput: () => ({ barberId: MISSING_ROW_ID, displayName: 'Thợ mới', expectedVersion: 1 }),
+  lockTarget: (f) => ({ table: 'location', id: f.locationId }),
+  unitId: (f) => f.barberId,
+  snapshot: (db, f) => barberSnapshot(db, f.barberId),
+});
+
 /**
  * Rows of every write op (T015, T016: the location ops; T017: createService, updateService;
- * T018: setServiceActive, deleteService).
+ * T018: setServiceActive, deleteService; T019: createBarber, renameBarber).
  */
 export const WRITE_CASES: readonly WriteCase[] = [
   createLocationRow,
@@ -412,4 +491,6 @@ export const WRITE_CASES: readonly WriteCase[] = [
   updateServiceRow,
   setServiceActiveRow,
   deleteServiceRow,
+  createBarberRow,
+  renameBarberRow,
 ];

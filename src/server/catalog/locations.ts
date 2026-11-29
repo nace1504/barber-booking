@@ -13,6 +13,7 @@ import { DB_MESSAGES } from '../db/errors';
 import { runWriteTx, withLocationLock, type WriteContext } from '../db/tx';
 import { bumpVersion, lockVersionRow } from '../db/version';
 import { AppError } from '../errors';
+import { testHooks } from '../test-hooks';
 import { defineWriteOp } from './define-op';
 import {
   createLocationSchema,
@@ -221,6 +222,8 @@ export const deleteLocation = defineWriteOp(
           const [barbers] = await tx.sql<{ any: boolean }[]>`
             SELECT EXISTS (SELECT 1 FROM barber WHERE location_id = ${target.id}) AS any`;
           if (barbers!.any) throw new AppError('RULE_VIOLATION', DB_MESSAGES.deleteBarbersFirst);
+          // Delay hook of the race tests (deleteLocation ↔ createBarber, T019); no-op otherwise.
+          await testHooks.run('betweenCheckAndWrite', tx.call);
           // 9: the version condition is defence in depth (the row is locked since step 6).
           const deleted = await tx.sql`
             DELETE FROM location WHERE id = ${target.id} AND version = ${current}`;
