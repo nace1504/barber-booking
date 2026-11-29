@@ -17,6 +17,8 @@ export const BARBER_MESSAGES = {
   locationInvalid: 'Mã cơ sở không hợp lệ',
   // FR-004 (2): "chọn cơ sở đang ngừng" (C3: says what to do).
   locationInactive: 'Cơ sở đang ngừng hoạt động, hãy kích hoạt lại cơ sở trước khi thêm thợ',
+  // FR-006 (T020): same wording as LOCATION_MESSAGES.activeRequired and SERVICE_MESSAGES.
+  activeRequired: 'Trạng thái hoạt động không hợp lệ',
 } as const;
 
 // Missing → "Thiếu mã thợ"; present but not a string or too long → "Mã thợ không hợp lệ".
@@ -56,6 +58,19 @@ export const renameBarberSchema = z.strictObject({
   expectedVersion: expectedVersionSchema,
 });
 
+/** FR-006 (5)(6): the requested state. */
+export const setBarberActiveSchema = z.strictObject({
+  barberId,
+  active: z.boolean({ error: BARBER_MESSAGES.activeRequired }),
+  expectedVersion: expectedVersionSchema,
+});
+
+/** FR-007 (4): barber.version only (plan "Kiểm phiên bản"). */
+export const deleteBarberSchema = z.strictObject({
+  barberId,
+  expectedVersion: expectedVersionSchema,
+});
+
 export const listBarbersSchema = z.strictObject({
   locationId: locationIdSchema(BARBER_MESSAGES.locationNotChosen),
 });
@@ -64,5 +79,7 @@ export const getBarberSchema = z.strictObject({ barberId });
 
 export type CreateBarberInput = z.input<typeof createBarberSchema>;
 export type RenameBarberInput = z.input<typeof renameBarberSchema>;
+export type SetBarberActiveInput = z.input<typeof setBarberActiveSchema>;
+export type DeleteBarberInput = z.input<typeof deleteBarberSchema>;
 export type ListBarbersInput = z.input<typeof listBarbersSchema>;
 export type GetBarberInput = z.input<typeof getBarberSchema>;

@@ -8,9 +8,11 @@ import {
   createBarber,
   createLocation,
   createService,
+  deleteBarber,
   deleteLocation,
   deleteService,
   renameBarber,
+  setBarberActive,
   setLocationActive,
   setServiceActive,
   updateLocation,
@@ -18,9 +20,11 @@ import {
   type CreateBarberInput,
   type CreateLocationInput,
   type CreateServiceInput,
+  type DeleteBarberInput,
   type DeleteLocationInput,
   type DeleteServiceInput,
   type RenameBarberInput,
+  type SetBarberActiveInput,
   type SetLocationActiveInput,
   type SetServiceActiveInput,
   type UpdateLocationInput,
@@ -478,9 +482,36 @@ const renameBarberRow = writeCase<BarberFixture, RenameBarberInput>({
   snapshot: (db, f) => barberSnapshot(db, f.barberId),
 });
 
+// T020. Lock target: the barber's location (read from the database, A5); no optional field.
+const setBarberActiveRow = writeCase<BarberFixture, SetBarberActiveInput>({
+  op: setBarberActive,
+  setup: (db) => insertBarberFixture(db),
+  call: (ctx, actor, input) => setBarberActive(actor, input, ctx),
+  validInput: (f) => ({ barberId: f.barberId, active: false, expectedVersion: 1 }),
+  // The fixture is active: requesting "active" again changes nothing.
+  noOpInput: (f) => ({ barberId: f.barberId, active: true, expectedVersion: 1 }),
+  missingInput: () => ({ barberId: MISSING_ROW_ID, active: false, expectedVersion: 1 }),
+  lockTarget: (f) => ({ table: 'location', id: f.locationId }),
+  unitId: (f) => f.barberId,
+  snapshot: (db, f) => barberSnapshot(db, f.barberId),
+});
+
+const deleteBarberRow = writeCase<BarberFixture, DeleteBarberInput>({
+  op: deleteBarber,
+  setup: (db) => insertBarberFixture(db),
+  call: (ctx, actor, input) => deleteBarber(actor, input, ctx),
+  validInput: (f) => ({ barberId: f.barberId, expectedVersion: 1 }),
+  // No noOpInput: a deletion is always a change (plan "Định nghĩa không đổi gì").
+  missingInput: () => ({ barberId: MISSING_ROW_ID, expectedVersion: 1 }),
+  lockTarget: (f) => ({ table: 'location', id: f.locationId }),
+  unitId: (f) => f.barberId,
+  snapshot: (db, f) => barberSnapshot(db, f.barberId),
+});
+
 /**
  * Rows of every write op (T015, T016: the location ops; T017: createService, updateService;
- * T018: setServiceActive, deleteService; T019: createBarber, renameBarber).
+ * T018: setServiceActive, deleteService; T019: createBarber, renameBarber; T020:
+ * setBarberActive, deleteBarber).
  */
 export const WRITE_CASES: readonly WriteCase[] = [
   createLocationRow,
@@ -493,4 +524,6 @@ export const WRITE_CASES: readonly WriteCase[] = [
   deleteServiceRow,
   createBarberRow,
   renameBarberRow,
+  setBarberActiveRow,
+  deleteBarberRow,
 ];

@@ -18,16 +18,20 @@ import { runRead } from './read';
 import {
   BARBER_MESSAGES,
   createBarberSchema,
+  deleteBarberSchema,
   getBarberSchema,
   listBarbersSchema,
   renameBarberSchema,
+  setBarberActiveSchema,
   type CreateBarberInput,
+  type DeleteBarberInput,
   type GetBarberInput,
   type ListBarbersInput,
   type RenameBarberInput,
+  type SetBarberActiveInput,
 } from './schemas/barber';
 import { expectedVersionOf, parseInput } from './schemas/parse';
-import type { CreateResult, ReadContext, WriteResult } from './types';
+import type { CreateResult, DeleteResult, ReadContext, WriteResult } from './types';
 import { parseExpectedVersion } from './version';
 
 /** A barber as the admin screens see it (with its three version units, plan "Kiểm phiên bản"). */
@@ -153,6 +157,89 @@ export const renameBarber = defineWriteOp(
         return { ok: true as const, newVersion };
       });
     });
+  },
+);
+
+/**
+ * FR-006 (5)(6): deactivates or reactivates a barber. Owner on any location, a manager on their
+ * own; barber.version. Assignments, weekly template, exceptions and time off are kept as they
+ * are (only `active` changes). Requesting the current state is a no-op (VC-13).
+ */
+export const setBarberActive = defineWriteOp(
+  {
+    name: 'setBarberActive',
+    action: 'setBarberActive',
+    versionUnit: 'barber.version',
+    kind: 'setActive',
+  },
+  async (
+    actor: Actor | null,
+    input: SetBarberActiveInput,
+    ctx: WriteContext = {},
+  ): Promise<WriteResult> => {
+    const who = requireActor(actor); // 1
+    const expected = parseExpectedVersion(expectedVersionOf(input)); // 2
+    const data = parseInput(setBarberActiveSchema, input);
+    return runWriteTx(ctx, 'setBarberActive', async (tx) => {
+      const target = await resolveAndAuthorize(tx, who, 'setBarberActive', 'barber', data.barberId); // 3, 4
+      return withLocationLock(tx, target.locationId!, async () => {
+        // 5
+        const current = await lockVersionRow(tx, 'barber', target.id, 'version', expected); // 6
+        const [row] = await tx.sql<{ active: boolean }[]>`
+          SELECT active FROM barber WHERE id = ${target.id}`;
+        if (row!.active === data.active) return { ok: true as const, newVersion: current }; // 7
+        await tx.sql`UPDATE barber SET active = ${data.active} WHERE id = ${target.id}`; // 9
+        const newVersion = await bumpVersion(tx, 'barber', target.id, 'version', expected);
+        return { ok: true as const, newVersion };
+      });
+    });
+  },
+);
+
+/**
+ * FR-007 (4), D8: deletes a barber; assignments, weekly template, exceptions and time off go with
+ * it (CASCADE), and the name can be used again in the location. Owner on any location, a manager
+ * on their own; checks barber.version only (not services_version / schedule_version, plan "Kiểm
+ * phiên bản"). Takes the location lock first like every barber write (ADR-0002 Q2).
+ * - any row referencing the barber with RESTRICT (appointment from F3) makes the DELETE fail
+ *   with 23503, mapped by runWriteTx with `operation: 'delete'` to "chỉ có thể ngừng hoạt động"
+ *   (by table name, never by message text; C4).
+ * Limit (R6-G4): the option applies to the whole transaction, so the DELETE must stay the only
+ * statement here that can raise 23503 (the others only read and lock).
+ */
+export const deleteBarber = defineWriteOp(
+  {
+    name: 'deleteBarber',
+    action: 'deleteBarber',
+    versionUnit: 'barber.version',
+    kind: 'delete',
+  },
+  async (
+    actor: Actor | null,
+    input: DeleteBarberInput,
+    ctx: WriteContext = {},
+  ): Promise<DeleteResult> => {
+    const who = requireActor(actor); // 1
+    const expected = parseExpectedVersion(expectedVersionOf(input)); // 2
+    const data = parseInput(deleteBarberSchema, input);
+    return runWriteTx(
+      ctx,
+      'deleteBarber',
+      async (tx) => {
+        const target = await resolveAndAuthorize(tx, who, 'deleteBarber', 'barber', data.barberId); // 3, 4
+        return withLocationLock(tx, target.locationId!, async () => {
+          // 5
+          const current = await lockVersionRow(tx, 'barber', target.id, 'version', expected); // 6
+          await testHooks.run('betweenCheckAndWrite', tx.call);
+          // 9: the version condition is defence in depth (the row is locked since step 6).
+          const deleted = await tx.sql`
+            DELETE FROM barber WHERE id = ${target.id} AND version = ${current}`;
+          if (deleted.count !== 1) throw new AppError('VERSION_CONFLICT');
+          return { ok: true as const };
+        });
+      },
+      { operation: 'delete' },
+    );
   },
 );
 

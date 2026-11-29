@@ -1,4 +1,4 @@
-// T019, NFR-007 (1) and VC-5 (a) for barbers, by the concurrency conventions of tasks.md
+// T019, NFR-007 (1) and VC-5 (a) for barbers, T020 VC-5 (d) (deleteBarber ↔ renameBarber), by the concurrency conventions of tasks.md
 // ("Quy ước test đồng thời" 1-8): two sides on two clients (`max: 1` each) plus an observer,
 // a barrier at afterResolveBeforeLock, a 50 ms delay at betweenCheckAndWrite for the side that
 // gets the lock first, lock-wait evidence, the exact error of the loser, fresh data and an
@@ -9,7 +9,12 @@
 // error mapping under concurrency; the evidence that createBarber takes its lock is
 // rp02-lock-required (write-ops/).
 import { afterEach, beforeAll, describe, expect, it } from 'vitest';
-import { createBarber, deleteLocation, renameBarber } from '../../../src/server/catalog/index';
+import {
+  createBarber,
+  deleteBarber,
+  deleteLocation,
+  renameBarber,
+} from '../../../src/server/catalog/index';
 import type { DbClient } from '../../../src/server/db/client';
 import { DB_MESSAGES } from '../../../src/server/db/errors';
 import { AppError } from '../../../src/server/errors';
@@ -44,6 +49,8 @@ afterEach(() => {
 });
 
 const N = runs();
+const NOT_FOUND_MESSAGE = 'Dữ liệu không còn tồn tại, vui lòng tải lại';
+const VERSION_CONFLICT_MESSAGE = 'Dữ liệu đã bị người khác thay đổi, vui lòng tải lại';
 const DELAY = { hook: 'betweenCheckAndWrite', ms: 50 } as const;
 
 /** The loser's error: an AppError with this code and message, never a raw DB error or a 500. */
@@ -268,5 +275,85 @@ describe('NFR-007 / VC-5 barbers under concurrency', () => {
              (SELECT count(*)::int FROM barber WHERE location_id = ${locationId}) AS barbers,
              (SELECT version FROM location WHERE id = ${locationId}) AS version`;
     expect(counts).toEqual({ locations: 1, barbers: 1, version: 1 });
+  });
+
+  it(`VC-5 (d) 50x deleteBarber vs renameBarber on the same barber (${N} runs) → exactly one ok; delete wins → rename 404/409, barber gone; rename wins → delete 409, new name, version +1; never both`, async () => {
+    // No op filter: the barrier and the delay apply to both functions (sides tagged A / B).
+    const race = createRace(clients, { delay: DELAY });
+    const results: RaceResult<unknown, unknown>[] = [];
+    for (let i = 0; i < N; i += 1) {
+      const { barberId, locationId } = await insertBarberFixture(other);
+      const r = await race.run(
+        (callTag) =>
+          deleteBarber(TEST_OWNER, { barberId, expectedVersion: 1 }, { db: clients.a, callTag }),
+        (callTag) =>
+          renameBarber(
+            TEST_OWNER,
+            { barberId, displayName: 'Minh mới', expectedVersion: 1 },
+            { db: clients.b, callTag },
+          ),
+      );
+      results.push(r);
+      const where = `run ${i + 1}`;
+      expect([r.a.ok, r.b.ok].filter(Boolean), where).toHaveLength(1);
+      const rows = await other.sql<{ display_name: string; version: number }[]>`
+        SELECT display_name, version FROM barber WHERE location_id = ${locationId}`;
+      if (r.a.ok) {
+        expect(r.a.value, where).toEqual({ ok: true });
+        if (r.b.ok) throw new Error(`${where}: both sides succeeded`);
+        const code = r.b.error instanceof AppError ? r.b.error.code : 'non-AppError';
+        if (code === 'VERSION_CONFLICT') {
+          expectAppError(r.b, 'VERSION_CONFLICT', VERSION_CONFLICT_MESSAGE, where);
+        } else {
+          expectAppError(r.b, 'NOT_FOUND', NOT_FOUND_MESSAGE, where);
+        }
+        expect(rows, where).toEqual([]);
+      } else {
+        expect(r.b, where).toEqual({ ok: true, value: { ok: true, newVersion: 2 } });
+        expectAppError(r.a, 'VERSION_CONFLICT', VERSION_CONFLICT_MESSAGE, where);
+        expect(rows, where).toEqual([{ display_name: 'Minh mới', version: 2 }]);
+      }
+    }
+    checkEvidence(results);
+  });
+
+  it('VC-5 (d) deterministic (i): renameBarber paused at betweenCheckAndWrite, deleteBarber observed waiting on the lock, release → rename ok, delete 409, barber renamed', async () => {
+    const { barberId } = await insertBarberFixture(other);
+    const r = await inOrder(
+      'renameBarber',
+      () =>
+        renameBarber(
+          TEST_OWNER,
+          { barberId, displayName: 'Minh mới', expectedVersion: 1 },
+          { db: clients.a, callTag: 'A' },
+        ),
+      () =>
+        deleteBarber(TEST_OWNER, { barberId, expectedVersion: 1 }, { db: clients.b, callTag: 'B' }),
+    );
+    expect(r.first).toEqual({ ok: true, value: { ok: true, newVersion: 2 } });
+    expectAppError(r.second, 'VERSION_CONFLICT', VERSION_CONFLICT_MESSAGE, 'delete');
+    const rows = await other.sql<{ display_name: string; version: number }[]>`
+      SELECT display_name, version FROM barber WHERE id = ${barberId}`;
+    expect(rows).toEqual([{ display_name: 'Minh mới', version: 2 }]);
+  });
+
+  it('VC-5 (d) deterministic (ii): deleteBarber paused at betweenCheckAndWrite, renameBarber observed waiting on the lock, release → delete ok, rename 404, barber gone', async () => {
+    const { barberId } = await insertBarberFixture(other);
+    const r = await inOrder(
+      'deleteBarber',
+      () =>
+        deleteBarber(TEST_OWNER, { barberId, expectedVersion: 1 }, { db: clients.a, callTag: 'A' }),
+      () =>
+        renameBarber(
+          TEST_OWNER,
+          { barberId, displayName: 'Minh mới', expectedVersion: 1 },
+          { db: clients.b, callTag: 'B' },
+        ),
+    );
+    expect(r.first).toEqual({ ok: true, value: { ok: true } });
+    expectAppError(r.second, 'NOT_FOUND', NOT_FOUND_MESSAGE, 'rename');
+    const [row] = await other.sql<{ n: number }[]>`
+      SELECT count(*)::int AS n FROM barber WHERE id = ${barberId}`;
+    expect(row!.n).toBe(0);
   });
 });
