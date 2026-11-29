@@ -22,6 +22,7 @@ import {
   createRace,
   openRaceClients,
   runs,
+  waitForLockWait,
   type RaceClients,
   type RaceResult,
   type Settled,
@@ -54,6 +55,61 @@ function expectAppError(side: Settled<unknown>, code: string, message: string, w
     });
   }
   expect({ code: side.error.code, message: side.error.message }, where).toEqual({ code, message });
+}
+
+/** Deferred promise: `wait` resolves when `open()` is called. */
+function gate() {
+  let open!: () => void;
+  const wait = new Promise<void>((resolve) => {
+    open = resolve;
+  });
+  return { wait, open };
+}
+
+/** Settles a promise into a Settled value (never rejects). */
+function settle<T>(promise: Promise<T>): Promise<Settled<T>> {
+  return promise.then(
+    (value) => ({ ok: true as const, value }),
+    (error: unknown) => ({ ok: false as const, error }),
+  );
+}
+
+/**
+ * Deterministic order: `first` (on client A) is paused at betweenCheckAndWrite (hook filtered by
+ * its op, so the other function is never paused), `second` (on client B) is started and observed
+ * waiting on a lock, then `first` is released.
+ */
+async function inOrder<A, B>(
+  firstOp: string,
+  first: () => Promise<A>,
+  second: () => Promise<B>,
+): Promise<{ first: Settled<A>; second: Settled<B> }> {
+  const paused = gate();
+  const release = gate();
+  testHooks.register(
+    'betweenCheckAndWrite',
+    async () => {
+      paused.open();
+      await release.wait;
+    },
+    { op: firstOp },
+  );
+  const a = settle(first());
+  try {
+    await paused.wait;
+    const b = settle(second());
+    try {
+      const waiters = await waitForLockWait(clients.observer, 2000, { pids: [clients.pids.b] });
+      expect(waiters).toHaveLength(1);
+    } finally {
+      release.open();
+    }
+    return { first: await a, second: await b };
+  } finally {
+    // Always let the first side finish, so that a failure here cannot block the other tests.
+    release.open();
+    await a;
+  }
 }
 
 function checkEvidence(results: readonly RaceResult<unknown, unknown>[]): void {
@@ -131,7 +187,6 @@ describe('NFR-007 / VC-5 barbers under concurrency', () => {
     // No op filter: the barrier and the delay apply to both functions (sides tagged A / B).
     const race = createRace(clients, { delay: DELAY });
     const results: RaceResult<unknown, unknown>[] = [];
-    const wins = { delete: 0, create: 0 };
     for (let i = 0; i < N; i += 1) {
       const { locationId } = await insertLocationFixture(other);
       const r = await race.run(
@@ -152,18 +207,66 @@ describe('NFR-007 / VC-5 barbers under concurrency', () => {
       const [barbers] = await other.sql<{ n: number }[]>`
         SELECT count(*)::int AS n FROM barber WHERE location_id = ${locationId}`;
       if (r.a.ok) {
-        wins.delete += 1;
         // Not "phải xóa thợ trước" and not a raw 23503: the location lock found no row.
         expectAppError(r.b, 'NOT_FOUND', 'Dữ liệu không còn tồn tại, vui lòng tải lại', where);
         expect([location!.n, barbers!.n], where).toEqual([0, 0]);
       } else {
-        wins.create += 1;
         expectAppError(r.a, 'RULE_VIOLATION', DB_MESSAGES.deleteBarbersFirst, where);
         expect([location!.n, barbers!.n], where).toEqual([1, 1]);
       }
       expect(await barbersOfDeletedLocation(other.sql), where).toEqual([]);
     }
-    expect(wins.delete + wins.create).toBe(N);
     checkEvidence(results);
+  });
+
+  it('NFR-007 deterministic (i): deleteLocation paused at betweenCheckAndWrite, createBarber observed waiting on the lock, release → delete ok, create 404, no barber', async () => {
+    const { locationId } = await insertLocationFixture(other);
+    const r = await inOrder(
+      'deleteLocation',
+      () =>
+        deleteLocation(
+          TEST_OWNER,
+          { locationId, expectedVersion: 1 },
+          { db: clients.a, callTag: 'A' },
+        ),
+      () =>
+        createBarber(
+          TEST_OWNER,
+          { locationId, displayName: 'Minh' },
+          { db: clients.b, callTag: 'B' },
+        ),
+    );
+    expect(r.first).toEqual({ ok: true, value: { ok: true } });
+    expectAppError(r.second, 'NOT_FOUND', 'Dữ liệu không còn tồn tại, vui lòng tải lại', 'create');
+    const [counts] = await other.sql<{ locations: number; barbers: number }[]>`
+      SELECT (SELECT count(*)::int FROM location WHERE id = ${locationId}) AS locations,
+             (SELECT count(*)::int FROM barber WHERE location_id = ${locationId}) AS barbers`;
+    expect(counts).toEqual({ locations: 0, barbers: 0 });
+  });
+
+  it('NFR-007 deterministic (ii): createBarber paused at betweenCheckAndWrite, deleteLocation observed waiting on the lock, release → create ok, delete RULE_VIOLATION "phải xóa thợ trước", location kept', async () => {
+    const { locationId } = await insertLocationFixture(other);
+    const r = await inOrder(
+      'createBarber',
+      () =>
+        createBarber(
+          TEST_OWNER,
+          { locationId, displayName: 'Minh' },
+          { db: clients.a, callTag: 'A' },
+        ),
+      () =>
+        deleteLocation(
+          TEST_OWNER,
+          { locationId, expectedVersion: 1 },
+          { db: clients.b, callTag: 'B' },
+        ),
+    );
+    expect(r.first.ok).toBe(true);
+    expectAppError(r.second, 'RULE_VIOLATION', DB_MESSAGES.deleteBarbersFirst, 'delete');
+    const [counts] = await other.sql<{ locations: number; barbers: number; version: number }[]>`
+      SELECT (SELECT count(*)::int FROM location WHERE id = ${locationId}) AS locations,
+             (SELECT count(*)::int FROM barber WHERE location_id = ${locationId}) AS barbers,
+             (SELECT version FROM location WHERE id = ${locationId}) AS version`;
+    expect(counts).toEqual({ locations: 1, barbers: 1, version: 1 });
   });
 });
