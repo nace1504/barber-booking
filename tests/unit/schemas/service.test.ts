@@ -138,7 +138,7 @@ describe('T017 service schema', () => {
   });
 
   it('serviceId: missing → "Thiếu mã dịch vụ"; wrong type or longer than 64 → "Mã dịch vụ không hợp lệ"', () => {
-    const input = { ...base, expectedVersion: 1 };
+    const input = { ...base, description: null, expectedVersion: 1 };
     const first = (v: unknown) => updateServiceSchema.safeParse(v).error?.issues[0]?.message;
     expect(first(input)).toBe('Thiếu mã dịch vụ');
     expect(first({ ...input, serviceId: 7 })).toBe('Mã dịch vụ không hợp lệ');
@@ -146,6 +146,32 @@ describe('T017 service schema', () => {
     expect(updateServiceSchema.safeParse({ ...input, serviceId: 'a'.repeat(64) }).success).toBe(
       true,
     );
+  });
+
+  it('R7-3 (a) updateService: the description key is required; null, "" and blank → null', () => {
+    expect(SERVICE_MESSAGES.descriptionRequired).toBe(
+      'Thiếu trường mô tả (gửi rỗng nếu không có mô tả)',
+    );
+    const input = { ...base, serviceId: 'a', expectedVersion: 1 };
+    expect(updateServiceSchema.safeParse(input).error?.issues[0]).toMatchObject({
+      path: ['description'],
+      message: SERVICE_MESSAGES.descriptionRequired,
+    });
+    expect(
+      updateServiceSchema.safeParse({ ...input, description: undefined }).error?.issues[0],
+    ).toMatchObject({ path: ['description'], message: SERVICE_MESSAGES.descriptionRequired });
+    for (const empty of [null, '', '   ', '\r\n']) {
+      expect(
+        updateServiceSchema.parse({ ...input, description: empty }).description,
+        JSON.stringify(empty),
+      ).toBeNull();
+    }
+    expect(updateServiceSchema.parse({ ...input, description: ' X ' }).description).toBe('X');
+    expect(
+      updateServiceSchema.safeParse({ ...input, description: 42 }).error?.issues[0]?.message,
+    ).toBe(SERVICE_MESSAGES.descriptionInvalid);
+    // createService keeps the key optional (FR-002 "không bắt buộc").
+    expect(createServiceSchema.parse(base).description).toBeNull();
   });
 
   it('TM-10 NFR-002 strict: actor fields or "active" in the input are rejected', () => {

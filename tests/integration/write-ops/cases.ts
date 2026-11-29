@@ -359,6 +359,7 @@ const updateServiceRow = writeCase<ServiceFixture, UpdateServiceInput>({
   missingInput: () => ({
     serviceId: MISSING_ROW_ID,
     name: uniqueName('Dịch vụ'),
+    description: null,
     durationMin: 30,
     priceVnd: 100_000,
     expectedVersion: 1,

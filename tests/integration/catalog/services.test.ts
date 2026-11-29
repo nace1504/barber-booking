@@ -85,11 +85,12 @@ async function serviceCount(): Promise<number> {
   return row!.n;
 }
 
-/** Full update input of a fixture, with `patch` applied. */
+/** Full update input of a fixture (description key included, R7-3), with `patch` applied. */
 function edit(f: ServiceFixture, patch: Record<string, unknown> = {}) {
   return {
     serviceId: f.serviceId,
     name: f.name,
+    description: null as string | null,
     durationMin: 30,
     priceVnd: 100_000,
     expectedVersion: 1,
@@ -378,6 +379,7 @@ describe('FR-002 / FR-003 update', () => {
           {
             serviceId,
             name: uniqueName('Dịch vụ'),
+            description: null,
             durationMin: 30,
             priceVnd: 1,
             expectedVersion: 1,
@@ -388,6 +390,39 @@ describe('FR-002 / FR-003 update', () => {
       expect(error.code, serviceId).toBe('NOT_FOUND');
       expect(error.message).toBe(NOT_FOUND_MESSAGE);
     }
+  });
+
+  it('R7-3 (a) an edit without the description key → 422 naming the field; nothing written', async () => {
+    const f = await insertServiceFixture(other);
+    await other.sql`UPDATE service SET description = 'X' WHERE id = ${f.serviceId}`;
+    const before = await serviceSnapshot(other, f.serviceId);
+    const input: Record<string, unknown> = edit(f, { priceVnd: 120_000 });
+    delete input.description;
+    const error = await rejected(updateService(owner, input as never, ctx()));
+    expect(error.code).toBe('VALIDATION_ERROR');
+    expect(error.status).toBe(422);
+    expect(error.message).toBe(SERVICE_MESSAGES.descriptionRequired);
+    expect(await serviceSnapshot(other, f.serviceId)).toEqual(before);
+  });
+
+  it('R7-3 (a) description "X" then an edit with description null → NULL, the log records the change', async () => {
+    const f = await insertServiceFixture(other);
+    await updateService(owner, edit(f, { description: 'X' }), ctx());
+    expect((await readService(f.serviceId))!.description).toBe('X');
+    expect(
+      await updateService(owner, edit(f, { description: null, expectedVersion: 2 }), ctx()),
+    ).toEqual({ ok: true, newVersion: 3 });
+    const [row] = await other.sql<{ description: string | null }[]>`
+      SELECT description FROM service WHERE id = ${f.serviceId}`;
+    expect(row!.description).toBeNull();
+    const entries = await auditOf(f.serviceId);
+    expect(entries).toHaveLength(2);
+    expect(entries[1]!.changes).toEqual([{ field: 'Mô tả', before: 'X', after: null }]);
+    // "" is the same as null: no change, no entry.
+    expect(
+      await updateService(owner, edit(f, { description: '', expectedVersion: 3 }), ctx()),
+    ).toEqual({ ok: true, newVersion: 3 });
+    expect(await auditCountOf(other, f.serviceId)).toBe(2);
   });
 
   it('R7-2 the service_audit INSERT fails → INTERNAL_ERROR; price, version, log and updated_at unchanged', async () => {

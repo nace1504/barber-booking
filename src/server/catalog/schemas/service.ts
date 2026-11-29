@@ -28,6 +28,8 @@ export const SERVICE_MESSAGES = {
   idRequired: 'Thiếu mã dịch vụ',
   idInvalid: 'Mã dịch vụ không hợp lệ',
   descriptionInvalid: 'Mô tả không hợp lệ',
+  // R7-3 (a): an edit without the description key would silently erase it.
+  descriptionRequired: 'Thiếu trường mô tả (gửi rỗng nếu không có mô tả)',
   descriptionTooLong: `Mô tả dài tối đa ${DESCRIPTION_MAX_LENGTH} ký tự`,
   descriptionInvalidCharacter: 'Mô tả chứa ký tự không hợp lệ (tab hoặc ký tự ẩn)',
   // FR-002 (4): "thời lượng phải là bội số 30 phút, từ 30 đến 240".
@@ -49,13 +51,18 @@ const serviceId = z
 const name = nameSchema(NAME_MAX_LENGTH.service);
 
 /**
- * Optional description (FR-002 "mô tả ngắn, không bắt buộc"): missing, null, empty or white space
- * only → null (VC-13 (a): "" equals a stored NULL). Free text with line breaks (R6-1): CRLF → LF,
- * LF kept, lone CR and other control/format/separator characters rejected; ≤ 500 characters
- * after normalization (GA-2), ≤ 2000 UTF-16 units before (R6-2).
+ * Description text (FR-002 "mô tả ngắn, không bắt buộc"): empty or white space only → null
+ * (VC-13 (a): "" equals a stored NULL). Free text with line breaks (R6-1): CRLF → LF, LF kept,
+ * lone CR and other control/format/separator characters rejected; ≤ 500 characters after
+ * normalization (GA-2), ≤ 2000 UTF-16 units before (R6-2).
  */
-const description = z
-  .string({ error: SERVICE_MESSAGES.descriptionInvalid })
+const descriptionText = z
+  .string({
+    error: (issue) =>
+      issue.input === undefined
+        ? SERVICE_MESSAGES.descriptionRequired
+        : SERVICE_MESSAGES.descriptionInvalid,
+  })
   .max(RAW_MAX_LENGTH.description, { error: SERVICE_MESSAGES.descriptionTooLong })
   .transform((raw, ctx) => {
     const result = normalizeFreeText(raw, { allowNewlines: true });
@@ -68,9 +75,16 @@ const description = z
       return z.NEVER;
     }
     return result.value;
-  })
-  .nullish()
-  .transform((value) => value ?? null);
+  });
+
+/** createService: the key may be missing; missing, null, "" and blank → null. */
+const description = descriptionText.nullish().transform((value) => value ?? null);
+
+/**
+ * updateService (R7-3 (a)): the key is required (missing → 422 "Thiếu trường mô tả") so that an
+ * edit never erases the description by leaving it out; null, "" and blank → null (stored NULL).
+ */
+const editedDescription = descriptionText.nullable().transform((value) => value ?? null);
 
 /** D3: 30, 60, ..., 240 minutes. */
 const durationMin = z
@@ -89,11 +103,11 @@ const priceVnd = z
 
 export const createServiceSchema = z.strictObject({ name, description, durationMin, priceVnd });
 
-/** All fields are sent on every edit (the edit form sends them all); description may be omitted. */
+/** All fields are sent on every edit, the description key included (R7-3 (a)). */
 export const updateServiceSchema = z.strictObject({
   serviceId,
   name,
-  description,
+  description: editedDescription,
   durationMin,
   priceVnd,
   expectedVersion: expectedVersionSchema,
