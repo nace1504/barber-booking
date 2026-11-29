@@ -107,14 +107,21 @@ function refusalLine(output) {
     .find((line) => line.includes('"event":"startup.unsafe_runtime_config"'));
 }
 
+/** Startup refusal events kept by outputTail() even when they are not in the tail (R5-G4). */
+const STARTUP_EVENTS = ['startup.unsafe_runtime_config', 'startup.invalid_db_config'];
+
 /**
  * What a failed check prints of a child's output (R4-3): the last OUTPUT_TAIL_LINES lines plus the
- * startup.unsafe_runtime_config line if there is one, never the whole output.
+ * first startup.unsafe_runtime_config and startup.invalid_db_config lines if there are any
+ * (R5-G4), never the whole output.
  */
 function outputTail(output) {
-  const tail = output.split('\n').slice(-OUTPUT_TAIL_LINES);
-  const refusal = refusalLine(output);
-  if (refusal !== undefined && !tail.includes(refusal)) tail.unshift(refusal, '...');
+  const lines = output.split('\n');
+  const tail = lines.slice(-OUTPUT_TAIL_LINES);
+  const kept = STARTUP_EVENTS.map((event) =>
+    lines.find((line) => line.includes(`"event":"${event}"`)),
+  ).filter((line) => line !== undefined && !tail.includes(line));
+  if (kept.length > 0) tail.unshift(...kept, '...');
   return tail.map((line) => `  | ${line}`).join('\n');
 }
 
