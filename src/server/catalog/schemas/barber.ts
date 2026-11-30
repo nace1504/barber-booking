@@ -22,7 +22,8 @@ export const BARBER_MESSAGES = {
 } as const;
 
 // Missing → "Thiếu mã thợ"; present but not a string or too long → "Mã thợ không hợp lệ".
-const barberId = z
+// Shared by every schema that takes a barber id (schedule.ts).
+export const barberIdSchema = z
   .string({
     error: (issue) =>
       issue.input === undefined ? BARBER_MESSAGES.idRequired : BARBER_MESSAGES.idInvalid,
@@ -53,21 +54,21 @@ export const createBarberSchema = z.strictObject({
 
 /** The location is not part of the input: a barber never changes location (A5). */
 export const renameBarberSchema = z.strictObject({
-  barberId,
+  barberId: barberIdSchema,
   displayName,
   expectedVersion: expectedVersionSchema,
 });
 
 /** FR-006 (5)(6): the requested state. */
 export const setBarberActiveSchema = z.strictObject({
-  barberId,
+  barberId: barberIdSchema,
   active: z.boolean({ error: BARBER_MESSAGES.activeRequired }),
   expectedVersion: expectedVersionSchema,
 });
 
 /** FR-007 (4): barber.version only (plan "Kiểm phiên bản"). */
 export const deleteBarberSchema = z.strictObject({
-  barberId,
+  barberId: barberIdSchema,
   expectedVersion: expectedVersionSchema,
 });
 
@@ -75,7 +76,7 @@ export const listBarbersSchema = z.strictObject({
   locationId: locationIdSchema(BARBER_MESSAGES.locationNotChosen),
 });
 
-export const getBarberSchema = z.strictObject({ barberId });
+export const getBarberSchema = z.strictObject({ barberId: barberIdSchema });
 
 export type CreateBarberInput = z.input<typeof createBarberSchema>;
 export type RenameBarberInput = z.input<typeof renameBarberSchema>;

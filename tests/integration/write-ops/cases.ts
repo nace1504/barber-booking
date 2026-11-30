@@ -12,6 +12,7 @@ import {
   deleteLocation,
   deleteService,
   renameBarber,
+  saveTemplateDay,
   setBarberActive,
   setBarberServices,
   setLocationActive,
@@ -26,6 +27,7 @@ import {
   type DeleteLocationInput,
   type DeleteServiceInput,
   type RenameBarberInput,
+  type SaveTemplateDayInput,
   type SetBarberActiveInput,
   type SetBarberServicesInput,
   type SetLocationActiveInput,
@@ -652,10 +654,60 @@ const setOpeningHoursRow = writeCase<LocationFixture, SetOpeningHoursInput>({
   snapshot: (db, f) => locationSnapshot(db, f.locationId),
 });
 
+// --- Weekly template (T024). --------------------------------------------------------------------
+
+/**
+ * The barber fixture with a second Monday template shift, 13:00-15:00 (the fixture already has
+ * 09:00-12:00, inside Monday 08:00-21:00), so that the no-op input can list the same set in
+ * another order (VC-13).
+ */
+async function insertBarberWithTwoShiftsFixture(db: DbClient): Promise<BarberWithChildrenFixture> {
+  const f = await insertBarberWithChildrenFixture(db);
+  await db.sql`
+    INSERT INTO shift_template (barber_id, weekday, start_min, end_min)
+    VALUES (${f.barberId}, ${FIXTURE_WEEKDAY}, 780, 900)`;
+  return f;
+}
+
+// Unit barber.schedule_version; barberSnapshot reads the template rows (B-17). `shifts` always
+// has its key (R7-3).
+const saveTemplateDayRow = writeCase<BarberWithChildrenFixture, SaveTemplateDayInput>({
+  op: saveTemplateDay,
+  setup: (db) => insertBarberWithTwoShiftsFixture(db),
+  call: (ctx, actor, input) => saveTemplateDay(actor, input, ctx),
+  // Drops 13:00-15:00 and moves the morning shift, inside the Monday hours.
+  validInput: (f) => ({
+    barberId: f.barberId,
+    weekday: FIXTURE_WEEKDAY,
+    shifts: [{ start: '08:00', end: '12:00' }],
+    expectedVersion: 1,
+  }),
+  // VC-13 (b): the stored set in another order.
+  noOpInput: (f) => ({
+    barberId: f.barberId,
+    weekday: FIXTURE_WEEKDAY,
+    shifts: [
+      { start: '13:00', end: '15:00' },
+      { start: '09:00', end: '12:00' },
+    ],
+    expectedVersion: 1,
+  }),
+  missingInput: () => ({
+    barberId: MISSING_ROW_ID,
+    weekday: FIXTURE_WEEKDAY,
+    shifts: [{ start: '09:00', end: '12:00' }],
+    expectedVersion: 1,
+  }),
+  lockTarget: (f) => ({ table: 'location', id: f.locationId }),
+  unitId: (f) => f.barberId,
+  snapshot: (db, f) => barberSnapshot(db, f.barberId),
+});
+
 /**
  * Rows of every write op (T015, T016: the location ops; T017: createService, updateService;
  * T018: setServiceActive, deleteService; T019: createBarber, renameBarber; T020:
- * setBarberActive, deleteBarber; T021: setBarberServices; T022: setOpeningHours).
+ * setBarberActive, deleteBarber; T021: setBarberServices; T022: setOpeningHours; T024:
+ * saveTemplateDay).
  */
 export const WRITE_CASES: readonly WriteCase[] = [
   createLocationRow,
@@ -672,4 +724,5 @@ export const WRITE_CASES: readonly WriteCase[] = [
   deleteBarberRow,
   setBarberServicesRow,
   setOpeningHoursRow,
+  saveTemplateDayRow,
 ];

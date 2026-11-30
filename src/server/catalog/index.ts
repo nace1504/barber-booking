@@ -30,6 +30,7 @@ export {
   setServiceActive,
   updateService,
 } from './services';
+export { saveTemplateDay } from './shifts';
 export type { BarberView } from './barbers';
 export type { LocationView } from './locations';
 export type { ServiceAuditEntryView, ServiceView } from './services';
@@ -50,7 +51,7 @@ export type {
   SetLocationActiveInput,
   UpdateLocationInput,
 } from './schemas/location';
-export type { SetOpeningHoursInput } from './schemas/schedule';
+export type { SaveTemplateDayInput, SetOpeningHoursInput } from './schemas/schedule';
 export type {
   CreateServiceInput,
   DeleteServiceInput,

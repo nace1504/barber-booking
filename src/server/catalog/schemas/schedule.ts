@@ -9,11 +9,27 @@
 // `open` / `close` sent with `closed: true` are unknown keys (rejected); with `closed: false` both
 // are required (R7-3: every field has its key). One range per weekday (D6): there is no field for
 // a second range, and `open` / `close` must be strings, so a list of ranges is rejected.
+//
+// saveTemplateDay takes the whole list of shifts of one (barber, weekday) (plan flow 1, FR-009):
+//   { barberId, weekday, shifts: [{ start, end }, ...], expectedVersion }
+// `shifts` is required (R7-3: a missing key would silently clear the day) and may be empty (no
+// shift that day). Each shift is a strict object with start < end, both on 30-minute marks
+// (FR-010 (1), D4). Overlaps inside the list and the opening hours (D5) are business rules,
+// checked by the function under the location lock (409), not here.
 import { z } from 'zod';
 import { rawLimitFor } from '../../../lib/normalize';
 import { parseHHmm } from '../../../lib/time';
 import { expectedVersionSchema } from '../version';
+import { barberIdSchema } from './barber';
 import { locationIdSchema } from './location';
+import { INPUT_MESSAGES } from './parse';
+
+/**
+ * Most shifts one day can hold: shifts do not overlap and last at least 30 minutes between 00:00
+ * and 23:30 (D4), so 47. A longer list can never be valid; it is refused before its elements are
+ * looked at (zod checks the array length first).
+ */
+export const MAX_SHIFTS_PER_DAY = 47;
 
 /** "HH:mm" is exactly 5 characters (GA-3). */
 const HH_MM_LENGTH = 5;
@@ -29,6 +45,20 @@ export const SCHEDULE_MESSAGES = {
   closeRequired: 'Thiếu giờ đóng cửa',
   closeInvalid: 'Giờ đóng cửa phải có dạng HH:mm, là mốc 30 phút, từ 00:00 đến 23:30',
   openNotBeforeClose: 'Giờ mở cửa phải sớm hơn giờ đóng cửa',
+} as const;
+
+/** Input messages of the shift lists (saveTemplateDay, T024; saveException, T026). */
+export const SHIFT_INPUT_MESSAGES = {
+  // R7-3: the key is required; an empty list clears the day.
+  shiftsRequired: 'Thiếu danh sách ca (gửi danh sách rỗng nếu thợ không làm ngày này)',
+  shiftsInvalid: 'Danh sách ca không hợp lệ',
+  shiftsTooMany: `Một ngày có tối đa ${MAX_SHIFTS_PER_DAY} ca`,
+  shiftStartRequired: 'Thiếu giờ bắt đầu ca',
+  shiftStartInvalid: 'Giờ bắt đầu ca phải có dạng HH:mm, là mốc 30 phút, từ 00:00 đến 23:30',
+  shiftEndRequired: 'Thiếu giờ kết thúc ca',
+  shiftEndInvalid: 'Giờ kết thúc ca phải có dạng HH:mm, là mốc 30 phút, từ 00:00 đến 23:30',
+  // FR-010 (1), D4: e.g. 17:00-09:00 (a shift never crosses midnight).
+  shiftStartNotBeforeEnd: 'Giờ bắt đầu ca phải sớm hơn giờ kết thúc ca',
 } as const;
 
 /** ISO weekday: 1 = Monday ... 7 = Sunday (plan data model). */
@@ -86,3 +116,45 @@ export const setOpeningHoursSchema = z.discriminatedUnion('closed', [closedDay, 
 });
 
 export type SetOpeningHoursInput = z.input<typeof setOpeningHoursSchema>;
+
+/** One shift [start, end) of a day, in minutes since 00:00 (FR-010 (1), D4). */
+const shift = z
+  .strictObject(
+    {
+      start: timeOfDay(
+        SHIFT_INPUT_MESSAGES.shiftStartRequired,
+        SHIFT_INPUT_MESSAGES.shiftStartInvalid,
+      ),
+      end: timeOfDay(SHIFT_INPUT_MESSAGES.shiftEndRequired, SHIFT_INPUT_MESSAGES.shiftEndInvalid),
+    },
+    {
+      // Not an object → "Danh sách ca không hợp lệ"; an unknown key → the generic message.
+      error: (issue) =>
+        issue.code === 'unrecognized_keys'
+          ? INPUT_MESSAGES.unknownField
+          : SHIFT_INPUT_MESSAGES.shiftsInvalid,
+    },
+  )
+  .refine((s) => s.start < s.end, {
+    error: SHIFT_INPUT_MESSAGES.shiftStartNotBeforeEnd,
+    path: ['end'],
+  });
+
+const shifts = z
+  .array(shift, {
+    error: (issue) =>
+      issue.input === undefined
+        ? SHIFT_INPUT_MESSAGES.shiftsRequired
+        : SHIFT_INPUT_MESSAGES.shiftsInvalid,
+  })
+  .max(MAX_SHIFTS_PER_DAY, { error: SHIFT_INPUT_MESSAGES.shiftsTooMany });
+
+/** FR-009, plan flow 1: the whole list of shifts of (barber, weekday); barber.schedule_version. */
+export const saveTemplateDaySchema = z.strictObject({
+  barberId: barberIdSchema,
+  weekday,
+  shifts,
+  expectedVersion: expectedVersionSchema,
+});
+
+export type SaveTemplateDayInput = z.input<typeof saveTemplateDaySchema>;
