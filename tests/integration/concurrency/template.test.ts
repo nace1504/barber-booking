@@ -422,6 +422,8 @@ describe('NFR-007 (c2): the location lock alone keeps "replace the whole weekday
       expect(waiters.map((w) => w.query)).toEqual([LOCATION_LOCK_SQL]);
     } finally {
       await holder.release();
+      // Never leave the call running into the next test.
+      await call;
     }
     expect(await call).toEqual({ ok: true, value: { ok: true, newVersion: 999 } });
     expect(await mondayOf(f.barberId)).toEqual(ROWS['09-12']);
