@@ -13,7 +13,6 @@
 // shift_template row lock taken by the DELETE of the first one.
 import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import { saveTemplateDay, setOpeningHours } from '../../../src/server/catalog/index';
-import { SHIFT_MESSAGES } from '../../../src/server/catalog/shifts';
 import type { DbClient } from '../../../src/server/db/client';
 import { DB_MESSAGES } from '../../../src/server/db/errors';
 import { LOCATION_LOCK_SQL } from '../../../src/server/db/tx';
@@ -58,9 +57,9 @@ const D19_MESSAGE =
   'Không thể đổi giờ mở cửa Thứ Hai thành 09:00-20:00 vì các ca sau đây nằm ngoài giờ mới: ' +
   'T, Thứ Hai, 08:00-12:00 (mẫu tuần). Hãy sửa hoặc xóa các ca này trước rồi lưu lại';
 /** VC-9 (i) / D5: saving [08:00-12:00] once Monday is 09:00-20:00. */
-const D5_MESSAGE = SHIFT_MESSAGES.outsideHours(MONDAY, { open: 540, close: 1200 }, [
-  { start: 480, end: 720 },
-]);
+const D5_MESSAGE =
+  'Ca 08:00-12:00 nằm ngoài giờ mở cửa Thứ Hai của cơ sở (09:00-20:00). ' +
+  'Hãy chọn ca nằm trong giờ mở cửa';
 
 type ShiftIn = { start: string; end: string };
 type Row = [number, number];
@@ -195,7 +194,8 @@ async function holdRowLock(
     locked.open();
     await release.wait;
   });
-  await locked.wait;
+  // A failing lock statement rejects `done` before `locked` opens: fail instead of hanging.
+  await Promise.race([locked.wait, done]);
   return {
     async release() {
       release.open();
@@ -225,19 +225,31 @@ async function inOrder<A, B>(
     { op: firstOp },
   );
   const a = settle(first());
+  let b: Promise<Settled<B>> | undefined;
   try {
-    await paused.wait;
-    const b = settle(second());
-    try {
-      const waiters = await waitForLockWait(clients.observer, 2000, { pids: [clients.pids.b] });
-      expect(waiters.map((w) => w.query)).toEqual([LOCATION_LOCK_SQL]);
-    } finally {
-      release.open();
+    const early = await Promise.race([
+      paused.wait.then(() => undefined),
+      a.then((settled) => ({ settled })),
+    ]);
+    if (early) {
+      const { settled } = early;
+      throw new Error(
+        `first side settled before the hook: ${
+          settled.ok ? `ok ${JSON.stringify(settled.value)}` : `error ${String(settled.error)}`
+        }`,
+        settled.ok ? undefined : { cause: settled.error },
+      );
     }
+    b = settle(second());
+    const waiters = await waitForLockWait(clients.observer, 2000, { pids: [clients.pids.b] });
+    expect(waiters.map((w) => w.query)).toEqual([LOCATION_LOCK_SQL]);
+    release.open();
     return { first: await a, second: await b };
   } finally {
+    // Never leave a call running into the next test.
     release.open();
     await a;
+    if (b) await b;
   }
 }
 
@@ -286,9 +298,9 @@ describe('NFR-007 (b) opening hours ↔ shift, deterministic', () => {
       () => save(f.barberId, LIST_09_12, clients.b, 'B'),
     );
     expect(r.first).toEqual({ ok: true, value: { ok: true, newVersion: 2 } });
-    const message = SHIFT_MESSAGES.outsideHours(MONDAY, { open: 600, close: 1080 }, [
-      { start: 540, end: 720 },
-    ]);
+    const message =
+      'Ca 09:00-12:00 nằm ngoài giờ mở cửa Thứ Hai của cơ sở (10:00-18:00). ' +
+      'Hãy chọn ca nằm trong giờ mở cửa';
     expect(message).toContain('10:00-18:00');
     expectAppError(r.second, 'RULE_VIOLATION', message, 'T2');
     expect(await mondayHoursOf(f.locationId)).toEqual([600, 1080]);
@@ -393,6 +405,8 @@ describe('NFR-007 (c2): the location lock alone keeps "replace the whole weekday
       expect(waiters[0]!.query).toMatch(/FROM "barber" WHERE id = \$1 FOR UPDATE/);
     } finally {
       await holder.release();
+      // Never leave the call running into the next test.
+      await call;
     }
     expect(await call).toEqual({ ok: true, value: { ok: true, newVersion: 2 } });
   });
@@ -473,7 +487,8 @@ describe('VC-8 (3) rule checked after the version', () => {
     expectAppError(
       r,
       'RULE_VIOLATION',
-      SHIFT_MESSAGES.outsideHours(MONDAY, { open: 480, close: 1200 }, [{ start: 420, end: 720 }]),
+      'Ca 07:00-12:00 nằm ngoài giờ mở cửa Thứ Hai của cơ sở (08:00-20:00). ' +
+        'Hãy chọn ca nằm trong giờ mở cửa',
       'save',
     );
     expect(await mondayOf(f.barberId)).toEqual(ROWS['13-18']);
