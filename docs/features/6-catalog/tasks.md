@@ -551,6 +551,7 @@ Mỗi task trong nhóm này: hàm ở `src/server/catalog/<area>.ts`, khai báo 
 - **Phụ thuộc:** T031, T032 · **Độ lớn/rủi ro:** S / thấp.
 
 #### T034. Bằng chứng "bỏ khóa thì test đỏ"
+- **Ghi chú chủ dự án (2026-11-30, B-18):** bằng chứng cho bất biến "không có gán dịch vụ đang ngừng được tạo sau khi ngừng" là test 50x gán ↔ ngừng (T021, kiểm kết quả phía thua và thứ tự móc), không dùng truy vấn bất biến `assignmentsToInactiveServiceCreatedAfterDeactivation` (đã bỏ vì báo nhầm thứ tự hợp lệ).
 - **Mục tiêu:** chứng minh thủ công một lần rằng tạm bỏ `withLocationLock` thì NFR-007 (c2) và VC-9 đỏ (trạng thái trộn / ca ngoài giờ mở cửa). Thay đổi bỏ khóa **sửa trực tiếp trong working tree** của `feat/6-catalog`, **không tạo nhánh, không commit, không stash** phần bỏ khóa; khôi phục bằng `git checkout -- <file>` (quyết định G3).
 - **Yêu cầu:** NFR-007 (c2), (d), VC-9, ADR-0002 "Kiểm thử bắt buộc (d)", RP-2.
 - **Cách làm cho bằng chứng đủ chặt (review kiểm thử):**
