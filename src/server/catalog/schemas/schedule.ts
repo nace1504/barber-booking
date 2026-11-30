@@ -75,7 +75,7 @@ export const SHIFT_INPUT_MESSAGES = {
 /** Input messages of the exception functions (saveException, deleteException; T026). */
 export const EXCEPTION_INPUT_MESSAGES = {
   dateRequired: 'Thiếu ngày của ngoại lệ',
-  dateInvalid: 'Ngày của ngoại lệ không hợp lệ, hãy chọn một ngày có thật (dạng YYYY-MM-DD)',
+  dateInvalid: 'Ngày của ngoại lệ không hợp lệ, hãy chọn lại ngày trên lịch',
   // R7-3: the key is required; D21, FR-009 (4): an empty list is refused.
   shiftsRequired: 'Thiếu danh sách ca của ngày ngoại lệ',
   shiftsEmpty:

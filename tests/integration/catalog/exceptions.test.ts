@@ -138,7 +138,7 @@ describe('T026 messages', () => {
   it('messages, word for word (C3)', () => {
     expect(EXCEPTION_INPUT_MESSAGES).toEqual({
       dateRequired: 'Thiếu ngày của ngoại lệ',
-      dateInvalid: 'Ngày của ngoại lệ không hợp lệ, hãy chọn một ngày có thật (dạng YYYY-MM-DD)',
+      dateInvalid: 'Ngày của ngoại lệ không hợp lệ, hãy chọn lại ngày trên lịch',
       shiftsRequired: 'Thiếu danh sách ca của ngày ngoại lệ',
       shiftsEmpty:
         'Ngoại lệ phải có ít nhất một ca. Nếu thợ nghỉ cả ngày, hãy khai báo ngày nghỉ cho thợ',
