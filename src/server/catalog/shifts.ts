@@ -1,18 +1,28 @@
-// Weekly template shifts of a barber, one weekday at a time (FR-009, FR-010; D2, D5, D16, G-10;
-// plan flow 1, "Kiểm phiên bản": barber.schedule_version). Follows the 10-step protocol of the
-// plan (see locations.ts). Signature: (actor, input, ctx); `ctx` is built by server code or tests
-// only.
-import { formatTime, formatWeekday } from '../../lib/format';
+// Shifts of a barber: the weekly template, one weekday at a time (FR-009, FR-010; D2, D5, D16,
+// G-10; plan flow 1), and the exceptions, one date at a time (FR-009 (2)-(4), FR-011 (4); D21,
+// G-7, G-8, GA-7; plan flow 2). Unit barber.schedule_version for both ("Kiểm phiên bản"). Follows
+// the 10-step protocol of the plan (see locations.ts). Signature: (actor, input, ctx); `ctx` is
+// built by server code or tests only.
+import { formatDate, formatTime, formatWeekday } from '../../lib/format';
 import type { Actor } from '../auth/actor';
 import { requireActor } from '../auth/authorize';
 import { resolveAndAuthorize } from '../auth/resolve';
 import { DB_MESSAGES } from '../db/errors';
-import { runWriteTx, withLocationLock, type WriteContext } from '../db/tx';
+import { todayVN } from '../db/today';
+import { runWriteTx, withLocationLock, type Tx, type WriteContext } from '../db/tx';
 import { bumpVersion, lockVersionRow } from '../db/version';
 import { AppError } from '../errors';
 import { testHooks } from '../test-hooks';
 import { defineWriteOp } from './define-op';
-import { saveTemplateDaySchema, type SaveTemplateDayInput } from './schemas/schedule';
+import {
+  deleteExceptionSchema,
+  isoWeekdayOf,
+  saveExceptionSchema,
+  saveTemplateDaySchema,
+  type DeleteExceptionInput,
+  type SaveExceptionInput,
+  type SaveTemplateDayInput,
+} from './schemas/schedule';
 import { expectedVersionOf, parseInput } from './schemas/parse';
 import type { WriteResult } from './types';
 import { parseExpectedVersion } from './version';
@@ -42,11 +52,66 @@ export const SHIFT_MESSAGES = {
   },
 } as const;
 
+/** Messages of the exception functions (T026). */
+export const EXCEPTION_MESSAGES = {
+  /** FR-011 (4), NFR-003 (2): `date` is before today (Vietnam time, computed by the database). */
+  pastDate: (date: string, today: string) =>
+    `Không thể thay đổi ngoại lệ của ngày đã qua (${formatDate(date)}). ` +
+    `Hãy chọn ngày từ hôm nay (${formatDate(today)}) trở đi`,
+  /**
+   * FR-010 (5), D5 for an exception: the location is closed on the weekday of `date`. Not the
+   * template text (SHIFT_MESSAGES.closedDay): an exception cannot be emptied (D21).
+   */
+  closedDay: (date: string, weekday: number) => {
+    const day = formatWeekday(weekday);
+    return (
+      `Cơ sở đóng cửa ${day} nên không khai báo được ca ngoại lệ ngày ${formatDate(date)}. ` +
+      `Hãy đặt giờ mở cửa ${day} trước`
+    );
+  },
+} as const;
+
 const byStart = (a: Shift, b: Shift) => a.start - b.start || a.end - b.end;
 
 /** True when two shifts of a list sorted by start overlap; adjacent ones ([) ranges) do not. */
 function hasOverlap(sorted: readonly Shift[]): boolean {
   return sorted.some((s, i) => i > 0 && s.start < sorted[i - 1]!.end);
+}
+
+/**
+ * D5, FR-010 (4)(5): every shift of `wanted` (not empty) inside the opening hours of `weekday` of
+ * the location. Closed that weekday → RULE_VIOLATION `closedMessage`; shifts outside the hours →
+ * RULE_VIOLATION naming the hours and every such shift. Called under the location lock.
+ */
+async function checkOpeningHours(
+  tx: Tx,
+  locationId: string,
+  weekday: number,
+  wanted: readonly Shift[],
+  closedMessage: string,
+): Promise<void> {
+  const [hours] = await tx.sql<{ open_min: number; close_min: number }[]>`
+    SELECT open_min::int AS open_min, close_min::int AS close_min FROM opening_hours
+    WHERE location_id = ${locationId} AND weekday = ${weekday}`;
+  if (!hours) throw new AppError('RULE_VIOLATION', closedMessage);
+  const outside = wanted.filter((s) => s.start < hours.open_min || s.end > hours.close_min);
+  if (outside.length > 0) {
+    throw new AppError(
+      'RULE_VIOLATION',
+      SHIFT_MESSAGES.outsideHours(
+        weekday,
+        { open: hours.open_min, close: hours.close_min },
+        outside,
+      ),
+    );
+  }
+}
+
+/** FR-011 (4), NFR-003 (2): `date` must be today or later; "today" comes from the database. */
+async function checkNotPast(tx: Tx, date: string): Promise<void> {
+  const today = await todayVN(tx);
+  // Both are "YYYY-MM-DD" with a 4-digit year, so the text order is the date order.
+  if (date < today) throw new AppError('RULE_VIOLATION', EXCEPTION_MESSAGES.pastDate(date, today));
 }
 
 /**
@@ -106,23 +171,13 @@ export const saveTemplateDay = defineWriteOp(
         // 8: FR-010 (2), then D5
         if (hasOverlap(wanted)) throw new AppError('RULE_VIOLATION', SHIFT_MESSAGES.overlap);
         if (wanted.length > 0) {
-          const [hours] = await tx.sql<{ open_min: number; close_min: number }[]>`
-            SELECT open_min::int AS open_min, close_min::int AS close_min FROM opening_hours
-            WHERE location_id = ${target.locationId!} AND weekday = ${data.weekday}`;
-          if (!hours) {
-            throw new AppError('RULE_VIOLATION', SHIFT_MESSAGES.closedDay(data.weekday));
-          }
-          const outside = wanted.filter((s) => s.start < hours.open_min || s.end > hours.close_min);
-          if (outside.length > 0) {
-            throw new AppError(
-              'RULE_VIOLATION',
-              SHIFT_MESSAGES.outsideHours(
-                data.weekday,
-                { open: hours.open_min, close: hours.close_min },
-                outside,
-              ),
-            );
-          }
+          await checkOpeningHours(
+            tx,
+            target.locationId!,
+            data.weekday,
+            wanted,
+            SHIFT_MESSAGES.closedDay(data.weekday),
+          );
         }
         await testHooks.run('betweenCheckAndWrite', tx.call);
         // 9
@@ -145,5 +200,149 @@ export const saveTemplateDay = defineWriteOp(
         return { ok: true as const, newVersion };
       });
     });
+  },
+);
+
+/**
+ * FR-009 (2), D21, GA-7, plan flow 2: replaces every shift of the exception of (barber, date)
+ * with the given list, which is never empty (FR-009 (4): a day off is a time off, FR-011). Same
+ * permissions as saveTemplateDay (owner; a manager on the barber's location; G-10). Any date from
+ * today on, without an upper bound (G-8); a closure day of the location or of the barber is
+ * accepted (G-7: the closure wins when availability is computed). barber.schedule_version.
+ * - 2: date "YYYY-MM-DD" that exists, a non-empty list, each shift as in saveTemplateDay;
+ * - 3, 4, 5, 6: as saveTemplateDay;
+ * - then, before step 7: `date` before today (Vietnam time, from the database) → RULE_VIOLATION
+ *   (FR-011 (4)), so that even an unchanged past exception is refused;
+ * - 7: the same list as stored → no-op (VC-13); a date without an exception is always a change
+ *   (the list is never empty);
+ * - 8: "trùng ca" (FR-010 (2)), then D5 against the opening hours of the weekday of `date`
+ *   (FR-010 (4)(5));
+ * - 9: DELETE the shifts of (barber, date), hook betweenDeleteAndInsert, INSERT, bump
+ *   schedule_version. EXCLUDE shift_exception_no_overlap is the last line (23P01 → "trùng ca").
+ */
+export const saveException = defineWriteOp(
+  {
+    name: 'saveException',
+    action: 'saveException',
+    versionUnit: 'barber.schedule_version',
+    kind: 'replace',
+  },
+  async (
+    actor: Actor | null,
+    input: SaveExceptionInput,
+    ctx: WriteContext = {},
+  ): Promise<WriteResult> => {
+    const who = requireActor(actor); // 1
+    const expected = parseExpectedVersion(expectedVersionOf(input)); // 2: 400 before 422
+    const data = parseInput(saveExceptionSchema, input);
+    const wanted = [...data.shifts].sort(byStart);
+    const weekday = isoWeekdayOf(data.date);
+    return runWriteTx(ctx, 'saveException', async (tx) => {
+      const target = await resolveAndAuthorize(tx, who, 'saveException', 'barber', data.barberId); // 3, 4
+      return withLocationLock(tx, target.locationId!, async () => {
+        // 5
+        const current = await lockVersionRow(tx, 'barber', target.id, 'schedule_version', expected); // 6
+        await checkNotPast(tx, data.date); // FR-011 (4)
+        // A plain read, as in saveTemplateDay: the location lock covers these rows, and a row
+        // lock here would hide a missing location lock from the concurrency test.
+        const stored = await tx.sql<{ start_min: number; end_min: number }[]>`
+          SELECT start_min::int AS start_min, end_min::int AS end_min FROM shift_exception
+          WHERE barber_id = ${target.id} AND work_date = ${data.date}::date
+          ORDER BY start_min`;
+        // 7. As in saveTemplateDay, returning before D5 relies on D19 (T023 also checks the
+        // exceptions dated today or later, and the date is not in the past here).
+        const unchanged =
+          stored.length === wanted.length &&
+          stored.every((s, i) => s.start_min === wanted[i]!.start && s.end_min === wanted[i]!.end);
+        if (unchanged) return { ok: true as const, newVersion: current };
+        // 8: FR-010 (2), then D5
+        if (hasOverlap(wanted)) throw new AppError('RULE_VIOLATION', SHIFT_MESSAGES.overlap);
+        await checkOpeningHours(
+          tx,
+          target.locationId!,
+          weekday,
+          wanted,
+          EXCEPTION_MESSAGES.closedDay(data.date, weekday),
+        );
+        await testHooks.run('betweenCheckAndWrite', tx.call);
+        // 9
+        await tx.sql`
+          DELETE FROM shift_exception
+          WHERE barber_id = ${target.id} AND work_date = ${data.date}::date`;
+        await testHooks.run('betweenDeleteAndInsert', tx.call);
+        await tx.sql`
+          INSERT INTO shift_exception ${tx.sql(
+            wanted.map((s) => ({
+              barber_id: target.id,
+              work_date: data.date,
+              start_min: s.start,
+              end_min: s.end,
+            })),
+          )}`;
+        const newVersion = await bumpVersion(tx, 'barber', target.id, 'schedule_version', expected);
+        return { ok: true as const, newVersion };
+      });
+    });
+  },
+);
+
+/**
+ * FR-009 (3), plan flow 2: deletes the exception of (barber, date); the day goes back to the
+ * weekly template. Always a change (plan "Định nghĩa không đổi gì"); the barber stays, so the
+ * result carries the new schedule_version. Same permissions as saveException.
+ * - 6, then `date` before today → RULE_VIOLATION (FR-011 (4));
+ * - 9: DELETE the shifts of (barber, date); none → NOT_FOUND (C2; plan: the object to delete is
+ *   gone), nothing written; else bump schedule_version.
+ * runWriteTx gets `operation: 'delete'` (C4): a 23503 can only come from that DELETE (a row
+ * referencing an exception shift; no table does in F1) and then means "in use".
+ */
+export const deleteException = defineWriteOp(
+  {
+    name: 'deleteException',
+    action: 'deleteException',
+    versionUnit: 'barber.schedule_version',
+    kind: 'delete',
+  },
+  async (
+    actor: Actor | null,
+    input: DeleteExceptionInput,
+    ctx: WriteContext = {},
+  ): Promise<WriteResult> => {
+    const who = requireActor(actor); // 1
+    const expected = parseExpectedVersion(expectedVersionOf(input)); // 2
+    const data = parseInput(deleteExceptionSchema, input);
+    return runWriteTx(
+      ctx,
+      'deleteException',
+      async (tx) => {
+        const target = await resolveAndAuthorize(
+          tx,
+          who,
+          'deleteException',
+          'barber',
+          data.barberId,
+        ); // 3, 4
+        return withLocationLock(tx, target.locationId!, async () => {
+          // 5
+          await lockVersionRow(tx, 'barber', target.id, 'schedule_version', expected); // 6
+          await checkNotPast(tx, data.date); // FR-011 (4)
+          await testHooks.run('betweenCheckAndWrite', tx.call);
+          // 9
+          const deleted = await tx.sql`
+            DELETE FROM shift_exception
+            WHERE barber_id = ${target.id} AND work_date = ${data.date}::date`;
+          if (deleted.count === 0) throw new AppError('NOT_FOUND');
+          const newVersion = await bumpVersion(
+            tx,
+            'barber',
+            target.id,
+            'schedule_version',
+            expected,
+          );
+          return { ok: true as const, newVersion };
+        });
+      },
+      { operation: 'delete' },
+    );
   },
 );

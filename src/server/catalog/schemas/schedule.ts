@@ -16,6 +16,12 @@
 // shift that day). Each shift is a strict object with start < end, both on 30-minute marks
 // (FR-010 (1), D4). Overlaps inside the list and the opening hours (D5) are business rules,
 // checked by the function under the location lock (409), not here.
+//
+// saveException / deleteException (T026, plan flow 2, D21) name one calendar date "YYYY-MM-DD":
+//   { barberId, date, shifts: [{ start, end }, ...], expectedVersion }   (at least one shift)
+//   { barberId, date, expectedVersion }
+// The date must exist in the calendar (2026-02-30 is rejected) and fit the database `date` type
+// (year 0001-9999). "From today on" (FR-011 (4)) needs the database clock: the function checks it.
 import { z } from 'zod';
 import { rawLimitFor } from '../../../lib/normalize';
 import { parseHHmm } from '../../../lib/time';
@@ -35,6 +41,10 @@ export const MAX_SHIFTS_PER_DAY = 47;
 const HH_MM_LENGTH = 5;
 /** R6-2 raw limit of a time field: rawLimitFor(5) = 64 (the floor); the format is checked after. */
 const TIME_RAW_MAX_LENGTH = rawLimitFor(HH_MM_LENGTH);
+/** "YYYY-MM-DD" is exactly 10 characters. */
+const ISO_DATE_LENGTH = 10;
+/** R6-2 raw limit of a date field: rawLimitFor(10) = 64 (the floor); the format is checked after. */
+const DATE_RAW_MAX_LENGTH = rawLimitFor(ISO_DATE_LENGTH);
 
 export const SCHEDULE_MESSAGES = {
   weekdayRequired: 'Thiếu thứ trong tuần',
@@ -61,6 +71,53 @@ export const SHIFT_INPUT_MESSAGES = {
   // FR-010 (1), D4: e.g. 17:00-09:00 (a shift never crosses midnight).
   shiftStartNotBeforeEnd: 'Giờ bắt đầu ca phải sớm hơn giờ kết thúc ca',
 } as const;
+
+/** Input messages of the exception functions (saveException, deleteException; T026). */
+export const EXCEPTION_INPUT_MESSAGES = {
+  dateRequired: 'Thiếu ngày của ngoại lệ',
+  dateInvalid: 'Ngày của ngoại lệ không hợp lệ, hãy chọn một ngày có thật (dạng YYYY-MM-DD)',
+  // R7-3: the key is required; D21, FR-009 (4): an empty list is refused.
+  shiftsRequired: 'Thiếu danh sách ca của ngày ngoại lệ',
+  shiftsEmpty:
+    'Ngoại lệ phải có ít nhất một ca. Nếu thợ nghỉ cả ngày, hãy khai báo ngày nghỉ cho thợ',
+} as const;
+
+const ISO_DATE = /^(\d{4})-(\d{2})-(\d{2})$/;
+
+/** Proleptic Gregorian calendar, like the Postgres `date` type. */
+function isCalendarDate(year: number, month: number, day: number): boolean {
+  if (year < 1 || month < 1 || month > 12 || day < 1) return false;
+  const leap = (year % 4 === 0 && year % 100 !== 0) || year % 400 === 0;
+  const days = [31, leap ? 29 : 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31][month - 1]!;
+  return day <= days;
+}
+
+/** ISO weekday (1 = Monday .. 7 = Sunday) of a valid "YYYY-MM-DD" calendar date. */
+export function isoWeekdayOf(date: string): number {
+  const match = ISO_DATE.exec(date);
+  if (!match) throw new RangeError('date must be YYYY-MM-DD');
+  const at = new Date(0);
+  // setUTCFullYear keeps years 0001-0099 as they are (Date.UTC would map them to 19xx).
+  at.setUTCFullYear(Number(match[1]), Number(match[2]) - 1, Number(match[3]));
+  return at.getUTCDay() === 0 ? 7 : at.getUTCDay();
+}
+
+/** A calendar date "YYYY-MM-DD" (kept as that string, the form Postgres reads and returns). */
+const calendarDate = z
+  .string({
+    error: (issue) =>
+      issue.input === undefined
+        ? EXCEPTION_INPUT_MESSAGES.dateRequired
+        : EXCEPTION_INPUT_MESSAGES.dateInvalid,
+  })
+  .max(DATE_RAW_MAX_LENGTH, { error: EXCEPTION_INPUT_MESSAGES.dateInvalid })
+  .refine(
+    (raw) => {
+      const match = ISO_DATE.exec(raw);
+      return match !== null && isCalendarDate(Number(match[1]), Number(match[2]), Number(match[3]));
+    },
+    { error: EXCEPTION_INPUT_MESSAGES.dateInvalid },
+  );
 
 /** ISO weekday: 1 = Monday ... 7 = Sunday (plan data model). */
 const weekday = z
@@ -141,14 +198,15 @@ const shift = z
     path: ['end'],
   });
 
-const shifts = z
-  .array(shift, {
-    error: (issue) =>
-      issue.input === undefined
-        ? SHIFT_INPUT_MESSAGES.shiftsRequired
-        : SHIFT_INPUT_MESSAGES.shiftsInvalid,
-  })
-  .max(MAX_SHIFTS_PER_DAY, { error: SHIFT_INPUT_MESSAGES.shiftsTooMany });
+/** A list of shifts of one day; `required` is the message of a missing key (R7-3). */
+const shiftList = (required: string) =>
+  z
+    .array(shift, {
+      error: (issue) => (issue.input === undefined ? required : SHIFT_INPUT_MESSAGES.shiftsInvalid),
+    })
+    .max(MAX_SHIFTS_PER_DAY, { error: SHIFT_INPUT_MESSAGES.shiftsTooMany });
+
+const shifts = shiftList(SHIFT_INPUT_MESSAGES.shiftsRequired);
 
 /** FR-009, plan flow 1: the whole list of shifts of (barber, weekday); barber.schedule_version. */
 export const saveTemplateDaySchema = z.strictObject({
@@ -159,3 +217,24 @@ export const saveTemplateDaySchema = z.strictObject({
 });
 
 export type SaveTemplateDayInput = z.input<typeof saveTemplateDaySchema>;
+
+/** FR-009 (2)(4), D21, plan flow 2: every shift of (barber, date), at least one. */
+export const saveExceptionSchema = z.strictObject({
+  barberId: barberIdSchema,
+  date: calendarDate,
+  shifts: shiftList(EXCEPTION_INPUT_MESSAGES.shiftsRequired).min(1, {
+    error: EXCEPTION_INPUT_MESSAGES.shiftsEmpty,
+  }),
+  expectedVersion: expectedVersionSchema,
+});
+
+export type SaveExceptionInput = z.input<typeof saveExceptionSchema>;
+
+/** FR-009 (3): removes the exception of (barber, date); the day goes back to the template. */
+export const deleteExceptionSchema = z.strictObject({
+  barberId: barberIdSchema,
+  date: calendarDate,
+  expectedVersion: expectedVersionSchema,
+});
+
+export type DeleteExceptionInput = z.input<typeof deleteExceptionSchema>;

@@ -9,9 +9,11 @@ import {
   createLocation,
   createService,
   deleteBarber,
+  deleteException,
   deleteLocation,
   deleteService,
   renameBarber,
+  saveException,
   saveTemplateDay,
   setBarberActive,
   setBarberServices,
@@ -24,9 +26,11 @@ import {
   type CreateLocationInput,
   type CreateServiceInput,
   type DeleteBarberInput,
+  type DeleteExceptionInput,
   type DeleteLocationInput,
   type DeleteServiceInput,
   type RenameBarberInput,
+  type SaveExceptionInput,
   type SaveTemplateDayInput,
   type SetBarberActiveInput,
   type SetBarberServicesInput,
@@ -703,11 +707,82 @@ const saveTemplateDayRow = writeCase<BarberWithChildrenFixture, SaveTemplateDayI
   snapshot: (db, f) => barberSnapshot(db, f.barberId),
 });
 
+// --- Exceptions (T026). -------------------------------------------------------------------------
+
+/** Date of the exception of insertBarberWithChildrenFixture (a Monday, far in the future). */
+const FIXTURE_EXCEPTION_DATE = '2030-01-07';
+
+/**
+ * The barber fixture with a second shift, 13:00-15:00, on its exception day (it already has
+ * 10:00-11:00, inside Monday 08:00-21:00), so that the no-op input can list the same set in
+ * another order (VC-13).
+ */
+async function insertBarberWithTwoExceptionShiftsFixture(
+  db: DbClient,
+): Promise<BarberWithChildrenFixture> {
+  const f = await insertBarberWithChildrenFixture(db);
+  await db.sql`
+    INSERT INTO shift_exception (barber_id, work_date, start_min, end_min)
+    VALUES (${f.barberId}, ${FIXTURE_EXCEPTION_DATE}, 780, 900)`;
+  return f;
+}
+
+// Unit barber.schedule_version; barberSnapshot reads the exception rows (B-17). `shifts` always
+// has its key (R7-3) and is never empty (D21).
+const saveExceptionRow = writeCase<BarberWithChildrenFixture, SaveExceptionInput>({
+  op: saveException,
+  setup: (db) => insertBarberWithTwoExceptionShiftsFixture(db),
+  call: (ctx, actor, input) => saveException(actor, input, ctx),
+  // Replaces both shifts of the exception day with one, inside the Monday hours.
+  validInput: (f) => ({
+    barberId: f.barberId,
+    date: FIXTURE_EXCEPTION_DATE,
+    shifts: [{ start: '08:00', end: '12:00' }],
+    expectedVersion: 1,
+  }),
+  // VC-13 (b): the stored set in another order.
+  noOpInput: (f) => ({
+    barberId: f.barberId,
+    date: FIXTURE_EXCEPTION_DATE,
+    shifts: [
+      { start: '13:00', end: '15:00' },
+      { start: '10:00', end: '11:00' },
+    ],
+    expectedVersion: 1,
+  }),
+  missingInput: () => ({
+    barberId: MISSING_ROW_ID,
+    date: FIXTURE_EXCEPTION_DATE,
+    shifts: [{ start: '09:00', end: '12:00' }],
+    expectedVersion: 1,
+  }),
+  lockTarget: (f) => ({ table: 'location', id: f.locationId }),
+  unitId: (f) => f.barberId,
+  snapshot: (db, f) => barberSnapshot(db, f.barberId),
+});
+
+// The barber stays, so the result carries newVersion (not { ok: true } as for an entity).
+const deleteExceptionRow = writeCase<BarberWithChildrenFixture, DeleteExceptionInput>({
+  op: deleteException,
+  setup: (db) => insertBarberWithChildrenFixture(db),
+  call: (ctx, actor, input) => deleteException(actor, input, ctx),
+  validInput: (f) => ({ barberId: f.barberId, date: FIXTURE_EXCEPTION_DATE, expectedVersion: 1 }),
+  // No noOpInput: a deletion is always a change (plan "Định nghĩa không đổi gì").
+  missingInput: () => ({
+    barberId: MISSING_ROW_ID,
+    date: FIXTURE_EXCEPTION_DATE,
+    expectedVersion: 1,
+  }),
+  lockTarget: (f) => ({ table: 'location', id: f.locationId }),
+  unitId: (f) => f.barberId,
+  snapshot: (db, f) => barberSnapshot(db, f.barberId),
+});
+
 /**
  * Rows of every write op (T015, T016: the location ops; T017: createService, updateService;
  * T018: setServiceActive, deleteService; T019: createBarber, renameBarber; T020:
  * setBarberActive, deleteBarber; T021: setBarberServices; T022: setOpeningHours; T024:
- * saveTemplateDay).
+ * saveTemplateDay; T026: saveException, deleteException).
  */
 export const WRITE_CASES: readonly WriteCase[] = [
   createLocationRow,
@@ -725,4 +800,6 @@ export const WRITE_CASES: readonly WriteCase[] = [
   setBarberServicesRow,
   setOpeningHoursRow,
   saveTemplateDayRow,
+  saveExceptionRow,
+  deleteExceptionRow,
 ];
