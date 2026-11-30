@@ -51,7 +51,8 @@ export const SCHEDULE_MESSAGES = {
 export const SHIFT_INPUT_MESSAGES = {
   // R7-3: the key is required; an empty list clears the day.
   shiftsRequired: 'Thiếu danh sách ca (gửi danh sách rỗng nếu thợ không làm ngày này)',
-  shiftsInvalid: 'Danh sách ca không hợp lệ',
+  shiftsInvalid:
+    'Danh sách ca không hợp lệ, hãy gửi danh sách các ca, mỗi ca gồm giờ bắt đầu và giờ kết thúc',
   shiftsTooMany: `Một ngày có tối đa ${MAX_SHIFTS_PER_DAY} ca`,
   shiftStartRequired: 'Thiếu giờ bắt đầu ca',
   shiftStartInvalid: 'Giờ bắt đầu ca phải có dạng HH:mm, là mốc 30 phút, từ 00:00 đến 23:30',

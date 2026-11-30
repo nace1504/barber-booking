@@ -4,7 +4,7 @@
 // concurrency cases (NFR-007 (b)(c1)(c2), VC-5 (c), VC-8 (3), VC-9) are T025.
 import { afterEach, beforeAll, describe, expect, it } from 'vitest';
 import type { Actor } from '../../../src/server/auth/actor';
-import { saveTemplateDay } from '../../../src/server/catalog/index';
+import { createBarber, saveTemplateDay } from '../../../src/server/catalog/index';
 import { INPUT_MESSAGES } from '../../../src/server/catalog/schemas/parse';
 import {
   MAX_SHIFTS_PER_DAY,
@@ -19,7 +19,12 @@ import { testHooks } from '../../../src/server/test-hooks';
 import { useFreshDb } from '../helpers/db';
 import { shiftsOutsideOpeningHours } from '../helpers/invariants';
 import { querySpy } from '../helpers/query-spy';
-import { barberSnapshot, insertBarberFixture, TEST_OWNER } from '../write-ops/cases';
+import {
+  barberSnapshot,
+  insertBarberFixture,
+  insertLocationFixture,
+  TEST_OWNER,
+} from '../write-ops/cases';
 import { outcomeOf } from '../write-ops/helpers';
 
 const db = useFreshDb();
@@ -113,7 +118,8 @@ describe('T024 messages', () => {
   it('messages, word for word (C3)', () => {
     expect(SHIFT_INPUT_MESSAGES).toEqual({
       shiftsRequired: 'Thiếu danh sách ca (gửi danh sách rỗng nếu thợ không làm ngày này)',
-      shiftsInvalid: 'Danh sách ca không hợp lệ',
+      shiftsInvalid:
+        'Danh sách ca không hợp lệ, hãy gửi danh sách các ca, mỗi ca gồm giờ bắt đầu và giờ kết thúc',
       shiftsTooMany: 'Một ngày có tối đa 47 ca',
       shiftStartRequired: 'Thiếu giờ bắt đầu ca',
       shiftStartInvalid: 'Giờ bắt đầu ca phải có dạng HH:mm, là mốc 30 phút, từ 00:00 đến 23:30',
@@ -380,7 +386,7 @@ describe('FR-010 shift rules (each rejection leaves the barber unchanged, NFR-00
     expect(await templateOf(f.barberId)).toEqual([]);
   });
 
-  it('boundary: shift exactly equal to opening hours 08:00-20:00 accepted', async () => {
+  it('FR-010 (4) boundary: shift exactly equal to opening hours 08:00-20:00 accepted', async () => {
     const f = await barberOfOpenLocation();
     expect(
       await saveTemplateDay(owner, input(f.barberId, MONDAY, [s('08:00', '20:00')]), ctx()),
@@ -391,7 +397,7 @@ describe('FR-010 shift rules (each rejection leaves the barber unchanged, NFR-00
     ).toEqual([]);
   });
 
-  it('boundary: shift 19:30-20:30 when close 20:00 rejected', async () => {
+  it('FR-010 (4) boundary: shift 19:30-20:30 when close 20:00 rejected', async () => {
     const f = await barberOfOpenLocation();
     await expectRejected(
       f.barberId,
@@ -402,7 +408,7 @@ describe('FR-010 shift rules (each rejection leaves the barber unchanged, NFR-00
     );
   });
 
-  it('two overlapping shifts inside the same input list rejected before any DB write ("trùng ca"), rows unchanged', async () => {
+  it('FR-010 (2) two overlapping shifts inside the same input list rejected before any DB write ("trùng ca"), rows unchanged', async () => {
     const f = await barberOfOpenLocation();
     // Nothing stored on Tuesday: the overlap is inside the input, not with a stored row.
     await insertShift(f.barberId, MONDAY, 540, 720);
@@ -423,10 +429,25 @@ describe('FR-010 shift rules (each rejection leaves the barber unchanged, NFR-00
     // Rejected by the check, not by the EXCLUDE constraint: no write statement was ever sent.
     expect(error.cause).toBeUndefined();
     expect(spy.statements.filter((q) => /^(insert|delete|update)\b/i.test(q))).toEqual([]);
+    // Control: the spy did record this call, up to the step-6 row lock (so an empty filter above
+    // is not an empty recording).
+    expect(spy.statements.some((q) => /^select\b[\s\S]*\bfor update$/i.test(q))).toBe(true);
     expect(await barberSnapshot(other, f.barberId)).toEqual(before);
   });
 
-  it('a duplicated shift in the input is an overlap', async () => {
+  it('FR-010 (2) a shift both overlapping and outside the hours → "trùng ca" (overlap checked before D5)', async () => {
+    const f = await barberOfOpenLocation();
+    // 07:00-09:00 is outside 08:00-20:00 and overlaps 08:30-12:00.
+    await expectRejected(
+      f.barberId,
+      input(f.barberId, MONDAY, [s('07:00', '09:00'), s('08:30', '12:00')]),
+      'RULE_VIOLATION',
+      409,
+      DB_MESSAGES.shiftOverlap,
+    );
+  });
+
+  it('FR-010 (2) a duplicated shift in the input is an overlap', async () => {
     const f = await barberOfOpenLocation();
     await insertShift(f.barberId, MONDAY, 540, 720);
     await expectRejected(
@@ -482,7 +503,7 @@ describe('FR-010 shift rules (each rejection leaves the barber unchanged, NFR-00
     expect(await templateOf(f.barberId)).toEqual([[MONDAY, 540, 720]]);
   });
 
-  it(`boundary: ${MAX_SHIFTS_PER_DAY} half-hour shifts 00:00-23:30 fill a day open 00:00-23:30`, async () => {
+  it(`D4 boundary: ${MAX_SHIFTS_PER_DAY} half-hour shifts 00:00-23:30 fill a day open 00:00-23:30`, async () => {
     const f = await insertBarberFixture(other);
     await other.sql`
       INSERT INTO opening_hours (location_id, weekday, open_min, close_min)
@@ -496,6 +517,19 @@ describe('FR-010 shift rules (each rejection leaves the barber unchanged, NFR-00
       newVersion: 2,
     });
     expect((await templateOf(f.barberId)).length).toBe(MAX_SHIFTS_PER_DAY);
+  });
+});
+
+describe('FR-009 (5) a new barber', () => {
+  it('FR-009 (5) a barber just created has no shift_template row', async () => {
+    const b = await insertLocationFixture(other);
+    const created = await createBarber(
+      owner,
+      { locationId: b.locationId, displayName: 'Minh' },
+      ctx(),
+    );
+    expect(created.ok).toBe(true);
+    expect(await templateOf(created.id)).toEqual([]);
   });
 });
 

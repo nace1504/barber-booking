@@ -96,7 +96,9 @@ export const saveTemplateDay = defineWriteOp(
           SELECT start_min::int AS start_min, end_min::int AS end_min FROM shift_template
           WHERE barber_id = ${target.id} AND weekday = ${data.weekday}
           ORDER BY start_min`;
-        // 7
+        // 7. Returning before D5 relies on the D19 invariant: setOpeningHours (T023) refuses any
+        // change of the opening hours that would leave a stored shift outside them, so the stored
+        // list (equal to the new one here) is already inside the hours of that weekday.
         const unchanged =
           stored.length === wanted.length &&
           stored.every((s, i) => s.start_min === wanted[i]!.start && s.end_min === wanted[i]!.end);
