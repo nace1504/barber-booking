@@ -46,8 +46,14 @@ afterEach(() => {
 
 const N = runs();
 const MONDAY = 1;
-/** A Monday far in the future: "today" is the database clock here (no ctx.now on race calls). */
-const DATE = '2030-01-07';
+/**
+ * Fixed clock (review T026): every call passes ctx.now = NOW (10:00 on 01/12/2026 in Vietnam) and
+ * the invariant queries use TODAY, so DATE (the next Monday) stays "from today on" whatever the
+ * real date is.
+ */
+const NOW = new Date('2026-12-01T03:00:00Z');
+const TODAY = '2026-12-01';
+const DATE = '2026-12-07';
 
 type ShiftIn = { start: string; end: string };
 type Row = [number, number];
@@ -58,7 +64,6 @@ const LIST_13_15 = [s('13:00', '15:00')];
 const ROWS: Record<string, Row[]> = {
   '09-12': [[540, 720]],
   '13-15': [[780, 900]],
-  '13-18': [[780, 1080]],
 };
 
 function gate() {
@@ -112,6 +117,7 @@ const save = (
     {
       db,
       callTag,
+      now: NOW,
       ...(extra.lockTimeoutMs === undefined ? {} : { lockTimeoutMs: extra.lockTimeoutMs }),
     },
   );
@@ -166,7 +172,7 @@ async function holdRowLock(
  * barber (every test of the file shares one database, backlog B-24).
  */
 async function expectCleanInvariants(f: Fixture, where: string): Promise<void> {
-  const report = await checkInvariants(other.sql);
+  const report = await checkInvariants(other.sql, { today: TODAY });
   expect(
     {
       shiftsOutsideOpeningHours: report.shiftsOutsideOpeningHours.filter(

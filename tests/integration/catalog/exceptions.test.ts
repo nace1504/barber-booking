@@ -194,6 +194,29 @@ describe('FR-009 exceptions replace the template of one date', () => {
     ]);
   });
 
+  it('FR-009 (2) two barbers with an exception on the same date: saving or deleting one leaves the other', async () => {
+    const f = await barberOfOpenLocation();
+    const [second] = await other.sql<{ id: string }[]>`
+      INSERT INTO barber (location_id, display_name) VALUES (${f.locationId}, 'Thợ thứ hai')
+      RETURNING id`;
+    const otherBarber = second!.id;
+    await insertException(f.barberId, '2026-12-08', 540, 720);
+    await insertException(otherBarber, '2026-12-08', 780, 1080);
+    const otherBefore = await barberSnapshot(other, otherBarber);
+    expect(
+      await saveException(owner, saveInput(f.barberId, '2026-12-08', [s('14:00', '16:00')]), ctx()),
+    ).toEqual({ ok: true, newVersion: 2 });
+    expect(await exceptionsOf(f.barberId)).toEqual([['2026-12-08', 840, 960]]);
+    expect(await barberSnapshot(other, otherBarber), 'after save').toEqual(otherBefore);
+    expect(await deleteException(owner, deleteInput(f.barberId, '2026-12-08', 2), ctx())).toEqual({
+      ok: true,
+      newVersion: 3,
+    });
+    expect(await exceptionsOf(f.barberId)).toEqual([]);
+    expect(await barberSnapshot(other, otherBarber), 'after delete').toEqual(otherBefore);
+    expect(await exceptionsOf(otherBarber)).toEqual([['2026-12-08', 780, 1080]]);
+  });
+
   it('FR-009 (3) deleteException returns the date to template', async () => {
     const f = await barberOfOpenLocation();
     await saveException(owner, saveInput(f.barberId, '2026-12-08', [s('13:00', '18:00')]), ctx());
@@ -374,6 +397,33 @@ describe('FR-011 (4) / NFR-003 (2): from today on, today computed by the databas
       deleteException(owner, deleteInput(f.barberId, '2026-12-09'), ctx(TEN_DEC)),
     );
     expect([del.code, del.status, del.message]).toEqual(['RULE_VIOLATION', 409, message]);
+    expect(await barberSnapshot(other, f.barberId)).toEqual(before);
+  });
+
+  it('FR-011 (4) order: a wrong expectedVersion on a past date → VERSION_CONFLICT (version checked before the date)', async () => {
+    const f = await barberOfOpenLocation();
+    await insertException(f.barberId, '2026-12-09', 540, 720);
+    const before = await barberSnapshot(other, f.barberId);
+    const save = await rejected(
+      saveException(
+        owner,
+        saveInput(f.barberId, '2026-12-09', [s('13:00', '15:00')], 7),
+        ctx(TEN_DEC),
+      ),
+    );
+    expect([save.code, save.status, save.message]).toEqual([
+      'VERSION_CONFLICT',
+      409,
+      VERSION_CONFLICT_MESSAGE,
+    ]);
+    const del = await rejected(
+      deleteException(owner, deleteInput(f.barberId, '2026-12-09', 7), ctx(TEN_DEC)),
+    );
+    expect([del.code, del.status, del.message]).toEqual([
+      'VERSION_CONFLICT',
+      409,
+      VERSION_CONFLICT_MESSAGE,
+    ]);
     expect(await barberSnapshot(other, f.barberId)).toEqual(before);
   });
 
@@ -651,6 +701,20 @@ describe('NFR-002 / R7-3 malformed input → 422, nothing written', () => {
       ]);
     }
     expect(await barberSnapshot(other, f.barberId)).toEqual(before);
+  });
+
+  it('boundary: 31/12/9999 (last day of the date type) is accepted, no raw database error (no upper bound yet, B-27)', async () => {
+    const f = await barberOfOpenLocation();
+    // A Friday (open 08:00-20:00).
+    expect(isoWeekdayOf('9999-12-31')).toBe(5);
+    expect(
+      await saveException(owner, saveInput(f.barberId, '9999-12-31', [s('09:00', '12:00')]), ctx()),
+    ).toEqual({ ok: true, newVersion: 2 });
+    expect(await exceptionsOf(f.barberId)).toEqual([['9999-12-31', 540, 720]]);
+    expect(
+      await deleteException(owner, deleteInput(f.barberId, '9999-12-31', 2), ctx()),
+    ).toEqual({ ok: true, newVersion: 3 });
+    expect(await exceptionsOf(f.barberId)).toEqual([]);
   });
 
   it('boundary: 29/02/2028 (leap year) is a valid date', async () => {

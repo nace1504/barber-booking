@@ -1,8 +1,8 @@
 // T013b, VC-3 (QĐ-G2-1): for every row of cases.ts with a versionUnit, with the unit's version set
 // to 5 in the database, expectedVersion 1 (older), 6 (newer) and 2147483647 → 409
 // VERSION_CONFLICT, and the snapshot (versions, child rows, audit entries, updated_at) unchanged.
-// With the stored version the call succeeds: newVersion = 6, or `{ ok: true }` for a deletion of
-// the unit row itself.
+// With the stored version the call succeeds: newVersion = 6, or `{ ok: true }` for a row declaring
+// `deletesUnit` (a deletion of the unit row itself), which then leaves no version.
 // Control cases run the same check on fake ops: a correct one passes, one that ignores the
 // version is reported.
 import { beforeAll, describe, expect, it } from 'vitest';
@@ -59,9 +59,14 @@ async function expectStaleRejected(row: WriteCase): Promise<void> {
   );
   // Deleting the unit row leaves no row and returns no version (T016: deleteLocation returns
   // { ok: true }). Deleting a child row (deleteException, T026) keeps the unit row and bumps it.
-  const unitGone = Object.keys((await row.snapshot(other, fixture)).versions).length === 0;
-  if (row.op.writeOp.kind === 'delete' && unitGone) expect(ok, name).toEqual({ ok: true });
-  else expect(ok, name).toMatchObject({ ok: true, newVersion: STORED + 1 });
+  // Declared by the row (B-29), not inferred from the snapshot.
+  const versionsAfter = (await row.snapshot(other, fixture)).versions;
+  if (row.deletesUnit) {
+    expect(ok, name).toEqual({ ok: true });
+    expect(versionsAfter, `${name} unit row gone`).toEqual({});
+  } else {
+    expect(ok, name).toMatchObject({ ok: true, newVersion: STORED + 1 });
+  }
 }
 
 const versioned = (rows: readonly WriteCase[]) => rows.filter((r) => r.op.writeOp.versionUnit);

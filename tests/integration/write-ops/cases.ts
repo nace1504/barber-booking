@@ -81,6 +81,12 @@ export interface WriteCase<F = unknown, I = unknown> {
   /** Id of the row carrying the op's versionUnit (VC-3 / VC-13 set its version); ops with a versionUnit. */
   unitId?(fixture: F): string;
   /**
+   * True for a deletion of the unit row itself (deleteLocation, deleteService, deleteBarber): it
+   * returns `{ ok: true }` without a version (T016). A deletion of a child row (deleteException)
+   * keeps the unit row and returns its new version, like every other write (VC-3, B-29).
+   */
+  readonly deletesUnit?: boolean;
+  /**
    * Like validInput but targeting an id that does not exist (FR-016 / QĐ-G2-2). Required for every
    * op except the creations without a target of TARGETLESS_CREATE_OPS; createBarber needs one
    * (a location that does not exist).
@@ -272,6 +278,7 @@ const deleteLocationRow = writeCase<LocationFixture, DeleteLocationInput>({
   op: deleteLocation,
   setup: (db) => insertLocationFixture(db),
   call: (ctx, actor, input) => deleteLocation(actor, input, ctx),
+  deletesUnit: true,
   validInput: (f) => ({ locationId: f.locationId, expectedVersion: 1 }),
   // No noOpInput: a deletion is always a change (plan "Định nghĩa không đổi gì").
   missingInput: () => ({ locationId: MISSING_ROW_ID, expectedVersion: 1 }),
@@ -409,6 +416,7 @@ const deleteServiceRow = writeCase<ServiceFixture, DeleteServiceInput>({
   op: deleteService,
   setup: (db) => insertServiceFixture(db),
   call: (ctx, actor, input) => deleteService(actor, input, ctx),
+  deletesUnit: true,
   validInput: (f) => ({ serviceId: f.serviceId, expectedVersion: 1 }),
   // No noOpInput: a deletion is always a change (plan "Định nghĩa không đổi gì").
   missingInput: () => ({ serviceId: MISSING_ROW_ID, expectedVersion: 1 }),
@@ -432,6 +440,14 @@ export async function insertBarberFixture(db: DbClient, label = 'Thợ'): Promis
 
 /** Weekday of the template shift of the fixtures (Monday) and its opening hours. */
 const FIXTURE_WEEKDAY = 1;
+
+/**
+ * Date of the exception of insertBarberWithChildrenFixture: a Monday (FIXTURE_WEEKDAY) far in the
+ * future. The shared tests (VC-3, VC-4, VC-13, FR-016, RP-2) build their own ctx without `now`,
+ * and setOpeningHours (D19) reads this row against the database clock, so a fixed ctx.now in the
+ * exception rows alone would not keep it "from today on"; a date in 2099 does (review T026).
+ */
+const FIXTURE_EXCEPTION_DATE = '2099-01-05';
 
 /**
  * Child rows of a barber in a stable order (B-17): assignments with their created_at /
@@ -496,7 +512,7 @@ export async function barberSnapshot(db: DbClient, barberId: string): Promise<Ca
  * A barber fixture with child rows (B-17), so that VC-3 / VC-4 / VC-13 / FR-016 see them stay:
  * two assigned services (`assigned`, ascending id), one active service not assigned (`free`),
  * opening hours on Monday, a Monday template shift inside them, an exception and a time off in
- * 2030 (future, so the invariant queries stay clean).
+ * 2099 (future whatever the real date, so the invariant queries and D19 keep seeing them).
  */
 export type BarberWithChildrenFixture = BarberFixture & {
   assigned: [string, string];
@@ -522,9 +538,9 @@ export async function insertBarberWithChildrenFixture(
     VALUES (${f.barberId}, ${FIXTURE_WEEKDAY}, 540, 720)`;
   await db.sql`
     INSERT INTO shift_exception (barber_id, work_date, start_min, end_min)
-    VALUES (${f.barberId}, '2030-01-07', 600, 660)`;
+    VALUES (${f.barberId}, ${FIXTURE_EXCEPTION_DATE}, 600, 660)`;
   await db.sql`
-    INSERT INTO barber_time_off (barber_id, days) VALUES (${f.barberId}, '[2030-02-01,2030-02-03)')`;
+    INSERT INTO barber_time_off (barber_id, days) VALUES (${f.barberId}, '[2099-02-01,2099-02-03)')`;
   return { ...f, assigned, free };
 }
 
@@ -576,6 +592,7 @@ const deleteBarberRow = writeCase<BarberWithChildrenFixture, DeleteBarberInput>(
   op: deleteBarber,
   setup: (db) => insertBarberWithChildrenFixture(db),
   call: (ctx, actor, input) => deleteBarber(actor, input, ctx),
+  deletesUnit: true,
   validInput: (f) => ({ barberId: f.barberId, expectedVersion: 1 }),
   // No noOpInput: a deletion is always a change (plan "Định nghĩa không đổi gì").
   missingInput: () => ({ barberId: MISSING_ROW_ID, expectedVersion: 1 }),
@@ -709,9 +726,6 @@ const saveTemplateDayRow = writeCase<BarberWithChildrenFixture, SaveTemplateDayI
 
 // --- Exceptions (T026). -------------------------------------------------------------------------
 
-/** Date of the exception of insertBarberWithChildrenFixture (a Monday, far in the future). */
-const FIXTURE_EXCEPTION_DATE = '2030-01-07';
-
 /**
  * The barber fixture with a second shift, 13:00-15:00, on its exception day (it already has
  * 10:00-11:00, inside Monday 08:00-21:00), so that the no-op input can list the same set in
@@ -766,6 +780,7 @@ const deleteExceptionRow = writeCase<BarberWithChildrenFixture, DeleteExceptionI
   op: deleteException,
   setup: (db) => insertBarberWithChildrenFixture(db),
   call: (ctx, actor, input) => deleteException(actor, input, ctx),
+  deletesUnit: false,
   validInput: (f) => ({ barberId: f.barberId, date: FIXTURE_EXCEPTION_DATE, expectedVersion: 1 }),
   // No noOpInput: a deletion is always a change (plan "Định nghĩa không đổi gì").
   missingInput: () => ({
