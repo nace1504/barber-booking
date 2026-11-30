@@ -64,38 +64,6 @@ export async function barbersOfDeletedLocation(sql: Sql): Promise<OrphanBarber[]
     ORDER BY b.id`;
 }
 
-export type LateAssignment = { barber_id: string; service_id: string };
-
-/**
- * FR-005: no assignment to an inactive service created after the service was deactivated.
- * The schema has no `deactivated_at` column, so the deactivation time is approximated by
- * `service.updated_at` (the last write to an inactive service is its deactivation unless it was
- * edited while inactive, which can only hide, never invent, a violation).
- *
- * Limitation (review N2): `created_at` and `updated_at` are `now()`, i.e. the START time of their
- * transactions, not the commit time. When the assigning transaction starts before the
- * deactivating one but commits after it (the race FR-005 is about), `bs.created_at` is earlier
- * than `s.updated_at` and the violation is missed. This query therefore misses roughly half of
- * the violating interleavings; the FR-005 concurrency test (T021) must check the loser's result
- * directly (error code, assignment absent), not rely on this invariant.
- *
- * WARNING (T021, backlog B-18): it also gives FALSE POSITIVES under a race. Comparing
- * transaction start times reports the valid order "assign commits, then deactivate" whenever the
- * assigning transaction happened to BEGIN after the deactivating one (seen in the reverse checks
- * of T021). Do not assert it empty after a concurrent assign/deactivate run; the T021 50x tests
- * skip it and check the loser's result and the hook order instead. To be fixed or dropped in T034.
- */
-export async function assignmentsToInactiveServiceCreatedAfterDeactivation(
-  sql: Sql,
-): Promise<LateAssignment[]> {
-  return sql<LateAssignment[]>`
-    SELECT bs.barber_id, bs.service_id
-    FROM barber_service bs
-    JOIN service s ON s.id = bs.service_id
-    WHERE NOT s.active AND bs.created_at > s.updated_at
-    ORDER BY bs.barber_id, bs.service_id`;
-}
-
 export type EmptyException = { barber_id: string; work_date: string };
 
 /**
@@ -119,7 +87,6 @@ export async function exceptionsWithoutShift(sql: Sql): Promise<EmptyException[]
 export type InvariantReport = {
   shiftsOutsideOpeningHours: ShiftOutsideHours[];
   barbersOfDeletedLocation: OrphanBarber[];
-  assignmentsToInactiveServiceCreatedAfterDeactivation: LateAssignment[];
   exceptionsWithoutShift: EmptyException[];
 };
 
@@ -131,8 +98,6 @@ export async function checkInvariants(
   return {
     shiftsOutsideOpeningHours: await shiftsOutsideOpeningHours(sql, options),
     barbersOfDeletedLocation: await barbersOfDeletedLocation(sql),
-    assignmentsToInactiveServiceCreatedAfterDeactivation:
-      await assignmentsToInactiveServiceCreatedAfterDeactivation(sql),
     exceptionsWithoutShift: await exceptionsWithoutShift(sql),
   };
 }

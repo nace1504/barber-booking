@@ -196,22 +196,12 @@ async function watchSideAWaits<T>(
 }
 
 /**
- * Rule 6: invariant queries after each iteration, except
- * assignmentsToInactiveServiceCreatedAfterDeactivation: it compares transaction START times
- * (review N2), so the valid order "assign commits, then deactivate" is reported when the
- * assigning transaction happened to BEGIN after the deactivating one (seen while running the
- * reverse checks of T021). Its question is answered by the loser's result and the hook order.
+ * Rule 6: invariant queries after each iteration. FR-005 "no assignment to an inactive service
+ * created after its deactivation" has no invariant query (backlog B-18: comparing transaction
+ * start times reported valid orders); it is answered by the loser's result and the hook order.
  */
 async function expectCleanInvariants(where: string): Promise<void> {
-  const report = await checkInvariants(other.sql);
-  expect(
-    {
-      shiftsOutsideOpeningHours: report.shiftsOutsideOpeningHours,
-      barbersOfDeletedLocation: report.barbersOfDeletedLocation,
-      exceptionsWithoutShift: report.exceptionsWithoutShift,
-    },
-    where,
-  ).toEqual({
+  expect(await checkInvariants(other.sql), where).toEqual({
     shiftsOutsideOpeningHours: [],
     barbersOfDeletedLocation: [],
     exceptionsWithoutShift: [],

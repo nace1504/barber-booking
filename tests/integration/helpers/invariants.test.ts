@@ -7,7 +7,6 @@ import type { DbClient } from '../../../src/server/db/client';
 import { useFreshDb } from './db';
 import {
   assertInvariants,
-  assignmentsToInactiveServiceCreatedAfterDeactivation,
   barbersOfDeletedLocation,
   checkInvariants,
   exceptionsWithoutShift,
@@ -24,7 +23,6 @@ const PAST_MONDAY = '2026-11-23';
 /** Fixture ids of the clean data set. */
 let L: string;
 let B: string;
-let S_INACTIVE: string;
 
 class Rollback extends Error {}
 
@@ -65,14 +63,6 @@ beforeAll(async () => {
   // Past exception outside today's hours: not re-checked (plan flow 3).
   await sql`INSERT INTO shift_exception (barber_id, work_date, start_min, end_min)
             VALUES (${B}, ${PAST_MONDAY}, 420, 480)`;
-  // Assignment created before the service was deactivated.
-  S_INACTIVE = idOf(
-    await sql<{ id: string }[]>`
-    INSERT INTO service (name, duration_min, price_vnd) VALUES ('Cạo mặt', 30, 50000) RETURNING id`,
-  );
-  await sql`INSERT INTO barber_service (barber_id, service_id, created_at)
-            VALUES (${B}, ${S_INACTIVE}, now() - interval '1 hour')`;
-  await sql`UPDATE service SET active = false WHERE id = ${S_INACTIVE}`;
 });
 
 describe('invariant queries', () => {
@@ -80,7 +70,6 @@ describe('invariant queries', () => {
     expect(await checkInvariants(migrator.sql, { today: TODAY })).toEqual({
       shiftsOutsideOpeningHours: [],
       barbersOfDeletedLocation: [],
-      assignmentsToInactiveServiceCreatedAfterDeactivation: [],
       exceptionsWithoutShift: [],
     });
     await expect(assertInvariants(migrator.sql, { today: TODAY })).resolves.toBeUndefined();
@@ -132,27 +121,6 @@ describe('invariant queries', () => {
     });
     // Rolled back: the constraint and the location are back.
     expect(await barbersOfDeletedLocation(migrator.sql)).toEqual([]);
-  });
-
-  it('FR-005 assignment to an inactive service created after its deactivation is reported', async () => {
-    await inRolledBackTx(async (tx) => {
-      const b2 = idOf(
-        await tx<{ id: string }[]>`
-        INSERT INTO barber (location_id, display_name) VALUES (${L}, 'Hùng') RETURNING id`,
-      );
-      const active = idOf(
-        await tx<{ id: string }[]>`
-        INSERT INTO service (name, duration_min, price_vnd) VALUES ('Gội', 30, 40000)
-        RETURNING id`,
-      );
-      await tx`
-        INSERT INTO barber_service (barber_id, service_id, created_at)
-        SELECT ${b2}, id, updated_at + interval '1 second' FROM service
-        WHERE id IN (${S_INACTIVE}, ${active})`;
-      expect(await assignmentsToInactiveServiceCreatedAfterDeactivation(asSql(tx))).toEqual([
-        { barber_id: b2, service_id: S_INACTIVE },
-      ]);
-    });
   });
 
   it('D21 exception day without a real shift is reported (CHECK dropped in the test transaction)', async () => {
