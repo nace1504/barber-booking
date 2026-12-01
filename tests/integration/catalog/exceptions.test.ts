@@ -774,7 +774,7 @@ describe('B-27 upper bound: today + 365 days', () => {
     expect(await exceptionsOf(f.barberId)).toEqual([['2028-02-29', 540, 720]]);
   });
 
-  it('order: a past date still gets the past-date message', async () => {
+  it('regression: a past date still gets the past-date message', async () => {
     const f = await barberOfOpenLocation();
     const error = await rejected(
       saveException(owner, saveInput(f.barberId, '2026-11-30', [s('09:00', '12:00')]), ctx()),
@@ -796,6 +796,48 @@ describe('B-27 upper bound: today + 365 days', () => {
       409,
       VERSION_CONFLICT_MESSAGE,
     ]);
+    expect(await barberSnapshot(other, f.barberId)).toEqual(before);
+  });
+
+  it('NFR-003 (2) at 17:30 UTC 01/12 (00:30 VN 02/12/2026): 02/12/2027 accepted, 03/12/2027 refused naming 02/12/2027', async () => {
+    const f = await barberOfOpenLocation();
+    const now = new Date('2026-12-01T17:30:00Z');
+    // Thursday and Friday (open 08:00-20:00).
+    expect([isoWeekdayOf('2027-12-02'), isoWeekdayOf('2027-12-03')]).toEqual([4, 5]);
+    const error = await rejected(
+      saveException(owner, saveInput(f.barberId, '2027-12-03', [s('09:00', '12:00')]), ctx(now)),
+    );
+    expect([error.code, error.message]).toEqual([
+      'RULE_VIOLATION',
+      'Chỉ được chọn ngày trong vòng 365 ngày tới (đến 02/12/2027). Hãy chọn lại ngày',
+    ]);
+    expect(
+      await saveException(
+        owner,
+        saveInput(f.barberId, '2027-12-02', [s('09:00', '12:00')]),
+        ctx(now),
+      ),
+    ).toEqual({ ok: true, newVersion: 2 });
+    expect(await exceptionsOf(f.barberId)).toEqual([['2027-12-02', 540, 720]]);
+  });
+
+  it('order: the upper bound comes before step 8 (a closed Sunday or overlapping shifts too far → tooFar)', async () => {
+    const f = await barberOfOpenLocation();
+    // 05/12/2027 is a Sunday (closed) after the last day 01/12/2027.
+    expect(isoWeekdayOf('2027-12-05')).toBe(7);
+    const before = await barberSnapshot(other, f.barberId);
+    const closed = await rejected(
+      saveException(owner, saveInput(f.barberId, '2027-12-05', [s('09:00', '12:00')]), ctx()),
+    );
+    expect([closed.code, closed.message]).toEqual(['RULE_VIOLATION', TOO_FAR]);
+    const overlap = await rejected(
+      saveException(
+        owner,
+        saveInput(f.barberId, '2027-12-02', [s('09:00', '12:00'), s('11:00', '13:00')]),
+        ctx(),
+      ),
+    );
+    expect([overlap.code, overlap.message]).toEqual(['RULE_VIOLATION', TOO_FAR]);
     expect(await barberSnapshot(other, f.barberId)).toEqual(before);
   });
 
