@@ -21,7 +21,10 @@ export type DatabaseUrlName = keyof typeof LOCAL_DEFAULT_URLS;
 
 /** Default `lock_timeout` for write transactions (plan F1: 3 s). */
 export const DEFAULT_LOCK_TIMEOUT_MS = 3000;
-/** `statement_timeout` of every write transaction (ADR-0002 Q2); `lock_timeout` must stay below it. */
+/**
+ * `statement_timeout` of every write transaction (ADR-0002 Q2) and of the public read
+ * (publicCatalog, B-50); `lock_timeout` must stay below it.
+ */
 export const STATEMENT_TIMEOUT_MS = 5000;
 /** Largest accepted `lock_timeout`: strictly below `statement_timeout`. */
 export const MAX_LOCK_TIMEOUT_MS = STATEMENT_TIMEOUT_MS - 1;

@@ -352,24 +352,38 @@ describe('T031 TM-11 DTO allowlist', () => {
   });
 
   it('TM-11 every object of the whole catalog has exactly the allowlisted keys', async () => {
+    // Own data (review T031): two services with a description or none, three barbers, a location
+    // without any service; the scan then covers the whole catalog, whatever else it holds.
+    const s1 = await newService(uniqueName('Uốn'), { description: 'Uốn lạnh' });
+    const s2 = await newService();
+    const b1 = await newLocation();
+    const b2 = await newLocation();
+    const empty = await newLocation();
+    const own = [
+      await newBarber(b1, [s1, s2]),
+      await newBarber(b1, [s1]),
+      await newBarber(b2, [s2]),
+    ];
     const catalog = await publicCatalog(undefined, read());
+    const ids = new Set<string>();
     let services = 0;
-    let barbers = 0;
-    expect(catalog.length).toBeGreaterThan(5); // the data of the tests above
     for (const location of catalog) {
+      ids.add(location.id);
       expect(Object.keys(location).sort()).toEqual(LOCATION_KEYS);
       for (const service of location.services) {
         services += 1;
+        ids.add(service.id);
         expect(Object.keys(service).sort()).toEqual(SERVICE_KEYS);
         expect(service.barbers.length).toBeGreaterThan(0); // FR-015 (2)
         for (const barber of service.barbers) {
-          barbers += 1;
+          ids.add(barber.id);
           expect(Object.keys(barber).sort()).toEqual(BARBER_KEYS);
         }
       }
     }
-    expect(services).toBeGreaterThan(5);
-    expect(barbers).toBeGreaterThan(5);
+    // The scan saw the data of this test: 3 locations, 3 (location, service) entries, 3 barbers.
+    for (const id of [s1, s2, b1, b2, empty, ...own]) expect(ids.has(id), id).toBe(true);
+    expect(services).toBeGreaterThanOrEqual(3);
   });
 });
 
@@ -494,19 +508,100 @@ describe('T031 queries and B-50 statement_timeout', () => {
     });
   }
 
-  it('B-50 a read blocked longer than statement_timeout → BUSY, not a hang or a raw error', async () => {
+  it('B-50 the timeout sent is STATEMENT_TIMEOUT_MS (5000 ms) by default, ctx.statementTimeoutMs in tests', async () => {
+    const sent: unknown[] = [];
+    const client = db().client('runtime', {
+      max: 1,
+      debug: (_connection, query, parameters) => {
+        if (query.includes("set_config('statement_timeout'")) sent.push(...parameters);
+      },
+    });
+    await publicCatalog(undefined, { db: client });
+    await publicCatalog(undefined, { db: client, statementTimeoutMs: 300 });
+    expect(STATEMENT_TIMEOUT_MS).toBe(5000);
+    expect(sent).toEqual(['5000ms', '300ms']);
+  });
+
+  it('B-50 statementTimeoutMs outside 1..5000 is refused before any query', async () => {
+    const spy = querySpy(db());
+    for (const value of [0, -1, 5001, 1.5, Number.NaN]) {
+      await expect(
+        publicCatalog(undefined, { db: spy.client, statementTimeoutMs: value }),
+        String(value),
+      ).rejects.toThrow(/statementTimeoutMs must be an integer from 1 to 5000/);
+    }
+    expect(spy.statements).toEqual([]);
+  });
+
+  it('B-50 a read blocked longer than statement_timeout → BUSY; the connection is left clean', async () => {
+    const one = db().client('runtime', { max: 1 });
     const started = Date.now();
     const got = await other.sql.begin(async (sql) => {
       // ACCESS EXCLUSIVE blocks even plain reads of service until this transaction ends.
       await sql`LOCK TABLE service IN ACCESS EXCLUSIVE MODE`;
-      return outcomeOf(publicCatalog(undefined, read()));
+      return outcomeOf(publicCatalog(undefined, { db: one, statementTimeoutMs: 300 }));
     });
     const elapsed = Date.now() - started;
     expect(got.code).toBe('BUSY');
     expect(got.status).toBe(503);
-    expect(elapsed).toBeGreaterThanOrEqual(STATEMENT_TIMEOUT_MS - 100);
-    expect(elapsed).toBeLessThan(STATEMENT_TIMEOUT_MS + 3000);
-    // The next read works.
-    await expect(publicCatalog(undefined, read())).resolves.toBeInstanceOf(Array);
-  }, 15_000);
+    expect(elapsed).toBeGreaterThanOrEqual(250);
+    expect(elapsed).toBeLessThan(3000);
+    // The same (only) connection: no transaction left open, the timeout not left set.
+    // SAVEPOINT is refused outside a transaction block (25P01) and accepted inside one, so it
+    // tells whether a transaction was left open. (pg_stat_activity.state of another role's backend
+    // is hidden from the test roles.)
+    await expect(one.sql`SAVEPOINT left_open`).rejects.toMatchObject({ code: '25P01' });
+    await expect(one.sql.begin((sql) => sql`SAVEPOINT control`)).resolves.toBeDefined(); // control
+    const [setting] = await one.sql<{ statement_timeout: string }[]>`SHOW statement_timeout`;
+    expect(setting?.statement_timeout).toBe('0');
+    // The next read on it works.
+    await expect(publicCatalog(undefined, { db: one })).resolves.toBeInstanceOf(Array);
+  });
+
+  it('C1 a row missing a column the query guarantees → INTERNAL_ERROR, not a blank DTO field', async () => {
+    const id = MISSING_ROW_ID;
+    const complete = {
+      location_id: id,
+      location_name: 'Cơ sở',
+      address: LOCATION_FIXTURE.address,
+      phone: LOCATION_FIXTURE.phone,
+      service_id: id,
+      service_name: 'Dịch vụ',
+      description: null,
+      duration_min: 30,
+      price_vnd: 100_000,
+      barber_id: id,
+      display_name: 'Thợ',
+    };
+    // A client whose transaction returns the given rows (no database).
+    const fake = (row: Record<string, unknown>) =>
+      ({ sql: { begin: async () => [row] } }) as unknown as DbClient;
+    const ok = await publicCatalog(undefined, { db: fake(complete) });
+    expect(ok[0]?.services[0]).toMatchObject({ description: null, durationMin: 30 });
+    const noService = await publicCatalog(undefined, {
+      db: fake({
+        ...complete,
+        service_id: null,
+        service_name: null,
+        duration_min: null,
+        price_vnd: null,
+        barber_id: null,
+        display_name: null,
+      }),
+    });
+    expect(noService[0]?.services).toEqual([]);
+    for (const column of [
+      'service_id',
+      'service_name',
+      'duration_min',
+      'price_vnd',
+      'barber_id',
+      'display_name',
+    ]) {
+      const got = await outcomeOf(
+        publicCatalog(undefined, { db: fake({ ...complete, [column]: null }) }),
+      );
+      expect(got.code, column).toBe('INTERNAL_ERROR');
+    }
+  });
 });

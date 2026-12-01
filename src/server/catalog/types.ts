@@ -14,5 +14,14 @@ export type WriteResult = { ok: true; newVersion: number };
 /** A deletion leaves no row, hence no version to return. */
 export type DeleteResult = { ok: true };
 
-/** Context of an admin read: only the database client (default: the shared runtime client). */
-export type ReadContext = Pick<WriteContext, 'db'>;
+/**
+ * Context of a read: the database client (default: the shared runtime client). Built by server
+ * code, never from a request (B-49).
+ */
+export type ReadContext = Pick<WriteContext, 'db'> & {
+  /**
+   * `statement_timeout` in ms, 1..STATEMENT_TIMEOUT_MS; tests only (a fast timeout case). Default:
+   * STATEMENT_TIMEOUT_MS. Only publicCatalog reads it (T031, B-50); the other reads set none (B-54).
+   */
+  statementTimeoutMs?: number;
+};

@@ -279,6 +279,8 @@ describe('FR-016 every write and read op follows matrix D1', () => {
 
   // T031: the customer read takes no actor (FR-016: "Khách ... chỉ đọc được danh sách dành cho
   // khách"). Same rule as above: only an exact, hand-written list may skip matrix D1.
+  // The "same result for every actor" case documents the contract only: the row's `call`
+  // ignores the actor (publicCatalog takes none), so it cannot fail on its own (review T031).
   it('public reads (no actor, customers) are exactly publicCatalog', () => {
     expect(PUBLIC_READ_CASES.map((row) => row.name).sort()).toEqual(['publicCatalog']);
   });
