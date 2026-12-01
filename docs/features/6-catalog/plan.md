@@ -131,6 +131,7 @@ eligibleBarbers(locationId, serviceId) -> barberId[]             (FR-015)
 2. **Lưu ngoại lệ ngày D (FR-009, D21):**
    - Input là danh sách ca, không được rỗng, kèm `barber.schedule_version`.
    - D ≥ hôm nay (giờ VN, tính ở DB).
+   - D ≤ hôm nay + 365 (cận trên ngày). Hôm nay + 365 được nhận, hôm nay + 366 bị từ chối với 409 `RULE_VIOLATION` "Chỉ được chọn ngày trong vòng 365 ngày tới (đến {dd/mm/yyyy}). Hãy chọn lại ngày", trong đó {dd/mm/yyyy} là hôm nay + 365. Kiểm ở tầng ứng dụng, trong giao dịch, "hôm nay" lấy từ DB (CHECK ở DB không dùng được `now()`). Chạy ngay sau kiểm ngày đã qua, trước bước "không đổi gì". Dùng chung một hằng số (365) và một helper với luồng 4. Không áp cho xóa ngoại lệ (sửa sau G2, TĐ-3).
    - Khóa cơ sở, kiểm và tăng `schedule_version`.
    - Kiểm từng ca theo giờ mở cửa của thứ ứng với D, kiểm các ca trong danh sách không chồng nhau.
    - `DELETE` mọi ca ngoại lệ của (thợ, D) rồi `INSERT` danh sách mới, trong cùng giao dịch.
@@ -142,6 +143,7 @@ eligibleBarbers(locationId, serviceId) -> barberId[]             (FR-015)
    - Không có ca vướng thì upsert/xóa dòng `opening_hours`.
 4. **Ngày nghỉ (FR-011):**
    - Khoảng ngày có `start ≥ hôm nay`.
+   - Ngày cuối khoảng ≤ hôm nay + 365: cùng hằng số, cùng helper, cùng thông báo và cùng vị trí kiểm như luồng 2. Áp cho thêm và sửa (kiểm khoảng mới), cho cả ngày nghỉ cơ sở và ngày nghỉ thợ; không áp cho xóa (sửa sau G2, TĐ-3).
    - Khóa cơ sở, kiểm và tăng `location.schedule_version` (ngày nghỉ cơ sở) hoặc `barber.schedule_version` (ngày nghỉ thợ).
    - `INSERT` (khoảng `daterange` đóng hai đầu). `EXCLUDE` chặn chồng nhau.
    - Xóa/sửa theo giả định GA-6.
@@ -214,7 +216,7 @@ Thêm hàng con (ca, ngày nghỉ, gán dịch vụ) vẫn kiểm version của 
 | 403 | `FORBIDDEN` | Không có quyền theo ma trận D1 | "Bạn không có quyền thực hiện thao tác này" |
 | 404 | `NOT_FOUND` | Thực thể không có, hoặc bị xóa giữa chừng (bước 3, 5, 6) | "Dữ liệu không còn tồn tại, vui lòng tải lại" |
 | 409 | `VERSION_CONFLICT` | Version lệch | "Dữ liệu đã bị người khác thay đổi, vui lòng tải lại" |
-| 409 | `RULE_VIOLATION` | Vi phạm quy tắc nghiệp vụ hoặc ràng buộc DB (trùng tên, trùng ca, D19, D20...) | Thông báo cụ thể, có thể kèm danh sách |
+| 409 | `RULE_VIOLATION` | Vi phạm quy tắc nghiệp vụ hoặc ràng buộc DB (trùng tên, trùng ca, D19, D20, ngày quá 365 ngày tới (sửa sau G2, TĐ-3)...) | Thông báo cụ thể, có thể kèm danh sách |
 | 422 | `VALIDATION_ERROR` | Input sai định dạng | Nêu đúng trường sai |
 | 503 | `BUSY` | Hết lượt thử lại do khóa/deadlock/tuần tự hóa | "Hệ thống đang bận, vui lòng thử lại" |
 
@@ -420,6 +422,7 @@ Tóm tắt từ `docs/reports/6-catalog/threat-model.md`. Phần thuộc F1:
 - **Nhật ký append-only** ở DB (TM-10, TM-24); người thao tác lấy từ session.
 - **Bản giả `getActor()` và móc chỉ có trong test (`TEST_HOOKS`) không chạy được ngoài `development`/`test` và trong bản build production** (TM-06): `assertSafeRuntimeConfig` chặn khởi động, test TH-1 (sửa sau G2, TĐ-1, TĐ-2).
 - **404 trước 403** (QĐ-G2-2): an toàn vì id là UUID v4 ngẫu nhiên; tồn dư ghi ở TM-03.
+- **Cận trên 365 ngày** cho ngày ngoại lệ ca và ngày cuối khoảng nghỉ (TM-31): chặn người nội bộ ghi hàng triệu dòng ở ngày rất xa làm câu quét D19 chạm `statement_timeout` (sửa sau G2, TĐ-3).
 - Truy vấn tham số hóa qua ORM. React escape mặc định, cấm `dangerouslySetInnerHTML`. Validate bằng zod (TM-08).
 - Log có cấu trúc, không ghi body request (TM-14). Secret qua biến môi trường (TM-15).
 - Đăng nhập (F2), dữ liệu khách và chống spam (F3) có trong threat model. F1 không làm, nhưng thiết kế dữ liệu đã chừa chỗ.
@@ -441,9 +444,9 @@ Tầng test:
 | FR-006 (1)-(6) | integration: ngừng/kích hoạt giữ nguyên dữ liệu con; `publicCatalog` và `eligibleBarbers` phản ánh đúng |
 | FR-007 (1)-(4) | integration: xóa theo cascade; cơ sở còn thợ (đang hoạt động và đang ngừng) bị từ chối; tên dùng lại được; nhánh "chỉ có thể ngừng hoạt động" kiểm bằng một bảng tham chiếu chỉ có trong test (để F3 chỉ cần thêm bảng thật) |
 | FR-008 (1)-(9) | unit: validate khoảng; integration: chặn khi có ca vướng (mẫu tuần, ngoại lệ hôm nay trở đi), một thông báo liệt kê đủ ca của nhiều thợ, thứ tự sắp xếp; ngoại lệ đã qua không bị tính |
-| FR-009 (1)-(5) | unit `computeAvailability` cho mẫu tuần/ngoại lệ; integration: thay toàn bộ ca ngày đó, xóa thì quay về mẫu tuần, ngoại lệ rỗng bị từ chối |
+| FR-009 (1)-(5) | unit `computeAvailability` cho mẫu tuần/ngoại lệ; integration: thay toàn bộ ca ngày đó, xóa thì quay về mẫu tuần, ngoại lệ rỗng bị từ chối; cận trên: hôm nay + 365 nhận, hôm nay + 366 bị 409 `RULE_VIOLATION` đúng câu thông báo (ngày trong câu là hôm nay + 365), kiểm cả lúc 23:30 UTC (hôm nay giờ VN là ngày hôm sau); bị từ chối thì DB và version không đổi; xóa ngoại lệ không bị cận này chặn (sửa sau G2, TĐ-3) |
 | FR-010 (1)-(5) | unit validate; integration: chồng lấn bị chặn, nối đuôi được, ngoài giờ mở cửa / ngày đóng cửa bị chặn; test DB trực tiếp cho `EXCLUDE` |
-| FR-011 (1)-(4) | integration: ưu tiên ngày nghỉ; quy tắc hôm nay trở đi dùng "hôm nay" do DB tính, giả lập giờ bằng cách truyền `now` vào hàm SQL/tham số trong test |
+| FR-011 (1)-(4) | integration: ưu tiên ngày nghỉ; quy tắc hôm nay trở đi dùng "hôm nay" do DB tính, giả lập giờ bằng cách truyền `now` vào hàm SQL/tham số trong test; cận trên cho thêm/sửa ngày nghỉ cơ sở và thợ: ngày cuối khoảng = hôm nay + 365 nhận, = hôm nay + 366 bị 409 `RULE_VIOLATION` cùng câu với ngoại lệ (sửa sau G2, TĐ-3) |
 | FR-012 (1)-(2) | integration `getWeekSchedule`; e2e: chuyển tuần tới hết ngày thứ 30 |
 | FR-014 (1)-(6) | unit: đúng từng ví dụ số của spec (R1), thêm ca biên (nối đuôi, khoảng cuối ngày, thời lượng 240) |
 | FR-015 (1)-(2) | integration: đúng tập {T1}; dịch vụ không có thợ đủ điều kiện không hiện |
@@ -533,7 +536,7 @@ Ngoài Q1, không còn câu hỏi mở chặn F1.
 | RP-8 | CI chưa có Postgres nên test integration không chạy, hoặc bị tắt để "cho qua" (vi phạm P5) | TB | Xin chủ dự án cho phép sửa `ci.yml` ở P4 trước khi viết test integration |
 | RP-10 | Kiểm phiên bản: đơn vị thô (`barber.schedule_version`) gây xung đột "giả" khi hai người sửa hai ngày khác nhau của cùng thợ; một hàm ghi mới quên tăng version thì mất tác dụng chặn mất cập nhật | Thấp | Ít người sửa cùng lúc (một quản lý/cơ sở + chủ thương hiệu); hàm trả `newVersion` để không phải tải lại sau mỗi lần lưu của chính mình; helper ghi nhận `expectedVersion` bắt buộc; test VC-3/VC-4/VC-13 tham số hóa trên mọi hàm, VC-14 bắt hàm ghi bị sót; xung đột giả là hành vi chấp nhận (VC-10) |
 | RP-11 | Móc chỉ có trong test (`TEST_HOOKS`) hoặc bản giả đăng nhập (`AUTH_DEV_STUB`) chạy ở production: móc `skipVersionCheck` làm mất tác dụng QĐ-G2-1, móc độ trễ làm chậm hệ thống | Thấp | `assertSafeRuntimeConfig` chặn khởi động khi `NODE_ENV` ngoài allowlist và trong bản build production; `testHooks.run` là no-op khi `NODE_ENV` khác `test` và trong bản build production (sửa sau G2, TĐ-1, TĐ-2); test TH-1; TM-06 |
-| RP-9 | Spec G-8 cho phép khoảng nghỉ không giới hạn. Dùng `daterange` nên không phát sinh nhiều dòng; không có rủi ro dữ liệu | Thấp | - |
+| RP-9 | Spec G-8 cho phép khoảng nghỉ không giới hạn. Dùng `daterange` nên không phát sinh nhiều dòng; không có rủi ro dữ liệu. Nay ngày cuối khoảng nghỉ (và ngày ngoại lệ ca) phải nằm trong 365 ngày tới, nên số dòng tương lai có cận (sửa sau G2, TĐ-3) | Thấp | Cận trên 365 ngày (luồng 2, 4; TM-31) (sửa sau G2, TĐ-3) |
 
 ## Ảnh hưởng tới spec F1 (đã duyệt G1, không sửa)
 Kiểm phiên bản (QĐ-G2-1) tạo hành vi người dùng thấy được mà spec F1 chưa có: một lần lưu có thể bị từ chối với "Dữ liệu đã bị người khác thay đổi, vui lòng tải lại", dù dữ liệu gửi lên hợp lệ.
@@ -580,9 +583,10 @@ Kiểm phiên bản (QĐ-G2-1) tạo hành vi người dùng thấy được mà
 | NFR-008 | GA-11; TM-06 |
 
 ## Thay đổi sau G2
-Văn bản đã duyệt G2 (2026-11-28) được sửa câu chữ trực tiếp ở các chỗ liên quan; mỗi chỗ có nhãn "(sửa sau G2, TĐ-n)". Không đổi quyết định thiết kế nào khác, không đổi ID, không đổi trạng thái duyệt.
+Văn bản đã duyệt G2 (2026-11-28) được sửa trực tiếp ở các chỗ liên quan; mỗi chỗ có nhãn "(sửa sau G2, TĐ-n)". TĐ-3 thêm một quy tắc nghiệp vụ mới (cận trên ngày) theo spec đã sửa, chủ dự án duyệt. Không đổi quyết định thiết kế nào khác, không đổi ID đã có, không đổi trạng thái duyệt.
 
 | ID | Ngày | Nội dung | Lý do | Nguồn | Mục bị ảnh hưởng |
 | --- | --- | --- | --- | --- | --- |
 | TĐ-1 | 2026-11-29 | **Allowlist `NODE_ENV`.** Bản giả `getActor()` chỉ bật khi `NODE_ENV` đúng chính xác `development` hoặc `test` và `AUTH_DEV_STUB=1`; móc test vẫn chỉ khi `NODE_ENV` đúng `test` và `TEST_HOOKS=1`. `assertSafeRuntimeConfig` ném lỗi khi `NODE_ENV` ngoài allowlist (gồm `production`, `Production`, `staging`, rỗng, không đặt) mà `AUTH_DEV_STUB` hoặc `TEST_HOOKS` có **khai báo** (kể cả rỗng). Thay cho điều kiện cũ `NODE_ENV !== 'production'` / "production mà có cờ thì thoát" | Điều kiện phủ định để lọt mọi giá trị `NODE_ENV` lạ hoặc thiếu (gõ sai, viết hoa, không đặt) thành "không phải production" và bật bản giả; allowlist thì mặc định từ chối | Review G8 đợt 1; quyết định chủ dự án (review T010) | "Giao diện với F2"; "Cờ chỉ dành cho dev/test và chặn khởi động ở production"; Bảo mật; Chiến lược kiểm thử dòng TH-1; RP-7; RP-11; threat model TM-06 |
 | TĐ-2 | 2026-11-29 | **Chặn theo chế độ build.** `next build` thay biểu thức `process.env.NODE_ENV` bằng hằng `'production'`, nên `isProductionBuild()` (`src/server/build-mode.ts`) là hằng build. Trong bản build production: có khai báo cờ dev/test thì `register()` (chỉ bỏ qua khi `NEXT_RUNTIME === 'edge'`) thoát mã khác 0, bất kể `NODE_ENV` lúc chạy; bản giả `getActor()` và móc test không bao giờ bật; chuỗi kết nối DB local mặc định không bao giờ dùng. Giới hạn: Vitest, `next dev`, node thường không thay biểu thức nên chỉ allowlist quyết định; `experimental.allowDevelopmentBuild` phá cơ chế, bị cấm, có test ở T035; Next mở cổng khoảng 150 ms trước `register()` nhưng giữ request tới khi xong (đã chấp nhận), nên tiêu chí smoke test là "không trả lời request nào", không phải "thoát trước khi mở cổng" | Tiền đề cũ "`next start` luôn chạy `NODE_ENV=production`" sai: Next 16 giữ `NODE_ENV` có sẵn, nên bản build production chạy với `NODE_ENV=development`/`test` sẽ qua allowlist | Review G8 đợt 2 (R2-1) và đợt 3 (R3-1); quyết định chủ dự án | "Giao diện với F2"; "Cờ chỉ dành cho dev/test và chặn khởi động ở production"; Bảo mật; Chiến lược kiểm thử dòng TH-1; RP-7; RP-11; threat model TM-06 |
+| TĐ-3 | 2026-12-01 | **Cận trên 365 ngày cho ngày tương lai.** Ngày ngoại lệ ca (`saveException`, T026) và ngày cuối khoảng nghỉ cơ sở/thợ (thêm, sửa; T027, T028) phải ≤ hôm nay + 365 (hôm nay giờ VN, lấy từ DB). Hôm nay + 365 nhận, hôm nay + 366 bị 409 `RULE_VIOLATION` "Chỉ được chọn ngày trong vòng 365 ngày tới (đến {dd/mm/yyyy}). Hãy chọn lại ngày". Một hằng số, một helper dùng chung. Kiểm ở tầng ứng dụng trong giao dịch (CHECK ở DB không dùng được `now()`), ngay sau kiểm ngày đã qua, trước bước "không đổi gì". Không áp cho xóa (giả định của điều phối) | Không có cận trên thì người nội bộ (quản lý, hoặc script lỗi) ghi được hàng triệu dòng ngoại lệ/ngày nghỉ ở ngày rất xa; câu quét D19 của `setOpeningHours` (mọi ngoại lệ `work_date ≥ hôm nay`) chạm `statement_timeout`, cơ sở không đổi được giờ mở cửa. Security-reviewer đánh giá rủi ro thấp-trung bình | B-27 (`docs/reports/6-catalog/backlog.md`); review T026 của security-reviewer; quyết định chủ dự án; "APPROVED G1 amend F1 2026-11-30" trên issue #6 | Luồng 2 (lưu ngoại lệ), luồng 4 (ngày nghỉ); bảng mã lỗi (`RULE_VIOLATION`); Bảo mật; Chiến lược kiểm thử dòng FR-009, FR-011; RP-9; threat model TM-31 |
