@@ -5,7 +5,9 @@ import { describe, expect, it } from 'vitest';
 import { parseHHmm, toHHmm } from '../../src/lib/time';
 import {
   computeAvailability,
+  isPreparedScheduleData,
   possibleStarts,
+  prepareScheduleData,
   shiftsOfDay,
   type DayRange,
   type Interval,
@@ -746,12 +748,18 @@ describe('T029 naive reference on seeded random data', () => {
     let checkedStarts = 0;
     for (const seed of seeds) {
       const d = randomData(mulberry32(seed));
+      // T030 (B-44): the indexed copy loadScheduleData returns must give the same answers.
+      const p = prepareScheduleData(d);
       for (const barberId of [...d.barbers.map((b) => b.id), 'unknown']) {
         for (const date of daysOf(d)) {
           const where = `seed=${seed} barber=${barberId} date=${date} (replay: AVAILABILITY_SEED=${seed})`;
           const free = naiveMinutes(d, barberId, date);
           const availability = computeAvailability(d, barberId, date);
           expect(availability, where).toEqual(naiveIntervals(free));
+          expect(computeAvailability(p, barberId, date), `${where} prepared`).toEqual(availability);
+          expect(shiftsOfDay(p, barberId, date), `${where} prepared`).toEqual(
+            shiftsOfDay(d, barberId, date),
+          );
           checkedDays += 1;
           if (availability.length > 0) nonEmptyDays += 1;
           for (const duration of DURATIONS) {
@@ -767,5 +775,77 @@ describe('T029 naive reference on seeded random data', () => {
       expect(nonEmptyDays).toBeGreaterThan(checkedDays / 5);
       expect(checkedStarts).toBeGreaterThan(10_000);
     }
+  });
+});
+
+type ShiftsList = ReturnType<typeof shiftsOfDay>['shifts'];
+
+describe('T030 prepareScheduleData (B-44: indexed once)', () => {
+  const source = (): ScheduleData => ({
+    first: MON,
+    last: NEXT_TUE,
+    openingHours: hoursMonToSat('08:00-20:00'),
+    locationClosures: [{ first: WED, last: WED }],
+    barbers: [
+      { id: T, active: true },
+      { id: T2, active: true },
+    ],
+    shiftTemplates: [
+      ...template(T, 1, '08:00-12:00', '13:00-20:00'),
+      ...template(T2, 2, '09:00-11:00'),
+    ],
+    shiftExceptions: exception(T, TUE, '14:00-18:00'),
+    barberTimeOff: [{ barberId: T2, first: NEXT_TUE, last: NEXT_TUE }],
+  });
+
+  it('gives the same results as the plain data for every barber and day', () => {
+    const d = source();
+    const p = prepareScheduleData(d);
+    for (const barberId of [T, T2, 'unknown']) {
+      for (const date of [MON, TUE, WED, THU, FRI, SUN, NEXT_MON, NEXT_TUE]) {
+        expect(computeAvailability(p, barberId, date), `${barberId} ${date}`).toEqual(
+          computeAvailability(d, barberId, date),
+        );
+      }
+    }
+    expect(show(computeAvailability(p, T, TUE))).toEqual(['14:00-18:00']);
+    expect(computeAvailability(p, T, WED)).toEqual([]);
+    expect(computeAvailability(p, T2, NEXT_TUE)).toEqual([]);
+  });
+
+  it('returns a deep-frozen copy equal to the input; the input stays mutable and unchanged', () => {
+    const d = source();
+    const before = structuredClone(d);
+    const p = prepareScheduleData(d);
+    expect(p).toEqual(before);
+    expect(p).not.toBe(d);
+    expect(Object.isFrozen(p)).toBe(true);
+    expect(Object.isFrozen(p.shiftTemplates)).toBe(true);
+    expect(Object.isFrozen(p.shiftTemplates[0])).toBe(true);
+    expect(Object.isFrozen(p.barberTimeOff[0])).toBe(true);
+    expect(Object.isFrozen(d)).toBe(false);
+    expect(d).toEqual(before);
+    // The index is kept for the copy only.
+    expect(isPreparedScheduleData(p)).toBe(true);
+    expect(isPreparedScheduleData(d)).toBe(false);
+  });
+
+  it('keeps the RangeError of a day outside the loaded range', () => {
+    const p = prepareScheduleData(source());
+    expect(() => computeAvailability(p, T, '2026-12-16')).toThrow(RangeError);
+  });
+
+  it('shiftsOfDay on prepared data: exception replaces the template; returned lists are copies', () => {
+    const p = prepareScheduleData(source());
+    const day = shiftsOfDay(p, T, TUE);
+    const bounds = (list: ShiftsList) =>
+      list.map((x) => ({ startMin: x.startMin, endMin: x.endMin }));
+    expect(day.fromException).toBe(true);
+    expect(bounds(day.shifts)).toEqual([span('14:00-18:00')]);
+    (day.shifts as { startMin: number; endMin: number }[]).length = 0;
+    expect(shiftsOfDay(p, T, TUE).shifts).toHaveLength(1);
+    const monday = shiftsOfDay(p, T, MON);
+    expect(monday.fromException).toBe(false);
+    expect(bounds(monday.shifts)).toEqual([span('08:00-12:00'), span('13:00-20:00')]);
   });
 });

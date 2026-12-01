@@ -1,7 +1,14 @@
 // Availability of a barber on a day and the possible start marks of a service (FR-014, R1, RP-1;
 // plan "Tính khả dụng", option 3A). Pure functions: no database, no clock. T030 loads the data of
-// one location for a range of days in one read (loadScheduleData) and passes it here as is; the
-// caller names the day ("today" is never read here).
+// one location for a range of days in one read (loadScheduleData, schedule-data.ts), indexes it
+// once with prepareScheduleData and passes it here; the caller names the day ("today" is never
+// read here).
+//
+// Index (B-42, B-44; owner decision 2026-12-01): the lookups below go through a ScheduleIndex
+// (Maps by barber, by barber and weekday, by barber and date) instead of scanning every array on
+// each call. prepareScheduleData builds it once for a frozen copy of the data and keeps it in a
+// WeakMap; for data that was not prepared (unit tests, any plain object) the index is built on
+// the call, so both paths run the same code and give the same answer.
 //
 // Spec definitions (spec "Định nghĩa dùng trong đặc tả"):
 // - Shifts of barber T on day D: the shifts of T's exception for D if there is one (D21: an
@@ -77,6 +84,86 @@ function isCalendarDay(value: string): boolean {
 const covers = (range: DayRange, date: string): boolean =>
   range.first <= date && date <= range.last;
 
+type Shift = { startMin: number; endMin: number };
+
+/** Lookups of one ScheduleData; the arrays keep the order of the source rows. */
+type ScheduleIndex = {
+  /** barberId → active (first row wins, like Array.find). */
+  barbers: ReadonlyMap<string, boolean>;
+  /** weekday → opening hours (first row wins). */
+  hours: ReadonlyMap<number, { openMin: number; closeMin: number }>;
+  closures: readonly DayRange[];
+  /** barberId → time off ranges. */
+  timeOff: ReadonlyMap<string, readonly DayRange[]>;
+  /** barberId → weekday → template shifts. */
+  templates: ReadonlyMap<string, ReadonlyMap<number, readonly Shift[]>>;
+  /** barberId → date → exception shifts. */
+  exceptions: ReadonlyMap<string, ReadonlyMap<string, readonly Shift[]>>;
+};
+
+/** Appends `value` to the list of `outer` → `inner` (creating both levels on the way). */
+function push2<K1, K2, V>(map: Map<K1, Map<K2, V[]>>, outer: K1, inner: K2, value: V): void {
+  let byInner = map.get(outer);
+  if (byInner === undefined) {
+    byInner = new Map();
+    map.set(outer, byInner);
+  }
+  const list = byInner.get(inner);
+  if (list === undefined) byInner.set(inner, [value]);
+  else list.push(value);
+}
+
+function buildIndex(data: ScheduleData): ScheduleIndex {
+  const barbers = new Map<string, boolean>();
+  for (const b of data.barbers) if (!barbers.has(b.id)) barbers.set(b.id, b.active);
+  const hours = new Map<number, { openMin: number; closeMin: number }>();
+  for (const h of data.openingHours) if (!hours.has(h.weekday)) hours.set(h.weekday, h);
+  const timeOff = new Map<string, DayRange[]>();
+  for (const r of data.barberTimeOff) {
+    const list = timeOff.get(r.barberId);
+    if (list === undefined) timeOff.set(r.barberId, [r]);
+    else list.push(r);
+  }
+  const templates = new Map<string, Map<number, Shift[]>>();
+  for (const s of data.shiftTemplates) push2(templates, s.barberId, s.weekday, s);
+  const exceptions = new Map<string, Map<string, Shift[]>>();
+  for (const s of data.shiftExceptions) push2(exceptions, s.barberId, s.workDate, s);
+  return { barbers, hours, closures: data.locationClosures, timeOff, templates, exceptions };
+}
+
+/** Indexes of the data returned by prepareScheduleData (frozen, so an index never goes stale). */
+const prepared = new WeakMap<ScheduleData, ScheduleIndex>();
+
+const indexOf = (data: ScheduleData): ScheduleIndex => prepared.get(data) ?? buildIndex(data);
+
+/** Whether `data` was returned by prepareScheduleData (its index is built once and reused). */
+export function isPreparedScheduleData(data: ScheduleData): boolean {
+  return prepared.has(data);
+}
+
+/**
+ * B-44: a deep-frozen copy of `data` whose lookups are indexed once (by barber, by barber and
+ * weekday, by barber and date), so that computing a whole location over the loaded range does not
+ * rescan every array on each call. Results are the same as with `data` itself. loadScheduleData
+ * (T030) returns prepared data.
+ */
+export function prepareScheduleData(data: ScheduleData): ScheduleData {
+  const rows = <T extends object>(list: readonly T[]): readonly T[] =>
+    Object.freeze(list.map((row) => Object.freeze({ ...row })));
+  const copy: ScheduleData = Object.freeze({
+    first: data.first,
+    last: data.last,
+    openingHours: rows(data.openingHours),
+    locationClosures: rows(data.locationClosures),
+    barbers: rows(data.barbers),
+    shiftTemplates: rows(data.shiftTemplates),
+    shiftExceptions: rows(data.shiftExceptions),
+    barberTimeOff: rows(data.barberTimeOff),
+  });
+  prepared.set(copy, buildIndex(copy));
+  return copy;
+}
+
 /**
  * Sorts the intervals and joins the ones that overlap or touch (FR-014 (5): adjacent shifts are one
  * segment). Empty intervals are dropped. Returns new objects; the input is not changed.
@@ -112,15 +199,16 @@ export type ShiftsOfDay = {
  * 'YYYY-MM-DD' day (checked by the callers).
  */
 export function shiftsOfDay(data: ScheduleData, barberId: string, date: string): ShiftsOfDay {
-  const exception = data.shiftExceptions.filter(
-    (s) => s.barberId === barberId && s.workDate === date,
-  );
-  if (exception.length > 0) return { shifts: exception, fromException: true };
-  const weekday = isoWeekdayOf(date);
-  return {
-    shifts: data.shiftTemplates.filter((s) => s.barberId === barberId && s.weekday === weekday),
-    fromException: false,
-  };
+  return shiftsFromIndex(indexOf(data), barberId, date);
+}
+
+function shiftsFromIndex(index: ScheduleIndex, barberId: string, date: string): ShiftsOfDay {
+  const exception = index.exceptions.get(barberId)?.get(date);
+  if (exception !== undefined && exception.length > 0) {
+    return { shifts: [...exception], fromException: true };
+  }
+  const template = index.templates.get(barberId)?.get(isoWeekdayOf(date));
+  return { shifts: template === undefined ? [] : [...template], fromException: false };
 }
 
 /**
@@ -143,19 +231,18 @@ export function computeAvailability(
   if (date < data.first || date > data.last) {
     throw new RangeError('date is outside the loaded schedule range');
   }
-  const barber = data.barbers.find((b) => b.id === barberId);
-  if (barber === undefined || !barber.active) return [];
+  const index = indexOf(data);
+  if (index.barbers.get(barberId) !== true) return []; // unknown or inactive barber
   // FR-011 (1)(3), G-7, B-39: a closure or time off empties the day, whatever else is declared.
-  if (data.locationClosures.some((r) => covers(r, date))) return [];
-  if (data.barberTimeOff.some((r) => r.barberId === barberId && covers(r, date))) return [];
+  if (index.closures.some((r) => covers(r, date))) return [];
+  if (index.timeOff.get(barberId)?.some((r) => covers(r, date)) === true) return [];
 
-  const weekday = isoWeekdayOf(date);
-  const hours = data.openingHours.find((h) => h.weekday === weekday);
+  const hours = index.hours.get(isoWeekdayOf(date));
   if (hours === undefined) return []; // FR-008 (5): no row = closed
 
   // D21: the exception of the day replaces the whole template of that day.
   return joinIntervals(
-    shiftsOfDay(data, barberId, date).shifts.map((s) => ({
+    shiftsFromIndex(index, barberId, date).shifts.map((s) => ({
       start: Math.max(s.startMin, hours.openMin),
       end: Math.min(s.endMin, hours.closeMin),
     })),

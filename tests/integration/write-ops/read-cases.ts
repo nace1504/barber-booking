@@ -3,12 +3,16 @@
 // row; fr016-permissions and vc14-registry run for every row automatically.
 import type { Actor } from '../../../src/server/auth/actor';
 import {
+  computeAvailability,
+  eligibleBarbers,
   getBarber,
   getLocation,
   listBarbers,
   listLocations,
   listServiceAudit,
   listServices,
+  loadScheduleData,
+  possibleStarts,
 } from '../../../src/server/catalog/index';
 import type { DbClient } from '../../../src/server/db/client';
 import type { WriteContext } from '../../../src/server/db/tx';
@@ -29,13 +33,24 @@ import {
  * - `list`: lists what the actor may see (listLocations, listServices): a manager is given their
  *   own location as the target (authorize JSDoc, review G7), so the call succeeds for any manager
  *   unless the rule is owner-only.
+ * - `internal`: a server-internal function for F3/F4 (T029, T030; plan "Giao diện": no actor, no
+ *   permission). Not part of matrix D1: fr016-permissions only checks that the call succeeds
+ *   without an actor, and that the internal rows are exactly INTERNAL_READ_OPS.
  */
-export type ReadScope = 'target' | 'list';
+export type ReadScope = 'target' | 'list' | 'internal';
+
+/** The only reads without an actor (plan "Giao diện": "nội bộ (F3/F4)"). */
+export const INTERNAL_READ_OPS: readonly string[] = [
+  'loadScheduleData',
+  'eligibleBarbers',
+  'computeAvailability',
+  'possibleStarts',
+];
 
 export interface ReadCase<F = unknown, I = unknown> {
   /** Exported function name, listed in READ_OPS. */
   readonly name: string;
-  /** Permission action of matrix D1 (key of ACTION_RULES). */
+  /** Permission action of matrix D1 (key of ACTION_RULES); '-' for an `internal` row. */
   readonly action: string;
   readonly scope: ReadScope;
   /** Inserts the data the read needs (migrator client) and returns ids. */
@@ -55,9 +70,12 @@ export function readCase<F, I>(row: ReadCase<F, I>): ReadCase {
   return row as ReadCase;
 }
 
+/** Range of the internal rows: 31 days, the TM-17 maximum. */
+const RANGE = { from: '2026-12-01', to: '2026-12-31' } as const;
+
 /**
  * Rows of every read op in READ_OPS (T015: listLocations, getLocation; T017: listServices; T018:
- * listServiceAudit; T019: listBarbers, getBarber).
+ * listServiceAudit; T019: listBarbers, getBarber; T029, T030: the internal reads).
  */
 export const READ_CASES: readonly ReadCase[] = [
   readCase<LocationFixture, Record<string, never>>({
@@ -121,6 +139,47 @@ export const READ_CASES: readonly ReadCase[] = [
     call: (ctx, actor, input) => getBarber(actor, input, ctx),
     validInput: (f) => ({ barberId: f.barberId }),
     missingInput: () => ({ barberId: MISSING_ROW_ID }),
+    locationOf: (f) => f.locationId,
+  }),
+  readCase<BarberFixture, { locationId: string }>({
+    name: 'loadScheduleData',
+    action: '-',
+    scope: 'internal',
+    setup: (db) => insertBarberFixture(db),
+    call: (ctx, _actor, input) => loadScheduleData(input.locationId, RANGE.from, RANGE.to, ctx),
+    validInput: (f) => ({ locationId: f.locationId }),
+    locationOf: (f) => f.locationId,
+  }),
+  readCase<BarberFixture, { locationId: string; serviceId: string }>({
+    name: 'eligibleBarbers',
+    action: '-',
+    scope: 'internal',
+    setup: (db) => insertBarberFixture(db),
+    call: (ctx, _actor, input) => eligibleBarbers(input.locationId, input.serviceId, ctx),
+    validInput: (f) => ({ locationId: f.locationId, serviceId: MISSING_ROW_ID }),
+    locationOf: (f) => f.locationId,
+  }),
+  readCase<BarberFixture, BarberFixture>({
+    name: 'computeAvailability',
+    action: '-',
+    scope: 'internal',
+    setup: (db) => insertBarberFixture(db),
+    call: async (ctx, _actor, f) =>
+      computeAvailability(
+        await loadScheduleData(f.locationId, RANGE.from, RANGE.to, ctx),
+        f.barberId,
+        RANGE.from,
+      ),
+    validInput: (f) => f,
+    locationOf: (f) => f.locationId,
+  }),
+  readCase<BarberFixture, Record<string, never>>({
+    name: 'possibleStarts',
+    action: '-',
+    scope: 'internal',
+    setup: (db) => insertBarberFixture(db),
+    call: async () => possibleStarts([{ start: 480, end: 720 }], 60),
+    validInput: () => ({}),
     locationOf: (f) => f.locationId,
   }),
 ];

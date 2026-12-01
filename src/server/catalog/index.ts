@@ -5,6 +5,7 @@
 // CREATE_OPS lists and types (checked by tests/integration/write-ops/vc14-registry.test.ts).
 
 export { setBarberServices } from './assignments';
+export { computeAvailability, possibleStarts } from './availability';
 export {
   createBarber,
   deleteBarber,
@@ -21,6 +22,7 @@ export {
   updateBarberTimeOff,
   updateLocationClosure,
 } from './closures';
+export { eligibleBarbers } from './eligibility';
 export {
   createLocation,
   deleteLocation,
@@ -30,6 +32,7 @@ export {
   updateLocation,
 } from './locations';
 export { setOpeningHours } from './opening-hours';
+export { loadScheduleData } from './schedule-data';
 export {
   createService,
   deleteService,
@@ -39,6 +42,7 @@ export {
   updateService,
 } from './services';
 export { deleteException, saveException, saveTemplateDay } from './shifts';
+export type { DayRange, Interval, ScheduleData } from './availability';
 export type { BarberView } from './barbers';
 export type { LocationView } from './locations';
 export type { ServiceAuditEntryView, ServiceView } from './services';
@@ -81,7 +85,11 @@ export type {
   UpdateServiceInput,
 } from './schemas/service';
 
-/** Allowlist of exported read functions (no defineWriteOp). */
+/**
+ * Allowlist of exported read functions (no defineWriteOp). The last four (T029, T030) are internal
+ * to the server for F3/F4: no actor, no permission check (plan "Giao diện"); their rows in
+ * read-cases.ts have scope 'internal'.
+ */
 export const READ_OPS: readonly string[] = [
   'listLocations',
   'getLocation',
@@ -89,6 +97,10 @@ export const READ_OPS: readonly string[] = [
   'listServiceAudit',
   'listBarbers',
   'getBarber',
+  'loadScheduleData',
+  'eligibleBarbers',
+  'computeAvailability',
+  'possibleStarts',
 ];
 
 /** The only write ops without a version unit (QĐ-G2-1: creations). */

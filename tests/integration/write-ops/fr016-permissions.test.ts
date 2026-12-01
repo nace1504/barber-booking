@@ -24,7 +24,11 @@ import {
   OTHER_LOCATION_ID,
 } from './fake-ops';
 import { outcomeOf } from './helpers';
-import { READ_CASES, type ReadCase } from './read-cases';
+import { INTERNAL_READ_OPS, READ_CASES, type ReadCase } from './read-cases';
+
+/** Rows of matrix D1; the internal reads (no actor, F3/F4) are checked apart below. */
+const ADMIN_READ_CASES = READ_CASES.filter((row) => row.scope !== 'internal');
+const INTERNAL_READ_CASES = READ_CASES.filter((row) => row.scope === 'internal');
 
 /**
  * Matrix D1 (spec F1), written by hand from the spec, one line per action:
@@ -157,10 +161,12 @@ async function checkWriteRow(row: WriteCase): Promise<void> {
 }
 
 async function checkReadRow(row: ReadCase): Promise<void> {
+  if (row.scope === 'internal') throw new Error(`FR-016: ${row.name} is internal, not in D1`);
+  const scope = row.scope;
   for (const who of WHO) {
     const fixture = await row.setup(other);
     const actor = actorFor(who, row.locationOf(fixture));
-    const want = expected(row.action, who, row.scope);
+    const want = expected(row.action, who, scope);
     const got = await outcomeOf(row.call({ db: runtime }, actor, row.validInput(fixture)));
     if (got.code !== want) {
       throw new Error(
@@ -198,7 +204,7 @@ describe('FR-016 every write and read op follows matrix D1', () => {
   it('the hand-written D1 table names every action used by the tables', () => {
     const actions = [
       ...WRITE_CASES.map((row) => row.op.writeOp.action as string),
-      ...READ_CASES.map((row) => row.action),
+      ...ADMIN_READ_CASES.map((row) => row.action),
     ];
     expect(actions.filter((a) => !Object.hasOwn(D1, a))).toEqual([]);
   });
@@ -239,9 +245,30 @@ describe('FR-016 every write and read op follows matrix D1', () => {
       await checkWriteRow(row);
     });
   }
-  for (const row of READ_CASES) {
+  for (const row of ADMIN_READ_CASES) {
     it(`FR-016 read ${row.name} × {owner, manager own, manager other, null} and 404 before 403`, async () => {
       await checkReadRow(row);
+    });
+  }
+
+  // T030: the internal reads take no actor (plan "Giao diện"). Only an exact, hand-written list
+  // may skip matrix D1, so that an admin read cannot escape it by being marked internal.
+  it('internal reads (no actor) are exactly loadScheduleData, eligibleBarbers, computeAvailability, possibleStarts', () => {
+    expect(INTERNAL_READ_CASES.map((row) => row.name).sort()).toEqual(
+      [...INTERNAL_READ_OPS].sort(),
+    );
+    expect([...INTERNAL_READ_OPS].sort()).toEqual([
+      'computeAvailability',
+      'eligibleBarbers',
+      'loadScheduleData',
+      'possibleStarts',
+    ]);
+  });
+  for (const row of INTERNAL_READ_CASES) {
+    it(`internal read ${row.name} succeeds without an actor`, async () => {
+      const fixture = await row.setup(other);
+      const got = await outcomeOf(row.call({ db: runtime }, null, row.validInput(fixture)));
+      expect(got.code, row.name).toBe('ok');
     });
   }
 });
