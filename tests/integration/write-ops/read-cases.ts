@@ -3,17 +3,19 @@
 // row; fr016-permissions and vc14-registry run for every row automatically.
 import type { Actor } from '../../../src/server/auth/actor';
 import {
-  computeAvailability,
-  eligibleBarbers,
   getBarber,
   getLocation,
   listBarbers,
   listLocations,
   listServiceAudit,
   listServices,
+} from '../../../src/server/catalog/index';
+import {
+  computeAvailability,
+  eligibleBarbers,
   loadScheduleData,
   possibleStarts,
-} from '../../../src/server/catalog/index';
+} from '../../../src/server/catalog/internal';
 import type { DbClient } from '../../../src/server/db/client';
 import type { WriteContext } from '../../../src/server/db/tx';
 import {
@@ -34,18 +36,11 @@ import {
  *   own location as the target (authorize JSDoc, review G7), so the call succeeds for any manager
  *   unless the rule is owner-only.
  * - `internal`: a server-internal function for F3/F4 (T029, T030; plan "Giao diện": no actor, no
- *   permission). Not part of matrix D1: fr016-permissions only checks that the call succeeds
- *   without an actor, and that the internal rows are exactly INTERNAL_READ_OPS.
+ *   permission), exported by catalog/internal.ts. Not part of matrix D1: fr016-permissions checks
+ *   that the call succeeds without an actor and that the internal rows are exactly its
+ *   hand-written list; vc14-registry checks that internal.ts exports exactly these rows.
  */
 export type ReadScope = 'target' | 'list' | 'internal';
-
-/** The only reads without an actor (plan "Giao diện": "nội bộ (F3/F4)"). */
-export const INTERNAL_READ_OPS: readonly string[] = [
-  'loadScheduleData',
-  'eligibleBarbers',
-  'computeAvailability',
-  'possibleStarts',
-];
 
 export interface ReadCase<F = unknown, I = unknown> {
   /** Exported function name, listed in READ_OPS. */
@@ -173,13 +168,14 @@ export const READ_CASES: readonly ReadCase[] = [
     validInput: (f) => f,
     locationOf: (f) => f.locationId,
   }),
-  readCase<BarberFixture, Record<string, never>>({
+  // Pure function: no data to set up.
+  readCase<Record<string, never>, Record<string, never>>({
     name: 'possibleStarts',
     action: '-',
     scope: 'internal',
-    setup: (db) => insertBarberFixture(db),
+    setup: async () => ({}),
     call: async () => possibleStarts([{ start: 480, end: 720 }], 60),
     validInput: () => ({}),
-    locationOf: (f) => f.locationId,
+    locationOf: () => null,
   }),
 ];

@@ -24,7 +24,7 @@ import {
   OTHER_LOCATION_ID,
 } from './fake-ops';
 import { outcomeOf } from './helpers';
-import { INTERNAL_READ_OPS, READ_CASES, type ReadCase } from './read-cases';
+import { READ_CASES, type ReadCase } from './read-cases';
 
 /** Rows of matrix D1; the internal reads (no actor, F3/F4) are checked apart below. */
 const ADMIN_READ_CASES = READ_CASES.filter((row) => row.scope !== 'internal');
@@ -254,10 +254,7 @@ describe('FR-016 every write and read op follows matrix D1', () => {
   // T030: the internal reads take no actor (plan "Giao diện"). Only an exact, hand-written list
   // may skip matrix D1, so that an admin read cannot escape it by being marked internal.
   it('internal reads (no actor) are exactly loadScheduleData, eligibleBarbers, computeAvailability, possibleStarts', () => {
-    expect(INTERNAL_READ_CASES.map((row) => row.name).sort()).toEqual(
-      [...INTERNAL_READ_OPS].sort(),
-    );
-    expect([...INTERNAL_READ_OPS].sort()).toEqual([
+    expect(INTERNAL_READ_CASES.map((row) => row.name).sort()).toEqual([
       'computeAvailability',
       'eligibleBarbers',
       'loadScheduleData',

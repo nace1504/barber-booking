@@ -36,40 +36,45 @@ export const MARK_STEP_MIN = 30;
 export type Interval = { start: number; end: number };
 
 /** A range of whole days, first and last day included, both 'YYYY-MM-DD' (as in closures.ts). */
-export type DayRange = { first: string; last: string };
+export type DayRange = { readonly first: string; readonly last: string };
 
 /**
  * Schedule data of one location for the days `first`..`last` (included), as loadScheduleData (T030)
  * reads it: one array per table, field names of src/server/db/schema.ts, ranges of
- * `location_closure.days` / `barber_time_off.days` read as their first and last day.
+ * `location_closure.days` / `barber_time_off.days` read as their first and last day. Readonly
+ * all the way down: loadScheduleData returns it deep-frozen (prepareScheduleData).
  */
 export type ScheduleData = {
   /** First day of the loaded range, 'YYYY-MM-DD'. */
-  first: string;
+  readonly first: string;
   /** Last day of the loaded range (included), 'YYYY-MM-DD'. */
-  last: string;
+  readonly last: string;
   /** opening_hours rows; a weekday (1 = Monday .. 7 = Sunday) without a row is closed. */
-  openingHours: readonly { weekday: number; openMin: number; closeMin: number }[];
+  readonly openingHours: readonly {
+    readonly weekday: number;
+    readonly openMin: number;
+    readonly closeMin: number;
+  }[];
   /** location_closure rows overlapping the range. */
-  locationClosures: readonly DayRange[];
+  readonly locationClosures: readonly DayRange[];
   /** Barbers of the location (inactive ones included). */
-  barbers: readonly { id: string; active: boolean }[];
+  readonly barbers: readonly { readonly id: string; readonly active: boolean }[];
   /** shift_template rows of those barbers. */
-  shiftTemplates: readonly {
-    barberId: string;
-    weekday: number;
-    startMin: number;
-    endMin: number;
+  readonly shiftTemplates: readonly {
+    readonly barberId: string;
+    readonly weekday: number;
+    readonly startMin: number;
+    readonly endMin: number;
   }[];
   /** shift_exception rows of those barbers within the range. */
-  shiftExceptions: readonly {
-    barberId: string;
-    workDate: string;
-    startMin: number;
-    endMin: number;
+  readonly shiftExceptions: readonly {
+    readonly barberId: string;
+    readonly workDate: string;
+    readonly startMin: number;
+    readonly endMin: number;
   }[];
   /** barber_time_off rows of those barbers overlapping the range. */
-  barberTimeOff: readonly ({ barberId: string } & DayRange)[];
+  readonly barberTimeOff: readonly ({ readonly barberId: string } & DayRange)[];
 };
 
 const ISO_DATE = /^(\d{4})-(\d{2})-(\d{2})$/;
@@ -84,7 +89,7 @@ function isCalendarDay(value: string): boolean {
 const covers = (range: DayRange, date: string): boolean =>
   range.first <= date && date <= range.last;
 
-type Shift = { startMin: number; endMin: number };
+type Shift = { readonly startMin: number; readonly endMin: number };
 
 /** Lookups of one ScheduleData; the arrays keep the order of the source rows. */
 type ScheduleIndex = {
@@ -187,8 +192,8 @@ function joinIntervals(intervals: readonly Interval[]): Interval[] {
 
 /** Shifts of a barber on one day, with whether they come from an exception. */
 export type ShiftsOfDay = {
-  shifts: readonly { startMin: number; endMin: number }[];
-  fromException: boolean;
+  readonly shifts: readonly { readonly startMin: number; readonly endMin: number }[];
+  readonly fromException: boolean;
 };
 
 /**

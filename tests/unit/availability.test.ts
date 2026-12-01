@@ -625,6 +625,22 @@ function naiveMinutes(d: ScheduleData, barberId: string, date: string): boolean[
   return free;
 }
 
+/**
+ * Independent oracle of shiftsOfDay (D2, D21), written as plain filters over the source arrays:
+ * the exception rows of (barber, date) in source order if any, else the template rows of
+ * (barber, weekday of date) in source order. Weekday by getUTCDay, not isoWeekdayOf.
+ */
+function naiveShiftsOfDay(d: ScheduleData, barberId: string, date: string) {
+  const own = d.shiftExceptions.filter((s) => s.barberId === barberId && s.workDate === date);
+  if (own.length > 0) return { shifts: own, fromException: true };
+  const jsDay = new Date(`${date}T00:00:00Z`).getUTCDay();
+  const weekday = jsDay === 0 ? 7 : jsDay;
+  return {
+    shifts: d.shiftTemplates.filter((s) => s.barberId === barberId && s.weekday === weekday),
+    fromException: false,
+  };
+}
+
 /** Maximal runs of available minutes. */
 function naiveIntervals(free: readonly boolean[]): Interval[] {
   const out: Interval[] = [];
@@ -737,7 +753,7 @@ describe('T029 naive reference on seeded random data', () => {
     expect(parseSeed('20261201')).toBe(20261201);
   });
 
-  it(`R1 RP-1 computeAvailability and possibleStarts equal the minute-by-minute reference (${ROUNDS} seeds)`, () => {
+  it(`R1 RP-1 computeAvailability, possibleStarts and shiftsOfDay equal the naive reference (${ROUNDS} seeds)`, () => {
     const only = process.env.AVAILABILITY_SEED;
     const seeds =
       only !== undefined && only !== ''
@@ -746,6 +762,8 @@ describe('T029 naive reference on seeded random data', () => {
     let checkedDays = 0;
     let nonEmptyDays = 0;
     let checkedStarts = 0;
+    let exceptionDays = 0;
+    let multiShiftDays = 0;
     for (const seed of seeds) {
       const d = randomData(mulberry32(seed));
       // T030 (B-44): the indexed copy loadScheduleData returns must give the same answers.
@@ -757,9 +775,12 @@ describe('T029 naive reference on seeded random data', () => {
           const availability = computeAvailability(d, barberId, date);
           expect(availability, where).toEqual(naiveIntervals(free));
           expect(computeAvailability(p, barberId, date), `${where} prepared`).toEqual(availability);
-          expect(shiftsOfDay(p, barberId, date), `${where} prepared`).toEqual(
-            shiftsOfDay(d, barberId, date),
-          );
+          // shiftsOfDay against its own oracle (rows, their order, fromException), on both.
+          const oracle = naiveShiftsOfDay(d, barberId, date);
+          expect(shiftsOfDay(d, barberId, date), `${where} shiftsOfDay`).toEqual(oracle);
+          expect(shiftsOfDay(p, barberId, date), `${where} shiftsOfDay prepared`).toEqual(oracle);
+          if (oracle.fromException) exceptionDays += 1;
+          else if (oracle.shifts.length > 1) multiShiftDays += 1;
           checkedDays += 1;
           if (availability.length > 0) nonEmptyDays += 1;
           for (const duration of DURATIONS) {
@@ -774,6 +795,8 @@ describe('T029 naive reference on seeded random data', () => {
     if (seeds.length === ROUNDS) {
       expect(nonEmptyDays).toBeGreaterThan(checkedDays / 5);
       expect(checkedStarts).toBeGreaterThan(10_000);
+      expect(exceptionDays).toBeGreaterThan(500);
+      expect(multiShiftDays).toBeGreaterThan(1_000);
     }
   });
 });

@@ -29,7 +29,7 @@ Hệ thống là một app Next.js (TypeScript, Node runtime) kèm một Postgre
 | Trang khách | `src/app/(public)/` | Hiển thị danh sách dành cho khách, luồng đặt lịch | `server/catalog` (đọc công khai), `server/booking` | F1 (đọc), F3 |
 | Trang quản trị | `src/app/(admin)/admin/` | Màn hình nhân viên; Server Actions mỏng: parse input, gọi lớp dịch vụ | `server/auth`, `server/catalog`, `server/appointments` | F1, F2, F4 |
 | Xác thực, kiểm quyền | `src/server/auth/` | `getActor()` từ session (F2); `authorize(actor, action, locationId)` theo ma trận D1, mặc định từ chối (F1) | `server/db` | F1, F2 |
-| Danh mục và giờ làm | `src/server/catalog/` | Cơ sở, dịch vụ (+ nhật ký), thợ, gán dịch vụ, giờ mở cửa, ca, ngoại lệ, ngày nghỉ, lịch tuần; `availability.ts` (hàm thuần: thời gian khả dụng, mốc khả dĩ), `schedule-data.ts` (`loadScheduleData`: nạp dữ liệu lịch một câu lệnh), `eligibility.ts` (`eligibleBarbers`: thợ đủ điều kiện); `public-read.ts` (DTO công khai) | `server/auth`, `server/db`, `lib` | F1 |
+| Danh mục và giờ làm | `src/server/catalog/` | Cơ sở, dịch vụ (+ nhật ký), thợ, gán dịch vụ, giờ mở cửa, ca, ngoại lệ, ngày nghỉ, lịch tuần; `availability.ts` (hàm thuần: thời gian khả dụng, mốc khả dĩ), `schedule-data.ts` (`loadScheduleData`: nạp dữ liệu lịch một câu lệnh), `eligibility.ts` (`eligibleBarbers`: thợ đủ điều kiện); `index.ts` (barrel cho Server Action quản trị), `internal.ts` (entry riêng của bốn hàm nội bộ không actor cho F3/F4, Server Action không import); `public-read.ts` (DTO công khai) | `server/auth`, `server/db`, `lib` | F1 |
 | Đặt lịch | `src/server/booking/` | Khung giờ trống, tạo lịch hẹn, chống đặt ảo | `server/catalog` (availability), `server/db` | F3 |
 | Lịch cơ sở | `src/server/appointments/` | Xem, nhập, hủy, dời lịch hẹn | `server/auth`, `server/db` | F4 |
 | Móc test | `src/server/test-hooks/` | Móc chỉ chạy khi `NODE_ENV=test` và `TEST_HOOKS=1` (độ trễ, bỏ kiểm version, đếm lần thử lại); ngoài điều kiện đó là no-op | - | F1 |
@@ -55,7 +55,7 @@ Chi tiết ở `docs/features/6-catalog/plan.md`, mục "Mô hình dữ liệu".
    5. Kiểm quy tắc (ví dụ D19 liệt kê ca vướng), ghi (kèm `service_audit` nếu là dịch vụ), commit.
    6. Ràng buộc DB là tuyến chặn cuối (ADR-0002).
 2. **Đọc công khai (F1 → F3):** `publicCatalog()` trả cơ sở/dịch vụ/thợ đang hoạt động, chỉ các cột công khai.
-3. **Tính khả dụng (F1, F3 dùng; hàm nội bộ, không có actor):** `eligibleBarbers(locationId, serviceId)` lọc thợ đủ điều kiện (thợ, dịch vụ, cơ sở đang hoạt động, có gán dịch vụ; một câu lệnh); `loadScheduleData(locationId, from, to)` nạp dữ liệu lịch làm việc của cơ sở cho dải ≤ 31 ngày trong một câu lệnh và đánh chỉ mục sẵn; rồi hàm thuần `computeAvailability`/`possibleStarts`.
+3. **Tính khả dụng (F1, F3 dùng; hàm nội bộ, không có actor):** `eligibleBarbers(locationId, serviceId)` lọc thợ đủ điều kiện (thợ, dịch vụ, cơ sở đang hoạt động, có gán dịch vụ; một câu lệnh); `loadScheduleData(locationId, from, to)` nạp dữ liệu lịch làm việc của cơ sở cho dải ≤ 31 ngày trong một câu lệnh và đánh chỉ mục sẵn; rồi hàm thuần `computeAvailability`/`possibleStarts`. Cả bốn hàm lấy từ `src/server/catalog/internal.ts`, không từ `index.ts`.
 4. **Đặt lịch (F3, dự kiến):**
    1. Khách gửi form.
    2. Kiểm giới hạn chống đặt ảo.

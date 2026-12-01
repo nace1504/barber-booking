@@ -24,9 +24,7 @@ import {
   createService,
   deleteException,
   deleteLocationClosure,
-  eligibleBarbers,
   listServices,
-  loadScheduleData,
   saveException,
   saveTemplateDay,
   setBarberActive,
@@ -36,7 +34,11 @@ import {
   setServiceActive,
   updateService,
 } from '../../../src/server/catalog/index';
-import { MAX_SCHEDULE_RANGE_DAYS } from '../../../src/server/catalog/schedule-data';
+import {
+  eligibleBarbers,
+  loadScheduleData,
+  MAX_SCHEDULE_RANGE_DAYS,
+} from '../../../src/server/catalog/internal';
 import type { DbClient } from '../../../src/server/db/client';
 import { AppError } from '../../../src/server/errors';
 import { testHooks } from '../../../src/server/test-hooks';
@@ -613,6 +615,19 @@ describe('T030 loadScheduleData: range, ranges overlapping the edges, errors', (
     expect(() => computeAvailability(data, t, DEC(11))).toThrow(RangeError);
   });
 
+  it('B-42 ranges ending exactly on from - 1 are not loaded; a range starting on from is', async () => {
+    const b = await newLocation();
+    const t = await newBarber(b);
+    await closure(b, DEC(2), DEC(4)); // ends on from - 1 (from = 05/12)
+    await closure(b, DEC(5), DEC(5)); // starts on from
+    await timeOff(t, DEC(3), DEC(4)); // ends on from - 1
+    await exceptionOn(t, DEC(4), '09:00-10:00'); // from - 1
+    const data = await loadScheduleData(b, DEC(5), DEC(12), read());
+    expect(data.locationClosures).toEqual([{ first: DEC(5), last: DEC(5) }]);
+    expect(data.barberTimeOff).toEqual([]);
+    expect(data.shiftExceptions).toEqual([]);
+  });
+
   it('the data of an inactive location is still loaded (eligibleBarbers filters it)', async () => {
     const b = await newLocation();
     const t = await newBarber(b);
@@ -680,32 +695,35 @@ describe('T030 loadScheduleData: range, ranges overlapping the edges, errors', (
 });
 
 describe('T030 NFR-005 one read: statements sent per call (query spy)', () => {
-  it('loadScheduleData sends exactly one statement, no BEGIN, whatever the number of barbers', async () => {
-    const b = await newLocation();
-    const barbers = [await newBarber(b), await newBarber(b), await newBarber(b)];
-    for (const t of barbers) {
-      await template(t, MON, '08:00-12:00');
-      await exceptionOn(t, DEC(8), '09:00-10:00');
-      await timeOff(t, DEC(20), DEC(21));
-    }
-    await closure(b, DEC(15), DEC(15));
-    const spy = querySpy(db());
-    await spy.client.sql`SELECT 1`; // postgres.js may look up types on a new connection
-    spy.clear();
-    const data = await loadScheduleData(b, FIRST, LAST, { db: spy.client });
-    expect(spy.statements).toHaveLength(1);
-    expect(spy.begins()).toBe(0);
-    expect(spy.statements[0]).toMatch(/^SELECT json_build_object\(/);
-    expect(data.barbers).toHaveLength(3);
-    expect(data.shiftExceptions).toHaveLength(3);
-    expect(data.barberTimeOff).toHaveLength(3);
-    // Computing the whole location over the range sends nothing more.
-    spy.clear();
-    for (let day = 1; day <= 31; day += 1) {
-      for (const t of barbers) computeAvailability(data, t, DEC(day));
-    }
-    expect(spy.statements).toEqual([]);
-  });
+  for (const size of [1, 3]) {
+    it(`loadScheduleData sends exactly one statement, no BEGIN, with ${size} barber(s)`, async () => {
+      const b = await newLocation();
+      const barbers: string[] = [];
+      for (let i = 0; i < size; i += 1) barbers.push(await newBarber(b));
+      for (const t of barbers) {
+        await template(t, MON, '08:00-12:00');
+        await exceptionOn(t, DEC(8), '09:00-10:00');
+        await timeOff(t, DEC(20), DEC(21));
+      }
+      await closure(b, DEC(15), DEC(15));
+      const spy = querySpy(db());
+      await spy.client.sql`SELECT 1`; // postgres.js may look up types on a new connection
+      spy.clear();
+      const data = await loadScheduleData(b, FIRST, LAST, { db: spy.client });
+      expect(spy.statements).toHaveLength(1);
+      expect(spy.begins()).toBe(0);
+      expect(spy.statements[0]).toMatch(/^SELECT json_build_object\(/);
+      expect(data.barbers).toHaveLength(size);
+      expect(data.shiftExceptions).toHaveLength(size);
+      expect(data.barberTimeOff).toHaveLength(size);
+      // Computing the whole location over the range sends nothing more.
+      spy.clear();
+      for (let day = 1; day <= 31; day += 1) {
+        for (const t of barbers) computeAvailability(data, t, DEC(day));
+      }
+      expect(spy.statements).toEqual([]);
+    });
+  }
 
   it('eligibleBarbers sends exactly one statement, no BEGIN', async () => {
     const s = await newService();

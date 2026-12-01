@@ -12,6 +12,7 @@
 import { describe, expect, it } from 'vitest';
 import { listWriteOps, writeOpMeta, type WriteOpMeta } from '../../../src/server/catalog/define-op';
 import * as catalog from '../../../src/server/catalog/index';
+import * as internal from '../../../src/server/catalog/internal';
 import { LOCK_EXEMPT_OPS, WRITE_CASES } from './cases';
 import { READ_CASES } from './read-cases';
 
@@ -91,7 +92,8 @@ function registryProblems(input: RegistryInput): string[] {
 
 function realInput(): RegistryInput {
   return {
-    exports: catalog as unknown as Record<string, unknown>,
+    // T030: READ_OPS also names the internal reads, exported by internal.ts.
+    exports: { ...catalog, ...internal } as unknown as Record<string, unknown>,
     metaOf: writeOpMeta,
     registered: listWriteOps(),
     readOps: catalog.READ_OPS,
@@ -109,6 +111,20 @@ function realInput(): RegistryInput {
 describe('VC-14 registry, barrel and test tables agree', () => {
   it('VC-14 no problem in the real barrel, registry, cases.ts and read-cases.ts', () => {
     expect(registryProblems(realInput())).toEqual([]);
+  });
+
+  it('T030 internal reads: exported by internal.ts only, exactly the internal rows of read-cases.ts', () => {
+    const functionsOf = (module: object) =>
+      Object.entries(module)
+        .filter(([, value]) => typeof value === 'function')
+        .map(([name]) => name)
+        .sort();
+    const internalRows = READ_CASES.filter((row) => row.scope === 'internal')
+      .map((row) => row.name)
+      .sort();
+    expect(functionsOf(internal)).toEqual(internalRows);
+    const barrel = functionsOf(catalog);
+    expect(internalRows.filter((name) => barrel.includes(name))).toEqual([]);
   });
 
   it('RP-2 LOCK_EXEMPT_OPS is exactly createLocation and createService (createBarber must lock)', () => {
