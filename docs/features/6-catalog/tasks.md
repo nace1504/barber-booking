@@ -497,6 +497,7 @@ Mỗi task trong nhóm này: hàm ở `src/server/catalog/<area>.ts`, khai báo 
 - **Yêu cầu:** FR-011 (1)(2)(4) (phần dữ liệu; tác động lên khả dụng ở T030), D7, G-8, G-9, GA-6, GA-2 (lý do ≤ 200), NFR-003, FR-016 (1), FR-016 (5) (lý do lưu ở cột riêng, kiểm ở T031), VC-3, VC-4, VC-13 (b) (`updateLocationClosure` cùng khoảng và lý do → no-op), NFR-002.
 - **File chạm:** `src/server/catalog/closures.ts`, `src/server/catalog/index.ts`, `cases.ts`, `tests/integration/catalog/location-closures.test.ts`.
 - **Test cần viết (integration):** `FR-011 (1) closure 07/12/2026 stored for B only`; `FR-011 (2) delete future closure removes it`; `GA-6 overlapping closure rejected with message naming the existing range`; `GA-6 deleting an ongoing range keeps the past part, removes from today`; `GA-6 ended range cannot be deleted`; `GA-6 update = delete + add in one transaction (failure leaves original)`; `FR-011 (4) add/update/delete for a past date rejected`; biên `FR-011 (4) closure starting today accepted`; `NFR-003 (2) at 2026-12-09T23:30Z (ctx.now) adding a closure for 09/12 is rejected and for 10/12 accepted`; `from > to rejected`; `single-day range (from = to) accepted`; `G-8 long range (90 days) accepted`; `GA-2 reason 200 chars accepted, 201 rejected`; `G-9 reason optional, trimmed, empty → NULL`; `FR-016 (1) manager of B1 cannot add/update/delete closure of B2, B2 unchanged`.
+- **Cập nhật theo B-27 (quyết định chủ dự án 2026-12-01; spec "Thay đổi sau G1", plan TĐ-3, threat model TM-31):** thêm và sửa ngày nghỉ kiểm `start ≤ end` và `start ≥ hôm nay` trước, rồi ngày cuối khoảng ≤ hôm nay + 365 bằng đúng `MAX_DAYS_AHEAD`, `dateWindowVN`, `checkNotTooFar` (`src/server/db/today.ts`), câu `DATE_LIMIT_MESSAGES.tooFar`; kiểm sau ngày đã qua, trước "không đổi gì"; xóa không áp cận trên. Test thêm: biên `end = hôm nay + 365` nhận, `+ 366` từ chối đúng câu, cả lúc 23:30 UTC; `update` sang ngày quá xa từ chối, khoảng gốc giữ nguyên. Xem B-32 (`checkNotPastOn` / helper chung).
 - **Tiêu chí xong:** DoD-T; docs: không cần.
 - **Phụ thuộc:** T022 · **Độ lớn/rủi ro:** M / thấp.
 
@@ -505,6 +506,7 @@ Mỗi task trong nhóm này: hàm ở `src/server/catalog/<area>.ts`, khai báo 
 - **Yêu cầu:** FR-011 (3)(4) (phần dữ liệu), D7, G-8, G-9, GA-6, FR-016 (1), VC-3, VC-4, VC-13 (b), NFR-002.
 - **File chạm:** `src/server/catalog/closures.ts`, `src/server/catalog/index.ts`, `cases.ts`, `tests/integration/catalog/barber-time-off.test.ts`.
 - **Test cần viết (integration):** `FR-011 (3) time off 08/12-09/12/2026 stored for T only`; `GA-6 overlap rejected`; `FR-011 (4) add, update and delete for a past date rejected; starting today accepted`; `GA-6 deleting an ongoing range keeps the past part`; `update = delete + add in one transaction (failure leaves original)`; `G-9 input with reason rejected (strict schema)`; `FR-016 (1) manager of B1 cannot add time off for barber of B2`.
+- **Cập nhật theo B-27:** như T027 (cùng hằng, helper, câu, thứ tự; xóa không áp cận trên).
 - **Tiêu chí xong:** DoD-T; docs: không cần.
 - **Phụ thuộc:** T027, T020 · **Độ lớn/rủi ro:** S / thấp.
 
