@@ -181,6 +181,40 @@ describe('FR-011 (3) add and delete', () => {
     expect(await versionsOf(t.barberId)).toEqual([1, 1, 2]);
   });
 
+  it('a time off deleted after the lookup (another tab, hook afterResolveBeforeLock), then update or delete with the old version → 404 NOT_FOUND, not 409', async () => {
+    // The version row is the barber's, known only from the time off row, so the row is read
+    // under the location lock before step 6: once it is gone, even a stale version gets 404
+    // (a location closure in the same case gets 409: lockVersionRow comes first there).
+    const t = await newBarber();
+    const calls = [
+      (id: string, tag: string) =>
+        deleteBarberTimeOff(owner, deleteInput(id, 1), { ...ctx(), callTag: tag }),
+      (id: string, tag: string) =>
+        updateBarberTimeOff(owner, updateInput(id, '2026-12-07', '2026-12-10', 1), {
+          ...ctx(),
+          callTag: tag,
+        }),
+    ];
+    for (const [i, call] of calls.entries()) {
+      const id = await insertTimeOff(t.barberId, '2026-12-07', '2026-12-09');
+      await other.sql`UPDATE barber SET schedule_version = 1 WHERE id = ${t.barberId}`;
+      const tag = `deleted-midway-${i}`;
+      // What a committed deleteBarberTimeOff of another tab leaves: no row, version bumped.
+      testHooks.register(
+        'afterResolveBeforeLock',
+        async () => {
+          await other.sql`DELETE FROM barber_time_off WHERE id = ${id}`;
+          await other.sql`UPDATE barber SET schedule_version = 2 WHERE id = ${t.barberId}`;
+        },
+        { callTag: tag },
+      );
+      const error = await rejected(call(id, tag));
+      expect(triple(error)).toEqual(['NOT_FOUND', 404, NOT_FOUND_MESSAGE]);
+      expect(await timeOffOf(t.barberId)).toEqual([]);
+      expect(await versionsOf(t.barberId)).toEqual([1, 1, 2]);
+    }
+  });
+
   it('single-day range (from = to) accepted; from > to rejected (422), nothing written', async () => {
     const t = await newBarber();
     const id = await insertTimeOff(t.barberId, '2026-12-20', '2026-12-21');

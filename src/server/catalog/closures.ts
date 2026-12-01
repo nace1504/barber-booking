@@ -666,7 +666,7 @@ export const updateBarberTimeOff = defineWriteOp(
           stored.barberId,
           stored,
           { from: data.from, to: data.to, extra: null },
-          true,
+          true, // G-9: no reason, so step 7 (no-op) is the same range
         );
         if (id === null) return { ok: true as const, id: target.id, newVersion: current }; // 7
         const newVersion = await bumpVersion(
