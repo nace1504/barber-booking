@@ -5,11 +5,13 @@ import { randomUUID } from 'node:crypto';
 import type { Actor } from '../../../src/server/auth/actor';
 import type { WriteOp } from '../../../src/server/catalog/define-op';
 import {
+  addBarberTimeOff,
   addLocationClosure,
   createBarber,
   createLocation,
   createService,
   deleteBarber,
+  deleteBarberTimeOff,
   deleteException,
   deleteLocation,
   deleteLocationClosure,
@@ -22,14 +24,17 @@ import {
   setLocationActive,
   setOpeningHours,
   setServiceActive,
+  updateBarberTimeOff,
   updateLocation,
   updateLocationClosure,
   updateService,
+  type AddBarberTimeOffInput,
   type AddLocationClosureInput,
   type CreateBarberInput,
   type CreateLocationInput,
   type CreateServiceInput,
   type DeleteBarberInput,
+  type DeleteBarberTimeOffInput,
   type DeleteExceptionInput,
   type DeleteLocationClosureInput,
   type DeleteLocationInput,
@@ -42,6 +47,7 @@ import {
   type SetLocationActiveInput,
   type SetOpeningHoursInput,
   type SetServiceActiveInput,
+  type UpdateBarberTimeOffInput,
   type UpdateLocationClosureInput,
   type UpdateLocationInput,
   type UpdateServiceInput,
@@ -478,13 +484,16 @@ export async function barberChildrenOf(db: DbClient, barberId: string) {
   const exceptions = await db.sql<{ work_date: string; start_min: number; end_min: number }[]>`
     SELECT work_date::text AS work_date, start_min, end_min FROM shift_exception
     WHERE barber_id = ${barberId} ORDER BY work_date, start_min`;
-  const timeOff = await db.sql<{ days: string }[]>`
-    SELECT days::text AS days FROM barber_time_off WHERE barber_id = ${barberId} ORDER BY days`;
+  // id and updated_at too, so that rewriting a time off with the same range is seen (T028).
+  const timeOff = await db.sql<{ id: string; days: string; updated: string }[]>`
+    SELECT id, days::text AS days,
+           to_char(updated_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS updated
+    FROM barber_time_off WHERE barber_id = ${barberId} ORDER BY days`;
   return {
     assignments: assignments.map((r) => [r.service_id, r.created, r.updated]),
     template: template.map((r) => [r.weekday, r.start_min, r.end_min]),
     exceptions: exceptions.map((r) => [r.work_date, r.start_min, r.end_min]),
-    timeOff: timeOff.map((r) => r.days),
+    timeOff: timeOff.map((r) => [r.id, r.days, r.updated]),
   };
 }
 
@@ -945,12 +954,104 @@ const deleteLocationClosureRow = writeCase<LocationWithClosureFixture, DeleteLoc
   snapshot: (db, f) => locationSnapshot(db, f.locationId),
 });
 
+// --- Barber time off (T028). --------------------------------------------------------------------
+
+/**
+ * The barber fixture (versions 1, with its child rows of B-17, the 2099 time off included) with
+ * one more time off from today + 10 to today + 12, and a free range today + 20 .. today + 22 for
+ * the inputs that add or move a time off. Dates by the database clock, as for the closures.
+ */
+type BarberWithTimeOffFixture = BarberWithChildrenFixture & {
+  timeOffId: string;
+  first: string;
+  last: string;
+  freeFrom: string;
+  freeTo: string;
+};
+
+async function insertBarberWithTimeOffFixture(db: DbClient): Promise<BarberWithTimeOffFixture> {
+  const f = await insertBarberWithChildrenFixture(db);
+  const [first, last, freeFrom, freeTo] = [
+    await vnDayFromToday(db, 10),
+    await vnDayFromToday(db, 12),
+    await vnDayFromToday(db, 20),
+    await vnDayFromToday(db, 22),
+  ];
+  const [row] = await db.sql<{ id: string }[]>`
+    INSERT INTO barber_time_off (barber_id, days)
+    VALUES (${f.barberId}, daterange(${first}::date, ${last}::date, '[]'))
+    RETURNING id`;
+  return { ...f, timeOffId: row!.id, first, last, freeFrom, freeTo };
+}
+
+// Unit barber.schedule_version; barberSnapshot reads the time off rows (id, range, updated_at).
+// No reason key (G-9). An addition is always a change: no noOpInput.
+const addBarberTimeOffRow = writeCase<BarberWithTimeOffFixture, AddBarberTimeOffInput>({
+  op: addBarberTimeOff,
+  setup: (db) => insertBarberWithTimeOffFixture(db),
+  call: (ctx, actor, input) => addBarberTimeOff(actor, input, ctx),
+  validInput: (f) => ({
+    barberId: f.barberId,
+    from: f.freeFrom,
+    to: f.freeTo,
+    expectedVersion: 1,
+  }),
+  missingInput: (f) => ({
+    barberId: MISSING_ROW_ID,
+    from: f.freeFrom,
+    to: f.freeTo,
+    expectedVersion: 1,
+  }),
+  lockTarget: (f) => ({ table: 'location', id: f.locationId }),
+  unitId: (f) => f.barberId,
+  snapshot: (db, f) => barberSnapshot(db, f.barberId),
+});
+
+const updateBarberTimeOffRow = writeCase<BarberWithTimeOffFixture, UpdateBarberTimeOffInput>({
+  op: updateBarberTimeOff,
+  setup: (db) => insertBarberWithTimeOffFixture(db),
+  call: (ctx, actor, input) => updateBarberTimeOff(actor, input, ctx),
+  // Moves the time off to the free range (another start: delete + add).
+  validInput: (f) => ({
+    timeOffId: f.timeOffId,
+    from: f.freeFrom,
+    to: f.freeTo,
+    expectedVersion: 1,
+  }),
+  // VC-13 (b): the stored range (no reason to compare, G-9).
+  noOpInput: (f) => ({ timeOffId: f.timeOffId, from: f.first, to: f.last, expectedVersion: 1 }),
+  missingInput: (f) => ({
+    timeOffId: MISSING_ROW_ID,
+    from: f.freeFrom,
+    to: f.freeTo,
+    expectedVersion: 1,
+  }),
+  lockTarget: (f) => ({ table: 'location', id: f.locationId }),
+  unitId: (f) => f.barberId,
+  snapshot: (db, f) => barberSnapshot(db, f.barberId),
+});
+
+// The barber stays, so the result carries newVersion (B-29).
+const deleteBarberTimeOffRow = writeCase<BarberWithTimeOffFixture, DeleteBarberTimeOffInput>({
+  op: deleteBarberTimeOff,
+  setup: (db) => insertBarberWithTimeOffFixture(db),
+  call: (ctx, actor, input) => deleteBarberTimeOff(actor, input, ctx),
+  deletesUnit: false,
+  validInput: (f) => ({ timeOffId: f.timeOffId, expectedVersion: 1 }),
+  // No noOpInput: a deletion is always a change (plan "Định nghĩa không đổi gì").
+  missingInput: () => ({ timeOffId: MISSING_ROW_ID, expectedVersion: 1 }),
+  lockTarget: (f) => ({ table: 'location', id: f.locationId }),
+  unitId: (f) => f.barberId,
+  snapshot: (db, f) => barberSnapshot(db, f.barberId),
+});
+
 /**
  * Rows of every write op (T015, T016: the location ops; T017: createService, updateService;
  * T018: setServiceActive, deleteService; T019: createBarber, renameBarber; T020:
  * setBarberActive, deleteBarber; T021: setBarberServices; T022: setOpeningHours; T024:
  * saveTemplateDay; T026: saveException, deleteException; T027: addLocationClosure,
- * updateLocationClosure, deleteLocationClosure).
+ * updateLocationClosure, deleteLocationClosure; T028: addBarberTimeOff, updateBarberTimeOff,
+ * deleteBarberTimeOff).
  */
 export const WRITE_CASES: readonly WriteCase[] = [
   createLocationRow,
@@ -973,4 +1074,7 @@ export const WRITE_CASES: readonly WriteCase[] = [
   addLocationClosureRow,
   updateLocationClosureRow,
   deleteLocationClosureRow,
+  addBarberTimeOffRow,
+  updateBarberTimeOffRow,
+  deleteBarberTimeOffRow,
 ];

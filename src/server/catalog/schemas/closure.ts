@@ -1,9 +1,14 @@
-// Input schemas of the location closure functions (T027; FR-011, D7, G-8, G-9, GA-2, GA-6, GT-2).
-// Strict objects: an unknown key is rejected (NFR-002). A closure is a range of whole days given
-// by its first and last day, both "YYYY-MM-DD" calendar dates, `from` ≤ `to` (one day: from = to):
+// Input schemas of the location closure functions (T027; FR-011, D7, G-8, G-9, GA-2, GA-6, GT-2)
+// and of the barber time off functions (T028; FR-011 (3)). Strict objects: an unknown key is
+// rejected (NFR-002), so a time off input carrying a reason is refused (G-9: no reason for a
+// barber). A closure or a time off is a range of whole days given by its first and last day, both
+// "YYYY-MM-DD" calendar dates, `from` ≤ `to` (one day: from = to):
 //   addLocationClosure     { locationId, from, to, reason?, expectedVersion }
 //   updateLocationClosure  { closureId, from, to, reason, expectedVersion }
 //   deleteLocationClosure  { closureId, expectedVersion }
+//   addBarberTimeOff       { barberId, from, to, expectedVersion }
+//   updateBarberTimeOff    { timeOffId, from, to, expectedVersion }
+//   deleteBarberTimeOff    { timeOffId, expectedVersion }
 // The reason (G-9) is free text (normalizeFreeText, no line break): trimmed, empty → null, at
 // most 200 characters (GA-2). It is optional when adding; on update the key is required (R7-3 (a):
 // leaving it out would silently erase it), "" or null clears it. "From today on" (FR-011 (4)) and
@@ -16,6 +21,7 @@ import {
   RAW_MAX_LENGTH,
 } from '../../../lib/normalize';
 import { expectedVersionSchema } from '../version';
+import { barberIdSchema } from './barber';
 import { locationIdSchema } from './location';
 import { calendarDateSchema } from './schedule';
 
@@ -41,6 +47,7 @@ export const CLOSURE_INPUT_MESSAGES = {
   reasonInvalidCharacter: 'Lý do nghỉ chứa ký tự không hợp lệ (xuống dòng, tab hoặc ký tự ẩn)',
 } as const;
 
+/** Id of a closure or a time off: "Thiếu mã ngày nghỉ" / "Mã ngày nghỉ không hợp lệ" (both kinds). */
 const closureId = z
   .string({
     error: (issue) =>
@@ -128,3 +135,35 @@ export const deleteLocationClosureSchema = z.strictObject({
 });
 
 export type DeleteLocationClosureInput = z.input<typeof deleteLocationClosureSchema>;
+
+/** FR-011 (3), D7, G-8, G-9: a new time off of the barber (no reason); barber.schedule_version. */
+export const addBarberTimeOffSchema = z
+  .strictObject({
+    barberId: barberIdSchema,
+    from,
+    to,
+    expectedVersion: expectedVersionSchema,
+  })
+  .refine(fromNotAfterTo, rangeError);
+
+export type AddBarberTimeOffInput = z.input<typeof addBarberTimeOffSchema>;
+
+/** GA-6, GT-2: replaces a time off, as updateLocationClosure without reason; barber.schedule_version. */
+export const updateBarberTimeOffSchema = z
+  .strictObject({
+    timeOffId: closureId,
+    from,
+    to,
+    expectedVersion: expectedVersionSchema,
+  })
+  .refine(fromNotAfterTo, rangeError);
+
+export type UpdateBarberTimeOffInput = z.input<typeof updateBarberTimeOffSchema>;
+
+/** FR-011 (3), GA-6: removes a time off, or its part from today on; barber.schedule_version. */
+export const deleteBarberTimeOffSchema = z.strictObject({
+  timeOffId: closureId,
+  expectedVersion: expectedVersionSchema,
+});
+
+export type DeleteBarberTimeOffInput = z.input<typeof deleteBarberTimeOffSchema>;
