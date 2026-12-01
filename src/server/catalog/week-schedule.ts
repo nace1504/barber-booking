@@ -70,6 +70,13 @@ export type WeekBarberDay = {
   exception: boolean;
   /** The barber's time off covering the day (FR-011 (3)); else null. */
   timeOff: { first: string; last: string } | null;
+  /**
+   * Why the barber does not work that day, derived for the screens (FR-012 (1), FR-008 (1) "shows
+   * the closure instead"): 'closure' when the location is closed (wins, as in computeAvailability),
+   * else 'timeOff' when the barber is off, else null. The raw fields above are kept as they are,
+   * so an exception saved on such a day is still visible (G-7).
+   */
+  off: 'closure' | 'timeOff' | null;
 };
 
 export type WeekBarber = {
@@ -160,6 +167,7 @@ function toWeek(row: WeekRow, dates: readonly string[]): WeekSchedule {
           : { first: closure.first, last: closure.last, reason: closure.reason },
     };
   });
+  const closedDates = new Set(days.filter((d) => d.closure !== null).map((d) => d.date));
   const barbers = row.barbers
     .map((b): WeekBarber => {
       const timeOff = row.barberTimeOff.filter((r) => r.barberId === b.id);
@@ -170,12 +178,14 @@ function toWeek(row: WeekRow, dates: readonly string[]): WeekSchedule {
         scheduleVersion: b.scheduleVersion,
         days: dates.map((date): WeekBarberDay => {
           const { shifts, fromException } = shiftsOfDay(data, b.id, date);
-          const off = covering(timeOff, date);
+          const away = covering(timeOff, date);
+          const closed = closedDates.has(date);
           return {
             date,
             shifts: shifts.map(toShift),
             exception: fromException,
-            timeOff: off === undefined ? null : { first: off.first, last: off.last },
+            timeOff: away === undefined ? null : { first: away.first, last: away.last },
+            off: closed ? 'closure' : away !== undefined ? 'timeOff' : null,
           };
         }),
       };

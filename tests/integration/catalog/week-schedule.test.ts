@@ -144,11 +144,18 @@ const withoutDate = (day: WeekBarberDay) => ({
   shifts: day.shifts,
   exception: day.exception,
   timeOff: day.timeOff,
+  off: day.off,
 });
 const plain = (...shifts: { start: string; end: string }[]) => ({
   shifts,
   exception: false,
   timeOff: null,
+  off: null,
+});
+/** A day of the location closure (12/12 in the FR-012 (1) case): raw data kept, off = closure. */
+const closedDay = (...shifts: { start: string; end: string }[]) => ({
+  ...plain(...shifts),
+  off: 'closure',
 });
 
 /** Week of Monday 07/12/2026. */
@@ -202,21 +209,21 @@ describe('T032 getWeekSchedule content (FR-012, FR-009, FR-008, FR-011, D21, G-7
     const anTemplate = [shift('09:00', '12:00'), shift('13:00', '18:00')];
     expect(anWeek!.days.map(withoutDate)).toEqual([
       plain(...anTemplate),
-      { shifts: [shift('13:00', '18:00')], exception: true, timeOff: null },
+      { shifts: [shift('13:00', '18:00')], exception: true, timeOff: null, off: null },
       plain(...anTemplate),
       plain(...anTemplate),
       plain(...anTemplate),
-      plain(...anTemplate), // template kept on the closure day; the closure is on the day
+      closedDay(...anTemplate), // template kept on the closure day; off says closure
       plain(),
     ]);
     const off = { first: '2026-12-09', last: '2026-12-10' };
     expect(binhWeek!.days.map(withoutDate)).toEqual([
       plain(),
       plain(shift('08:00', '20:00')),
-      { shifts: [shift('10:00', '14:00')], exception: false, timeOff: off },
-      { shifts: [], exception: false, timeOff: off },
+      { shifts: [shift('10:00', '14:00')], exception: false, timeOff: off, off: 'timeOff' },
+      { shifts: [], exception: false, timeOff: off, off: 'timeOff' },
       plain(),
-      plain(),
+      closedDay(),
       plain(),
     ]);
     expect(chauWeek!.days.map(withoutDate)).toEqual([
@@ -228,8 +235,9 @@ describe('T032 getWeekSchedule content (FR-012, FR-009, FR-008, FR-011, D21, G-7
         shifts: [shift('09:00', '11:00'), shift('14:00', '16:00')],
         exception: true,
         timeOff: null,
+        off: null,
       },
-      plain(),
+      closedDay(),
       plain(),
     ]);
     for (const x of w.barbers) expect(x.days.map((d) => d.date)).toEqual(WEEK_07_12);
@@ -281,9 +289,20 @@ describe('T032 getWeekSchedule content (FR-012, FR-009, FR-008, FR-011, D21, G-7
 
   it('FR-008 (1) consecutive weeks show Monday 08:00-20:00 and Sunday closed; a Monday with a location closure shows the closure instead', async () => {
     const b = await openLocation();
+    const t = await barber(b, 'Minh');
+    await template(t, 1, '08:00', '20:00');
     await closure(b, '2026-12-14', '2026-12-14', null);
     for (const monday of ['2026-12-07', '2026-12-14', '2026-12-21']) {
       const w = await week(b, monday);
+      // The barber's Monday: the closure instead of the shifts (derived `off`); the template
+      // shifts stay in the raw data.
+      expect(dayOf(w, t, monday)).toEqual({
+        date: monday,
+        shifts: [shift('08:00', '20:00')],
+        exception: false,
+        timeOff: null,
+        off: monday === '2026-12-14' ? 'closure' : null,
+      });
       const [mon, sun] = [w.days[0]!, w.days[6]!];
       expect(mon.weekday).toBe(1);
       expect(mon.openingHours).toEqual({ open: '08:00', close: '20:00' });
@@ -367,6 +386,7 @@ describe('T032 getWeekSchedule content (FR-012, FR-009, FR-008, FR-011, D21, G-7
       shifts: [shift('09:00', '12:00')],
       exception: true,
       timeOff: { first: '2026-12-08', last: '2026-12-08' },
+      off: 'closure', // closure and time off on the same day: the closure wins
     });
     const longOff = { first: '2026-12-10', last: '2026-12-20' };
     expect(dayOf(w, t, '2026-12-10')).toEqual({
@@ -374,11 +394,14 @@ describe('T032 getWeekSchedule content (FR-012, FR-009, FR-008, FR-011, D21, G-7
       shifts: [shift('13:00', '15:00')],
       exception: true,
       timeOff: longOff,
+      off: 'timeOff',
     });
     for (const date of ['2026-12-11', '2026-12-12', '2026-12-13']) {
       expect(dayOf(w, t, date).timeOff).toEqual(longOff);
+      expect(dayOf(w, t, date).off).toBe('timeOff');
     }
-    expect(dayOf(w, t, '2026-12-09').timeOff).toBeNull();
+    expect(dayOf(w, t, '2026-12-07').off).toBe('closure');
+    expect(dayOf(w, t, '2026-12-09')).toMatchObject({ timeOff: null, off: null });
   });
 
   it('exceptions, closures and time off outside the week are not shown', async () => {
@@ -443,6 +466,14 @@ describe('T032 getWeekSchedule content (FR-012, FR-009, FR-008, FR-011, D21, G-7
     const t = await barber(b, 'Minh');
     await template(t, 5, '09:00', '12:00'); // Friday
     await exception(t, '2027-01-02', '10:00', '11:00');
+    // Upper edge of the week: rows on Sunday 03/01/2027 only are shown; rows on the next Monday
+    // 04/01 are not.
+    await exception(t, '2027-01-03', '14:00', '15:00');
+    await closure(b, '2027-01-03', '2027-01-03', 'Chủ Nhật');
+    await timeOff(t, '2027-01-03', '2027-01-03');
+    await exception(t, '2027-01-04', '16:00', '17:00');
+    await closure(b, '2027-01-04', '2027-01-04', 'Thứ Hai sau');
+    await timeOff(t, '2027-01-04', '2027-01-04');
     const w = await week(b, '2026-12-28');
     expect(w.weekEnd).toBe('2027-01-03');
     expect(w.days.map((d) => [d.date, d.weekday])).toEqual([
@@ -459,6 +490,21 @@ describe('T032 getWeekSchedule content (FR-012, FR-009, FR-008, FR-011, D21, G-7
       shifts: [shift('10:00', '11:00')],
       exception: true,
     });
+    expect(w.days[6]!.closure).toEqual({
+      first: '2027-01-03',
+      last: '2027-01-03',
+      reason: 'Chủ Nhật',
+    });
+    expect(dayOf(w, t, '2027-01-03')).toEqual({
+      date: '2027-01-03',
+      shifts: [shift('14:00', '15:00')],
+      exception: true,
+      timeOff: { first: '2027-01-03', last: '2027-01-03' },
+      off: 'closure',
+    });
+    expect(w.barbers[0]!.days.map((d) => d.date)).not.toContain('2027-01-04');
+    expect(JSON.stringify(w)).not.toContain('2027-01-04');
+    expect(JSON.stringify(w)).not.toContain('Thứ Hai sau');
     // Leap day: the week of 28/02/2028 holds 29/02.
     const leap = await week(b, '2028-02-28');
     expect(leap.days.map((d) => d.date)).toEqual([
@@ -658,7 +704,7 @@ describe('T032 input (VALIDATION_ERROR, no query)', () => {
     const b = await openLocation();
     spy.clear();
     const cases: [unknown, string][] = [
-      [undefined, WEEK_SCHEDULE_MESSAGES.weekStartRequired],
+      [undefined, 'Thiếu ngày đầu tuần, hãy chọn tuần trên lịch'],
       [null, WEEK_SCHEDULE_MESSAGES.weekStartInvalid],
       ['', WEEK_SCHEDULE_MESSAGES.weekStartInvalid],
       ['2026-02-30', WEEK_SCHEDULE_MESSAGES.weekStartInvalid],

@@ -249,7 +249,7 @@ export type DeleteExceptionInput = z.input<typeof deleteExceptionSchema>;
 
 /** Input messages of the week schedule (getWeekSchedule, T032). */
 export const WEEK_SCHEDULE_MESSAGES = {
-  weekStartRequired: 'Thiếu ngày đầu tuần',
+  weekStartRequired: 'Thiếu ngày đầu tuần, hãy chọn tuần trên lịch',
   weekStartInvalid: 'Ngày đầu tuần không hợp lệ, hãy chọn lại ngày trên lịch',
   // A week runs Monday to Sunday (ISO); the screens send the Monday of the week shown.
   weekStartNotMonday: 'Ngày đầu tuần phải là Thứ Hai',
