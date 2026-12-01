@@ -26,9 +26,15 @@ import {
 import { outcomeOf } from './helpers';
 import { READ_CASES, type ReadCase } from './read-cases';
 
-/** Rows of matrix D1; the internal reads (no actor, F3/F4) are checked apart below. */
-const ADMIN_READ_CASES = READ_CASES.filter((row) => row.scope !== 'internal');
+/**
+ * Rows of matrix D1; the internal reads (no actor, F3/F4) and the public read (no actor, customers,
+ * T031) are checked apart below.
+ */
+const ADMIN_READ_CASES = READ_CASES.filter(
+  (row) => row.scope !== 'internal' && row.scope !== 'public',
+);
 const INTERNAL_READ_CASES = READ_CASES.filter((row) => row.scope === 'internal');
+const PUBLIC_READ_CASES = READ_CASES.filter((row) => row.scope === 'public');
 
 /**
  * Matrix D1 (spec F1), written by hand from the spec, one line per action:
@@ -161,7 +167,9 @@ async function checkWriteRow(row: WriteCase): Promise<void> {
 }
 
 async function checkReadRow(row: ReadCase): Promise<void> {
-  if (row.scope === 'internal') throw new Error(`FR-016: ${row.name} is internal, not in D1`);
+  if (row.scope === 'internal' || row.scope === 'public') {
+    throw new Error(`FR-016: ${row.name} is ${row.scope}, not in D1`);
+  }
   const scope = row.scope;
   for (const who of WHO) {
     const fixture = await row.setup(other);
@@ -266,6 +274,25 @@ describe('FR-016 every write and read op follows matrix D1', () => {
       const fixture = await row.setup(other);
       const got = await outcomeOf(row.call({ db: runtime }, null, row.validInput(fixture)));
       expect(got.code, row.name).toBe('ok');
+    });
+  }
+
+  // T031: the customer read takes no actor (FR-016: "Khách ... chỉ đọc được danh sách dành cho
+  // khách"). Same rule as above: only an exact, hand-written list may skip matrix D1.
+  it('public reads (no actor, customers) are exactly publicCatalog', () => {
+    expect(PUBLIC_READ_CASES.map((row) => row.name).sort()).toEqual(['publicCatalog']);
+  });
+  for (const row of PUBLIC_READ_CASES) {
+    it(`public read ${row.name} succeeds for every actor, null included, with the same result`, async () => {
+      const fixture = await row.setup(other);
+      const results: unknown[] = [];
+      for (const who of WHO) {
+        const actor = actorFor(who, row.locationOf(fixture));
+        const got = await outcomeOf(row.call({ db: runtime }, actor, row.validInput(fixture)));
+        expect(got.code, `${row.name} as ${who}`).toBe('ok');
+        results.push(got.value);
+      }
+      for (const result of results) expect(result).toEqual(results[0]);
     });
   }
 });

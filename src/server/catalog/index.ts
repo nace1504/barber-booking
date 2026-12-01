@@ -30,6 +30,7 @@ export {
   updateLocation,
 } from './locations';
 export { setOpeningHours } from './opening-hours';
+export { publicCatalog } from './public-read';
 export {
   createService,
   deleteService,
@@ -41,6 +42,7 @@ export {
 export { deleteException, saveException, saveTemplateDay } from './shifts';
 export type { BarberView } from './barbers';
 export type { LocationView } from './locations';
+export type { PublicBarber, PublicLocation, PublicService } from './public-read';
 export type { ServiceAuditEntryView, ServiceView } from './services';
 export type { CreateResult, DeleteResult, ReadContext, WriteResult } from './types';
 export type { SetBarberServicesInput } from './schemas/assignment';
@@ -82,9 +84,11 @@ export type {
 } from './schemas/service';
 
 /**
- * Allowlist of exported read functions (no defineWriteOp). The last four (T029, T030) are internal
- * to the server for F3/F4: no actor, no permission check (plan "Giao diện"). They are exported by
- * internal.ts, not by this barrel; their rows in read-cases.ts have scope 'internal'.
+ * Allowlist of exported read functions (no defineWriteOp). publicCatalog (T031) is the customer
+ * read: no actor, allowlisted DTO (row scope 'public' in read-cases.ts). The last four (T029,
+ * T030) are internal to the server for F3/F4: no actor, no permission check (plan "Giao diện").
+ * They are exported by internal.ts, not by this barrel; their rows in read-cases.ts have scope
+ * 'internal'.
  */
 export const READ_OPS: readonly string[] = [
   'listLocations',
@@ -93,6 +97,7 @@ export const READ_OPS: readonly string[] = [
   'listServiceAudit',
   'listBarbers',
   'getBarber',
+  'publicCatalog',
   'loadScheduleData',
   'eligibleBarbers',
   'computeAvailability',

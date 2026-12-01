@@ -9,6 +9,7 @@ import {
   listLocations,
   listServiceAudit,
   listServices,
+  publicCatalog,
 } from '../../../src/server/catalog/index';
 import {
   computeAvailability,
@@ -39,13 +40,17 @@ import {
  *   permission), exported by catalog/internal.ts. Not part of matrix D1: fr016-permissions checks
  *   that the call succeeds without an actor and that the internal rows are exactly its
  *   hand-written list; vc14-registry checks that internal.ts exports exactly these rows.
+ * - `public`: the customer read (T031, publicCatalog; plan "Giao diện": "công khai"), exported by
+ *   the barrel index.ts. Takes no actor and returns only the allowlisted DTO (TM-11). Not part of
+ *   matrix D1 either: fr016-permissions checks that the public rows are exactly its hand-written
+ *   list and that each succeeds for every actor, null included.
  */
-export type ReadScope = 'target' | 'list' | 'internal';
+export type ReadScope = 'target' | 'list' | 'internal' | 'public';
 
 export interface ReadCase<F = unknown, I = unknown> {
   /** Exported function name, listed in READ_OPS. */
   readonly name: string;
-  /** Permission action of matrix D1 (key of ACTION_RULES); '-' for an `internal` row. */
+  /** Permission action of matrix D1 (key of ACTION_RULES); '-' for an `internal` or `public` row. */
   readonly action: string;
   readonly scope: ReadScope;
   /** Inserts the data the read needs (migrator client) and returns ids. */
@@ -70,7 +75,8 @@ const RANGE = { from: '2026-12-01', to: '2026-12-31' } as const;
 
 /**
  * Rows of every read op in READ_OPS (T015: listLocations, getLocation; T017: listServices; T018:
- * listServiceAudit; T019: listBarbers, getBarber; T029, T030: the internal reads).
+ * listServiceAudit; T019: listBarbers, getBarber; T029, T030: the internal reads; T031:
+ * publicCatalog).
  */
 export const READ_CASES: readonly ReadCase[] = [
   readCase<LocationFixture, Record<string, never>>({
@@ -134,6 +140,16 @@ export const READ_CASES: readonly ReadCase[] = [
     call: (ctx, actor, input) => getBarber(actor, input, ctx),
     validInput: (f) => ({ barberId: f.barberId }),
     missingInput: () => ({ barberId: MISSING_ROW_ID }),
+    locationOf: (f) => f.locationId,
+  }),
+  // T031: the customer read; the actor is not passed (there is none).
+  readCase<BarberFixture, { locationId: string }>({
+    name: 'publicCatalog',
+    action: '-',
+    scope: 'public',
+    setup: (db) => insertBarberFixture(db),
+    call: (ctx, _actor, input) => publicCatalog(input.locationId, ctx),
+    validInput: (f) => ({ locationId: f.locationId }),
     locationOf: (f) => f.locationId,
   }),
   readCase<BarberFixture, { locationId: string }>({
