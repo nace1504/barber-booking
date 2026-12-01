@@ -526,6 +526,14 @@ describe('GA-6 overlap, ongoing and ended ranges, update (in place when the star
       const writes = spy.statements.filter((q) => /^\s*UPDATE\b/i.test(q));
       expect(writes[0]).toMatch(/^\s*UPDATE location_closure\b/);
       expect(writes[1]).toMatch(/^\s*UPDATE "location" SET "schedule_version"/);
+      // On the one connection of the spy (max 1), that UPDATE ran inside the write transaction:
+      // after its BEGIN and before the ROLLBACK that undid it.
+      const at = (re: RegExp) => spy.statements.findIndex((q) => re.test(q));
+      const closureUpdate = at(/^\s*UPDATE location_closure\b/);
+      expect(at(/^begin\b/i)).toBeGreaterThanOrEqual(0);
+      expect(at(/^begin\b/i)).toBeLessThan(closureUpdate);
+      expect(spy.statements.slice(closureUpdate)).toContain('rollback');
+      expect(spy.statements.slice(closureUpdate).some((q) => /^commit\b/i.test(q))).toBe(false);
       expect(await locationSnapshot(other, b.locationId)).toEqual(before);
     } finally {
       await other.sql`DROP TRIGGER test_fail_t027 ON location`;
