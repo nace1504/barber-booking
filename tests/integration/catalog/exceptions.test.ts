@@ -3,7 +3,8 @@
 // GA-7, NFR-003 (2), VC-10, VC-13 (b), FR-016 (1), NFR-002, R7-3, C2, C3, C4). VC-3 / VC-4 /
 // VC-13 / FR-016 / RP-2 / VC-14 also run on their rows of cases.ts; the concurrency case
 // (NFR-007, two saveException on the same date) is in concurrency/exceptions.test.ts.
-// "Today" comes from ctx.now (NFR-003): the default puts today on 01/12/2026 in Vietnam.
+// "Today" comes from ctx.now (NFR-003): the default puts today on 01/12/2026 in Vietnam, so the
+// last date saveException accepts is 01/12/2027 (today + 365 days, B-27).
 //
 // C4, the two 23503 branches of deleteException (runWriteTx(..., { operation: 'delete' })): no
 // table of F1 references shift_exception, so a test-only table referencing one exception shift
@@ -21,6 +22,7 @@ import {
 import { EXCEPTION_MESSAGES, SHIFT_MESSAGES } from '../../../src/server/catalog/shifts';
 import type { DbClient } from '../../../src/server/db/client';
 import { DB_MESSAGES } from '../../../src/server/db/errors';
+import { DATE_LIMIT_MESSAGES } from '../../../src/server/db/today';
 import { runWriteTx } from '../../../src/server/db/tx';
 import { AppError } from '../../../src/server/errors';
 import { testHooks } from '../../../src/server/test-hooks';
@@ -146,6 +148,9 @@ describe('T026 messages', () => {
     expect(EXCEPTION_MESSAGES.pastDate('2026-12-09', '2026-12-10')).toBe(
       'Không thể thay đổi ngoại lệ của ngày đã qua (09/12/2026). ' +
         'Hãy chọn ngày từ hôm nay (10/12/2026) trở đi',
+    );
+    expect(DATE_LIMIT_MESSAGES.tooFar('2027-12-01')).toBe(
+      'Chỉ được chọn ngày trong vòng 365 ngày tới (đến 01/12/2027). Hãy chọn lại ngày',
     );
     expect(EXCEPTION_MESSAGES.closedDay('2026-12-13', 7)).toBe(
       'Cơ sở đóng cửa Chủ Nhật nên không khai báo được ca ngoại lệ ngày 13/12/2026. ' +
@@ -703,25 +708,106 @@ describe('NFR-002 / R7-3 malformed input → 422, nothing written', () => {
     expect(await barberSnapshot(other, f.barberId)).toEqual(before);
   });
 
-  it('boundary: 31/12/9999 (last day of the date type) is accepted, no raw database error (no upper bound yet, B-27)', async () => {
+  it('boundary: 31/12/9999 (last day of the date type) → refused by the upper bound (B-27), nothing written; deleteException has no upper bound', async () => {
     const f = await barberOfOpenLocation();
-    // A Friday (open 08:00-20:00).
+    // A Friday (open 08:00-20:00): only the upper bound can refuse it.
     expect(isoWeekdayOf('9999-12-31')).toBe(5);
-    expect(
-      await saveException(owner, saveInput(f.barberId, '9999-12-31', [s('09:00', '12:00')]), ctx()),
-    ).toEqual({ ok: true, newVersion: 2 });
-    expect(await exceptionsOf(f.barberId)).toEqual([['9999-12-31', 540, 720]]);
-    expect(
-      await deleteException(owner, deleteInput(f.barberId, '9999-12-31', 2), ctx()),
-    ).toEqual({ ok: true, newVersion: 3 });
+    const before = await barberSnapshot(other, f.barberId);
+    const error = await rejected(
+      saveException(owner, saveInput(f.barberId, '9999-12-31', [s('09:00', '12:00')]), ctx()),
+    );
+    expect([error.code, error.status, error.message]).toEqual([
+      'RULE_VIOLATION',
+      409,
+      'Chỉ được chọn ngày trong vòng 365 ngày tới (đến 01/12/2027). Hãy chọn lại ngày',
+    ]);
+    expect(await barberSnapshot(other, f.barberId)).toEqual(before);
+    // A deletion creates no row (B-27): a far exception (inserted by SQL) can still be deleted.
+    await insertException(f.barberId, '9999-12-31', 540, 720);
+    expect(await deleteException(owner, deleteInput(f.barberId, '9999-12-31', 1), ctx())).toEqual({
+      ok: true,
+      newVersion: 2,
+    });
     expect(await exceptionsOf(f.barberId)).toEqual([]);
   });
+});
 
-  it('boundary: 29/02/2028 (leap year) is a valid date', async () => {
+describe('B-27 upper bound: today + 365 days', () => {
+  /** The message for today = 01/12/2026 (ctx()), word for word. */
+  const TOO_FAR = 'Chỉ được chọn ngày trong vòng 365 ngày tới (đến 01/12/2027). Hãy chọn lại ngày';
+
+  it('today=01/12/2026: 01/12/2027 (day 365) accepted; 02/12/2027 (day 366) refused naming 01/12/2027, nothing written', async () => {
     const f = await barberOfOpenLocation();
+    // Wednesday and Thursday (open 08:00-20:00).
+    expect([isoWeekdayOf('2027-12-01'), isoWeekdayOf('2027-12-02')]).toEqual([3, 4]);
+    const before = await barberSnapshot(other, f.barberId);
+    const error = await rejected(
+      saveException(owner, saveInput(f.barberId, '2027-12-02', [s('09:00', '12:00')]), ctx()),
+    );
+    expect([error.code, error.status, error.message]).toEqual(['RULE_VIOLATION', 409, TOO_FAR]);
+    expect(await barberSnapshot(other, f.barberId)).toEqual(before);
     expect(
-      await saveException(owner, saveInput(f.barberId, '2028-02-29', [s('09:00', '12:00')]), ctx()),
+      await saveException(owner, saveInput(f.barberId, '2027-12-01', [s('09:00', '12:00')]), ctx()),
     ).toEqual({ ok: true, newVersion: 2 });
+    expect(await exceptionsOf(f.barberId)).toEqual([['2027-12-01', 540, 720]]);
+  });
+
+  it('leap year: today=01/03/2027, 29/02/2028 (day 365) accepted; 01/03/2028 refused naming 29/02/2028', async () => {
+    const f = await barberOfOpenLocation();
+    /** 10:00 on 01/03/2027 in Vietnam; 2028 is a leap year, so day 365 is 29/02/2028. */
+    const now = new Date('2027-03-01T03:00:00Z');
+    expect([isoWeekdayOf('2028-02-29'), isoWeekdayOf('2028-03-01')]).toEqual([2, 3]);
+    const error = await rejected(
+      saveException(owner, saveInput(f.barberId, '2028-03-01', [s('09:00', '12:00')]), ctx(now)),
+    );
+    expect([error.code, error.message]).toEqual([
+      'RULE_VIOLATION',
+      'Chỉ được chọn ngày trong vòng 365 ngày tới (đến 29/02/2028). Hãy chọn lại ngày',
+    ]);
+    expect(
+      await saveException(
+        owner,
+        saveInput(f.barberId, '2028-02-29', [s('09:00', '12:00')]),
+        ctx(now),
+      ),
+    ).toEqual({ ok: true, newVersion: 2 });
+    expect(await exceptionsOf(f.barberId)).toEqual([['2028-02-29', 540, 720]]);
+  });
+
+  it('order: a past date still gets the past-date message', async () => {
+    const f = await barberOfOpenLocation();
+    const error = await rejected(
+      saveException(owner, saveInput(f.barberId, '2026-11-30', [s('09:00', '12:00')]), ctx()),
+    );
+    expect([error.code, error.message]).toEqual([
+      'RULE_VIOLATION',
+      EXCEPTION_MESSAGES.pastDate('2026-11-30', '2026-12-01'),
+    ]);
+  });
+
+  it('order: a wrong expectedVersion on a date too far → VERSION_CONFLICT (version checked first)', async () => {
+    const f = await barberOfOpenLocation();
+    const before = await barberSnapshot(other, f.barberId);
+    const error = await rejected(
+      saveException(owner, saveInput(f.barberId, '2027-12-02', [s('09:00', '12:00')], 7), ctx()),
+    );
+    expect([error.code, error.status, error.message]).toEqual([
+      'VERSION_CONFLICT',
+      409,
+      VERSION_CONFLICT_MESSAGE,
+    ]);
+    expect(await barberSnapshot(other, f.barberId)).toEqual(before);
+  });
+
+  it('order: saving the stored list again on a date too far is refused, not a no-op (checked before step 7)', async () => {
+    const f = await barberOfOpenLocation();
+    await insertException(f.barberId, '2027-12-02', 540, 720);
+    const before = await barberSnapshot(other, f.barberId);
+    const error = await rejected(
+      saveException(owner, saveInput(f.barberId, '2027-12-02', [s('09:00', '12:00')]), ctx()),
+    );
+    expect([error.code, error.status, error.message]).toEqual(['RULE_VIOLATION', 409, TOO_FAR]);
+    expect(await barberSnapshot(other, f.barberId)).toEqual(before);
   });
 });
 

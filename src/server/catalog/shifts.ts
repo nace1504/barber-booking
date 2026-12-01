@@ -8,7 +8,7 @@ import type { Actor } from '../auth/actor';
 import { requireActor } from '../auth/authorize';
 import { resolveAndAuthorize } from '../auth/resolve';
 import { DB_MESSAGES } from '../db/errors';
-import { todayVN } from '../db/today';
+import { checkNotTooFar, dateWindowVN, todayVN } from '../db/today';
 import { runWriteTx, withLocationLock, type Tx, type WriteContext } from '../db/tx';
 import { bumpVersion, lockVersionRow } from '../db/version';
 import { AppError } from '../errors';
@@ -107,11 +107,15 @@ async function checkOpeningHours(
   }
 }
 
-/** FR-011 (4), NFR-003 (2): `date` must be today or later; "today" comes from the database. */
-async function checkNotPast(tx: Tx, date: string): Promise<void> {
-  const today = await todayVN(tx);
+/** FR-011 (4), NFR-003 (2): `date` must be today or later; `today` comes from the database. */
+function checkNotPastOn(date: string, today: string): void {
   // Both are "YYYY-MM-DD" with a 4-digit year, so the text order is the date order.
   if (date < today) throw new AppError('RULE_VIOLATION', EXCEPTION_MESSAGES.pastDate(date, today));
+}
+
+/** checkNotPastOn with today read from the database (todayVN). */
+async function checkNotPast(tx: Tx, date: string): Promise<void> {
+  checkNotPastOn(date, await todayVN(tx));
 }
 
 /**
@@ -207,12 +211,15 @@ export const saveTemplateDay = defineWriteOp(
  * FR-009 (2), D21, GA-7, plan flow 2: replaces every shift of the exception of (barber, date)
  * with the given list, which is never empty (FR-009 (4): a day off is a time off, FR-011). Same
  * permissions as saveTemplateDay (owner; a manager on the barber's location; G-10). Any date from
- * today on, without an upper bound (G-8); a closure day of the location or of the barber is
- * accepted (G-7: the closure wins when availability is computed). barber.schedule_version.
+ * today to today + MAX_DAYS_AHEAD (365, B-27; no 30-day limit, G-8); a closure day of the location
+ * or of the barber is accepted (G-7: the closure wins when availability is computed).
+ * barber.schedule_version.
  * - 2: date "YYYY-MM-DD" that exists, a non-empty list, each shift as in saveTemplateDay;
  * - 3, 4, 5, 6: as saveTemplateDay;
  * - then, before step 7: `date` before today (Vietnam time, from the database) → RULE_VIOLATION
- *   (FR-011 (4)), so that even an unchanged past exception is refused;
+ *   (FR-011 (4)), so that even an unchanged past exception is refused; then `date` after today +
+ *   MAX_DAYS_AHEAD → RULE_VIOLATION DATE_LIMIT_MESSAGES.tooFar (B-27), so that an unchanged
+ *   exception that far is refused too. One round trip reads both bounds (dateWindowVN);
  * - 7: the same list as stored → no-op (VC-13); a date without an exception is always a change
  *   (the list is never empty);
  * - 8: "trùng ca" (FR-010 (2)), then D5 against the opening hours of the weekday of `date`
@@ -242,7 +249,9 @@ export const saveException = defineWriteOp(
       return withLocationLock(tx, target.locationId!, async () => {
         // 5
         const current = await lockVersionRow(tx, 'barber', target.id, 'schedule_version', expected); // 6
-        await checkNotPast(tx, data.date); // FR-011 (4)
+        const window = await dateWindowVN(tx);
+        checkNotPastOn(data.date, window.today); // FR-011 (4)
+        checkNotTooFar(data.date, window); // B-27, before the no-op (step 7)
         // A plain read, as in saveTemplateDay: the location lock covers these rows, and a row
         // lock here would hide a missing location lock from the concurrency test.
         const stored = await tx.sql<{ start_min: number; end_min: number }[]>`
@@ -290,7 +299,8 @@ export const saveException = defineWriteOp(
  * FR-009 (3), plan flow 2: deletes the exception of (barber, date); the day goes back to the
  * weekly template. Always a change (plan "Định nghĩa không đổi gì"); the barber stays, so the
  * result carries the new schedule_version. Same permissions as saveException.
- * - 6, then `date` before today → RULE_VIOLATION (FR-011 (4));
+ * - 6, then `date` before today → RULE_VIOLATION (FR-011 (4)). No upper bound (B-27): a deletion
+ *   creates no row;
  * - 9: DELETE the shifts of (barber, date); none → NOT_FOUND (C2; plan: the object to delete is
  *   gone), nothing written; else bump schedule_version.
  * runWriteTx gets `operation: 'delete'` (C4): a 23503 can only come from that DELETE (a row

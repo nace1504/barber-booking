@@ -445,7 +445,9 @@ const FIXTURE_WEEKDAY = 1;
  * Date of the exception of insertBarberWithChildrenFixture: a Monday (FIXTURE_WEEKDAY) far in the
  * future. The shared tests (VC-3, VC-4, VC-13, FR-016, RP-2) build their own ctx without `now`,
  * and setOpeningHours (D19) reads this row against the database clock, so a fixed ctx.now in the
- * exception rows alone would not keep it "from today on"; a date in 2099 does (review T026).
+ * exception rows alone would not keep it "from today on"; a date in 2099 does (review T026). Only
+ * written by SQL: the rows of saveException / deleteException use a date within 365 days (B-27,
+ * insertBarberWithExceptionFixture), except their missingInput (404 comes before the date).
  */
 const FIXTURE_EXCEPTION_DATE = '2099-01-05';
 
@@ -726,38 +728,61 @@ const saveTemplateDayRow = writeCase<BarberWithChildrenFixture, SaveTemplateDayI
 
 // --- Exceptions (T026). -------------------------------------------------------------------------
 
+/** The barber fixture plus the date its exception rows of T026 are on. */
+type BarberWithExceptionFixture = BarberWithChildrenFixture & { exceptionDate: string };
+
 /**
- * The barber fixture with a second shift, 13:00-15:00, on its exception day (it already has
- * 10:00-11:00, inside Monday 08:00-21:00), so that the no-op input can list the same set in
- * another order (VC-13).
+ * B-27: saveException refuses a date after today + 365 days, so FIXTURE_EXCEPTION_DATE (2099)
+ * cannot be the date of these rows. The shared tests build their ctx without `now`, so the date
+ * comes from the database clock: the Monday (FIXTURE_WEEKDAY) 7 to 13 days after today in Vietnam
+ * time, far from both bounds, and still from today on when setOpeningHours (D19) reads it.
  */
-async function insertBarberWithTwoExceptionShiftsFixture(
+async function nextFixtureMonday(db: DbClient): Promise<string> {
+  const [row] = await db.sql<{ day: string }[]>`
+    SELECT to_char(d + (7 + (8 - extract(isodow FROM d)::int) % 7), 'YYYY-MM-DD') AS day
+    FROM (SELECT (now() AT TIME ZONE 'Asia/Ho_Chi_Minh')::date AS d) AS t`;
+  return row!.day;
+}
+
+/**
+ * The barber fixture with an exception on `exceptionDate`: 10:00-11:00 and, when `twoShifts`,
+ * 13:00-15:00 (inside Monday 08:00-21:00), so that the no-op input can list the same set in
+ * another order (VC-13). The 2099 exception of the base fixture stays.
+ */
+async function insertBarberWithExceptionFixture(
   db: DbClient,
-): Promise<BarberWithChildrenFixture> {
+  twoShifts: boolean,
+): Promise<BarberWithExceptionFixture> {
   const f = await insertBarberWithChildrenFixture(db);
+  const exceptionDate = await nextFixtureMonday(db);
   await db.sql`
     INSERT INTO shift_exception (barber_id, work_date, start_min, end_min)
-    VALUES (${f.barberId}, ${FIXTURE_EXCEPTION_DATE}, 780, 900)`;
-  return f;
+    VALUES (${f.barberId}, ${exceptionDate}, 600, 660)`;
+  if (twoShifts) {
+    await db.sql`
+      INSERT INTO shift_exception (barber_id, work_date, start_min, end_min)
+      VALUES (${f.barberId}, ${exceptionDate}, 780, 900)`;
+  }
+  return { ...f, exceptionDate };
 }
 
 // Unit barber.schedule_version; barberSnapshot reads the exception rows (B-17). `shifts` always
 // has its key (R7-3) and is never empty (D21).
-const saveExceptionRow = writeCase<BarberWithChildrenFixture, SaveExceptionInput>({
+const saveExceptionRow = writeCase<BarberWithExceptionFixture, SaveExceptionInput>({
   op: saveException,
-  setup: (db) => insertBarberWithTwoExceptionShiftsFixture(db),
+  setup: (db) => insertBarberWithExceptionFixture(db, true),
   call: (ctx, actor, input) => saveException(actor, input, ctx),
   // Replaces both shifts of the exception day with one, inside the Monday hours.
   validInput: (f) => ({
     barberId: f.barberId,
-    date: FIXTURE_EXCEPTION_DATE,
+    date: f.exceptionDate,
     shifts: [{ start: '08:00', end: '12:00' }],
     expectedVersion: 1,
   }),
   // VC-13 (b): the stored set in another order.
   noOpInput: (f) => ({
     barberId: f.barberId,
-    date: FIXTURE_EXCEPTION_DATE,
+    date: f.exceptionDate,
     shifts: [
       { start: '13:00', end: '15:00' },
       { start: '10:00', end: '11:00' },
@@ -776,12 +801,12 @@ const saveExceptionRow = writeCase<BarberWithChildrenFixture, SaveExceptionInput
 });
 
 // The barber stays, so the result carries newVersion (not { ok: true } as for an entity).
-const deleteExceptionRow = writeCase<BarberWithChildrenFixture, DeleteExceptionInput>({
+const deleteExceptionRow = writeCase<BarberWithExceptionFixture, DeleteExceptionInput>({
   op: deleteException,
-  setup: (db) => insertBarberWithChildrenFixture(db),
+  setup: (db) => insertBarberWithExceptionFixture(db, false),
   call: (ctx, actor, input) => deleteException(actor, input, ctx),
   deletesUnit: false,
-  validInput: (f) => ({ barberId: f.barberId, date: FIXTURE_EXCEPTION_DATE, expectedVersion: 1 }),
+  validInput: (f) => ({ barberId: f.barberId, date: f.exceptionDate, expectedVersion: 1 }),
   // No noOpInput: a deletion is always a change (plan "Định nghĩa không đổi gì").
   missingInput: () => ({
     barberId: MISSING_ROW_ID,
