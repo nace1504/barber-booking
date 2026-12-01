@@ -18,9 +18,8 @@
 // statement per pair); public-catalog.test.ts checks both agree on every pair.
 import { compareVi } from '../../lib/normalize';
 import { getDbClient } from '../db/client';
-import { STATEMENT_TIMEOUT_MS } from '../db/config';
 import { isUuid } from './eligibility';
-import { runRead } from './read';
+import { runRead, statementTimeoutMs } from './read';
 import type { ReadContext } from './types';
 
 /** A barber as customers see it. */
@@ -73,18 +72,6 @@ const byDisplayName = (a: PublicBarber, b: PublicBarber): number =>
  */
 function required<T>(value: T | null): T {
   if (value === null) throw new Error('publicCatalog: incomplete catalog row');
-  return value;
-}
-
-/** `statement_timeout` of the read: ctx.statementTimeoutMs (tests only), 1..STATEMENT_TIMEOUT_MS. */
-function statementTimeoutMs(ctx: ReadContext): number {
-  const value = ctx.statementTimeoutMs;
-  if (value === undefined) return STATEMENT_TIMEOUT_MS;
-  if (!Number.isInteger(value) || value < 1 || value > STATEMENT_TIMEOUT_MS) {
-    throw new Error(
-      `statementTimeoutMs must be an integer from 1 to ${STATEMENT_TIMEOUT_MS} (milliseconds).`,
-    );
-  }
   return value;
 }
 

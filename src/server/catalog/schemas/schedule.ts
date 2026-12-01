@@ -246,3 +246,51 @@ export const deleteExceptionSchema = z.strictObject({
 });
 
 export type DeleteExceptionInput = z.input<typeof deleteExceptionSchema>;
+
+/** Input messages of the week schedule (getWeekSchedule, T032). */
+export const WEEK_SCHEDULE_MESSAGES = {
+  weekStartRequired: 'Thiếu ngày đầu tuần',
+  weekStartInvalid: 'Ngày đầu tuần không hợp lệ, hãy chọn lại ngày trên lịch',
+  // A week runs Monday to Sunday (ISO); the screens send the Monday of the week shown.
+  weekStartNotMonday: 'Ngày đầu tuần phải là Thứ Hai',
+} as const;
+
+/**
+ * Latest first day of a week whose 7 days stay within year 9999 (the last date the schemas
+ * accept): 9999-12-25 + 6 days = 9999-12-31. Any later Monday is refused as invalid.
+ */
+const LAST_WEEK_START = '9999-12-25';
+
+/** A Monday 'YYYY-MM-DD' (T032: the week is always Monday to Sunday, never normalized). */
+const weekStart = calendarDateSchema(
+  WEEK_SCHEDULE_MESSAGES.weekStartRequired,
+  WEEK_SCHEDULE_MESSAGES.weekStartInvalid,
+).superRefine((date, ctx) => {
+  // Not a real date: already reported by calendarDateSchema (its issue comes first).
+  const match = ISO_DATE.exec(date);
+  if (!match || !isCalendarDate(Number(match[1]), Number(match[2]), Number(match[3]))) return;
+  if (date > LAST_WEEK_START) {
+    ctx.addIssue({ code: 'custom', message: WEEK_SCHEDULE_MESSAGES.weekStartInvalid });
+  } else if (isoWeekdayOf(date) !== 1) {
+    ctx.addIssue({ code: 'custom', message: WEEK_SCHEDULE_MESSAGES.weekStartNotMonday });
+  }
+});
+
+/** FR-012: the week of a whole location. */
+export const weekScheduleByLocationSchema = z.strictObject({
+  locationId: locationIdSchema,
+  weekStart,
+});
+
+/** FR-012: the week of one barber (with the opening hours and closures of their location). */
+export const weekScheduleByBarberSchema = z.strictObject({
+  barberId: barberIdSchema,
+  weekStart,
+});
+
+/**
+ * getWeekSchedule names either a location or a barber (plan: `locationId | barberId`). An input
+ * with a `barberId` key is read as the barber form, so sending both keys is an unknown key there.
+ */
+export type GetWeekScheduleInput =
+  z.input<typeof weekScheduleByLocationSchema> | z.input<typeof weekScheduleByBarberSchema>;

@@ -5,6 +5,7 @@ import type { Actor } from '../../../src/server/auth/actor';
 import {
   getBarber,
   getLocation,
+  getWeekSchedule,
   listBarbers,
   listLocations,
   listServiceAudit,
@@ -70,13 +71,16 @@ export function readCase<F, I>(row: ReadCase<F, I>): ReadCase {
   return row as ReadCase;
 }
 
+/** A Monday: the week read by the getWeekSchedule rows (T032). */
+const WEEK_START = '2026-11-30';
+
 /** Range of the internal rows: 31 days, the TM-17 maximum. */
 const RANGE = { from: '2026-12-01', to: '2026-12-31' } as const;
 
 /**
  * Rows of every read op in READ_OPS (T015: listLocations, getLocation; T017: listServices; T018:
  * listServiceAudit; T019: listBarbers, getBarber; T029, T030: the internal reads; T031:
- * publicCatalog).
+ * publicCatalog; T032: getWeekSchedule, one row per form).
  */
 export const READ_CASES: readonly ReadCase[] = [
   readCase<LocationFixture, Record<string, never>>({
@@ -140,6 +144,27 @@ export const READ_CASES: readonly ReadCase[] = [
     call: (ctx, actor, input) => getBarber(actor, input, ctx),
     validInput: (f) => ({ barberId: f.barberId }),
     missingInput: () => ({ barberId: MISSING_ROW_ID }),
+    locationOf: (f) => f.locationId,
+  }),
+  // T032: the week of a location, then the week of one barber (location from the database).
+  readCase<BarberFixture, { locationId: string; weekStart: string }>({
+    name: 'getWeekSchedule',
+    action: 'getWeekSchedule',
+    scope: 'target',
+    setup: (db) => insertBarberFixture(db),
+    call: (ctx, actor, input) => getWeekSchedule(actor, input, ctx),
+    validInput: (f) => ({ locationId: f.locationId, weekStart: WEEK_START }),
+    missingInput: () => ({ locationId: MISSING_ROW_ID, weekStart: WEEK_START }),
+    locationOf: (f) => f.locationId,
+  }),
+  readCase<BarberFixture, { barberId: string; weekStart: string }>({
+    name: 'getWeekSchedule',
+    action: 'getWeekSchedule',
+    scope: 'target',
+    setup: (db) => insertBarberFixture(db),
+    call: (ctx, actor, input) => getWeekSchedule(actor, input, ctx),
+    validInput: (f) => ({ barberId: f.barberId, weekStart: WEEK_START }),
+    missingInput: () => ({ barberId: MISSING_ROW_ID, weekStart: WEEK_START }),
     locationOf: (f) => f.locationId,
   }),
   // T031: the customer read; the actor is not passed (there is none).

@@ -21,7 +21,8 @@ export type DeleteResult = { ok: true };
 export type ReadContext = Pick<WriteContext, 'db'> & {
   /**
    * `statement_timeout` in ms, 1..STATEMENT_TIMEOUT_MS; tests only (a fast timeout case). Default:
-   * STATEMENT_TIMEOUT_MS. Only publicCatalog reads it (T031, B-50); the other reads set none (B-54).
+   * STATEMENT_TIMEOUT_MS. Only publicCatalog (T031, B-50) and getWeekSchedule (T032) read it; the
+   * other reads set none (B-54).
    */
   statementTimeoutMs?: number;
 };

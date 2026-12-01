@@ -40,10 +40,18 @@ export {
   updateService,
 } from './services';
 export { deleteException, saveException, saveTemplateDay } from './shifts';
+export { getWeekSchedule } from './week-schedule';
 export type { BarberView } from './barbers';
 export type { LocationView } from './locations';
 export type { PublicBarber, PublicLocation, PublicService } from './public-read';
 export type { ServiceAuditEntryView, ServiceView } from './services';
+export type {
+  WeekBarber,
+  WeekBarberDay,
+  WeekLocationDay,
+  WeekSchedule,
+  WeekShift,
+} from './week-schedule';
 export type { CreateResult, DeleteResult, ReadContext, WriteResult } from './types';
 export type { SetBarberServicesInput } from './schemas/assignment';
 export type {
@@ -71,6 +79,7 @@ export type {
 } from './schemas/location';
 export type {
   DeleteExceptionInput,
+  GetWeekScheduleInput,
   SaveExceptionInput,
   SaveTemplateDayInput,
   SetOpeningHoursInput,
@@ -84,7 +93,8 @@ export type {
 } from './schemas/service';
 
 /**
- * Allowlist of exported read functions (no defineWriteOp). publicCatalog (T031) is the customer
+ * Allowlist of exported read functions (no defineWriteOp). getWeekSchedule (T032) is an admin read
+ * like the first six (actor, matrix D1). publicCatalog (T031) is the customer
  * read: no actor, allowlisted DTO (row scope 'public' in read-cases.ts). The last four (T029,
  * T030) are internal to the server for F3/F4: no actor, no permission check (plan "Giao diện").
  * They are exported by internal.ts, not by this barrel; their rows in read-cases.ts have scope
@@ -97,6 +107,7 @@ export const READ_OPS: readonly string[] = [
   'listServiceAudit',
   'listBarbers',
   'getBarber',
+  'getWeekSchedule',
   'publicCatalog',
   'loadScheduleData',
   'eligibleBarbers',
