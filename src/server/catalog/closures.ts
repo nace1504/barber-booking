@@ -51,6 +51,14 @@ export const CLOSURE_MESSAGES = {
   ended: (range: DayRange, today: string) =>
     `Ngày nghỉ ${dayRangeText(range)} đã kết thúc nên không thể sửa hoặc xóa. ` +
     `Chỉ sửa, xóa được ngày nghỉ còn kéo dài tới hôm nay (${formatDate(today)}) trở đi`,
+  /**
+   * GA-6 (owner decision 2026-12-01, option B): an ongoing range kept its stored start but the
+   * new last day is before today, which would remove past days. Deleting the closure removes the
+   * days from today on and keeps the past ones.
+   */
+  endBeforeToday: (today: string) =>
+    `Ngày kết thúc nghỉ không thể trước hôm nay (${formatDate(today)}). ` +
+    'Muốn bỏ các ngày nghỉ từ hôm nay trở đi, hãy xóa ngày nghỉ này (các ngày đã qua được giữ lại)',
   /** GA-6: names every stored range the new one overlaps, in date order. */
   overlap: (ranges: readonly DayRange[]) =>
     `Ngày nghỉ bị trùng với ngày nghỉ đã có (${ranges.map(dayRangeText).join('; ')}). ` +
@@ -86,10 +94,25 @@ function checkNotEnded(stored: DayRange, today: string): void {
  * Checks of a new range [from, to] (add and update), in the order of plan flow 4 and B-27: `from`
  * before today → pastStart (FR-011 (4)); then `to` after today + MAX_DAYS_AHEAD → tooFar (B-27).
  * `window` comes from one dateWindowVN round trip (both bounds, same clock).
+ *
+ * `storedStart` (update only; owner decision 2026-12-01, option B): the first day of the stored
+ * range. A `from` equal to it is accepted even in the past (an ongoing range keeps its start, so
+ * only the days from today on change); its `to` must then be today or later (endBeforeToday), so
+ * that no past day is removed.
  */
-function checkNewRange(window: DateWindow, from: string, to: string): void {
+function checkNewRange(
+  window: DateWindow,
+  from: string,
+  to: string,
+  storedStart: string | null = null,
+): void {
   if (from < window.today) {
-    throw new AppError('RULE_VIOLATION', CLOSURE_MESSAGES.pastStart(from, window.today));
+    if (from !== storedStart) {
+      throw new AppError('RULE_VIOLATION', CLOSURE_MESSAGES.pastStart(from, window.today));
+    }
+    if (to < window.today) {
+      throw new AppError('RULE_VIOLATION', CLOSURE_MESSAGES.endBeforeToday(window.today));
+    }
   }
   checkNotTooFar(to, window);
 }
@@ -210,20 +233,24 @@ export const addLocationClosure = defineWriteOp(
 );
 
 /**
- * GA-6, GT-2: replaces closure `closureId` by [from, to] with `reason` = delete + add in one
- * transaction, under the rules of both. Same permissions as addLocationClosure (the location is
+ * GA-6, GT-2: replaces closure `closureId` by [from, to] with `reason` (delete + add in one
+ * transaction, under the rules of both). Same permissions as addLocationClosure (the location is
  * the closure's, read from the database). location.schedule_version. Returns the id of the closure
- * now holding [from, to] (a new row unless nothing changed) and the new version.
+ * now holding [from, to] and the new version.
  * - 2: as addLocationClosure; the reason key is required (R7-3 (a));
  * - 3-6: closure found (404), permission on its location (403), location lock, version;
- * - then the stored range has ended → RULE_VIOLATION (FR-011 (4)); `from` before today →
- *   RULE_VIOLATION; `to` after today + 365 → tooFar (B-27); both before step 7, so that an
- *   unchanged range in the past or too far is refused too;
- * - 7: the same range and reason (after normalization) → no-op (VC-13 (b));
+ * - then the stored range has ended → RULE_VIOLATION (FR-011 (4)); `from` before today and not
+ *   the stored first day → pastStart; the stored first day kept in the past with `to` before
+ *   today → endBeforeToday (owner decision 2026-12-01, option B); `to` after today + 365 → tooFar
+ *   (B-27). All before step 7, so that an unchanged range too far is refused too;
+ * - 7: the same range and reason (after normalization) → no-op (VC-13 (b)), also for an ongoing
+ *   range sent back unchanged;
  * - 8: overlap with another stored closure → RULE_VIOLATION naming it;
- * - 9: remove the stored range from today on (delete it, or keep its past part), hook
- *   betweenDeleteAndInsert, INSERT the new range, bump schedule_version. Any failure rolls the
- *   whole transaction back: the stored range stays as it was.
+ * - 9: `from` = the stored first day: the row is updated in place (one row, same id; the days
+ *   before today are unchanged since the start stays and `to` ≥ today). Another `from` (today or
+ *   later): the stored range is removed from today on (deleted, or its past part kept), hook
+ *   betweenDeleteAndInsert, the new range INSERTed (new id). Then bump schedule_version. Any
+ *   failure rolls the whole transaction back: the stored range stays as it was.
  */
 export const updateLocationClosure = defineWriteOp(
   {
@@ -261,7 +288,7 @@ export const updateLocationClosure = defineWriteOp(
         const stored = await readClosure(tx, target.id, locationId);
         const window = await dateWindowVN(tx);
         checkNotEnded(stored, window.today); // FR-011 (4)
-        checkNewRange(window, data.from, data.to); // FR-011 (4), B-27
+        checkNewRange(window, data.from, data.to, stored.first); // FR-011 (4), GA-6, B-27
         // 7
         if (
           stored.first === data.from &&
@@ -273,9 +300,17 @@ export const updateLocationClosure = defineWriteOp(
         await checkNoOverlap(tx, locationId, data.from, data.to, target.id); // 8
         await testHooks.run('betweenCheckAndWrite', tx.call);
         // 9
-        await removeFromToday(tx, target.id, locationId, stored, window.today);
-        await testHooks.run('betweenDeleteAndInsert', tx.call);
-        const id = await insertClosure(tx, locationId, data.from, data.to, data.reason);
+        let id = target.id;
+        if (data.from === stored.first) {
+          await tx.sql`
+            UPDATE location_closure
+            SET days = daterange(${data.from}::date, ${data.to}::date, '[]'), reason = ${data.reason}
+            WHERE id = ${target.id} AND location_id = ${locationId}`;
+        } else {
+          await removeFromToday(tx, target.id, locationId, stored, window.today);
+          await testHooks.run('betweenDeleteAndInsert', tx.call);
+          id = await insertClosure(tx, locationId, data.from, data.to, data.reason);
+        }
         const newVersion = await bumpVersion(
           tx,
           'location',

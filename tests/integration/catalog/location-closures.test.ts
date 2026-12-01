@@ -150,6 +150,10 @@ describe('T027 messages', () => {
       'Ngày nghỉ bị trùng với ngày nghỉ đã có (ngày 07/12/2026; từ 09/12/2026 đến 11/12/2026). ' +
         'Hãy chọn khoảng ngày khác hoặc sửa ngày nghỉ đã có',
     );
+    expect(CLOSURE_MESSAGES.endBeforeToday('2026-12-10')).toBe(
+      'Ngày kết thúc nghỉ không thể trước hôm nay (10/12/2026). ' +
+        'Muốn bỏ các ngày nghỉ từ hôm nay trở đi, hãy xóa ngày nghỉ này (các ngày đã qua được giữ lại)',
+    );
     expect(DATE_LIMIT_MESSAGES.tooFar('2027-12-01')).toBe(TOO_FAR);
     expect(DAY_RANGE_INPUT_MESSAGES).toEqual({
       fromRequired: 'Thiếu ngày bắt đầu nghỉ',
@@ -364,23 +368,119 @@ describe('GA-6 overlap, ongoing and ended ranges, update = delete + add', () => 
     expect(row!.n).toBe(0);
   });
 
-  it('GA-6 current behaviour (pending owner decision): updating an ongoing range with its stored start, same range and reason → 409 pastStart, unchanged', async () => {
-    const b = await newLocation();
-    const id = await insertClosure(b.locationId, '2026-12-08', '2026-12-12', 'Sửa điện');
-    const before = await locationSnapshot(other, b.locationId);
-    const error = await rejected(
-      updateLocationClosure(
+  describe('GA-6 updating an ongoing range (owner decision 2026-12-01, option B)', () => {
+    /** Closure 08/12-12/12/2026 ("Sửa điện"), ongoing on 10/12 (ctx(DEC_10)). */
+    async function ongoing() {
+      const b = await newLocation();
+      const id = await insertClosure(b.locationId, '2026-12-08', '2026-12-12', 'Sửa điện');
+      return { ...b, id };
+    }
+
+    it('(a) open, save, no edit: the stored range sent back → ok, no-op, version and DB unchanged', async () => {
+      const f = await ongoing();
+      const before = await locationSnapshot(other, f.locationId);
+      expect(
+        await updateLocationClosure(
+          owner,
+          updateInput(f.id, '2026-12-08', '2026-12-12', 'Sửa điện'),
+          ctx(DEC_10),
+        ),
+      ).toEqual({ ok: true, id: f.id, newVersion: 1 });
+      expect(await locationSnapshot(other, f.locationId)).toEqual(before);
+    });
+
+    it('(b) only the reason changes → one row, same id and start, new reason', async () => {
+      const f = await ongoing();
+      expect(
+        await updateLocationClosure(
+          owner,
+          updateInput(f.id, '2026-12-08', '2026-12-12', 'Mất nước'),
+          ctx(DEC_10),
+        ),
+      ).toEqual({ ok: true, id: f.id, newVersion: 2 });
+      expect(await closuresOf(f.locationId)).toEqual([['[2026-12-08,2026-12-13)', 'Mất nước']]);
+      const [row] = await other.sql<{ id: string }[]>`
+        SELECT id FROM location_closure WHERE location_id = ${f.locationId}`;
+      expect(row!.id).toBe(f.id);
+    });
+
+    it('(c) only the last day changes (later, or today) → one row, same id and start', async () => {
+      const f = await ongoing();
+      await updateLocationClosure(
         owner,
-        updateInput(id, '2026-12-08', '2026-12-12', 'Sửa điện'),
+        updateInput(f.id, '2026-12-08', '2026-12-20', 'Sửa điện'),
         ctx(DEC_10),
-      ),
-    );
-    expect(triple(error)).toEqual([
-      'RULE_VIOLATION',
-      409,
-      CLOSURE_MESSAGES.pastStart('2026-12-08', '2026-12-10'),
-    ]);
-    expect(await locationSnapshot(other, b.locationId)).toEqual(before);
+      );
+      expect(await closuresOf(f.locationId)).toEqual([['[2026-12-08,2026-12-21)', 'Sửa điện']]);
+      // Shortened to end today: the past days stay, still one row.
+      expect(
+        await updateLocationClosure(
+          owner,
+          updateInput(f.id, '2026-12-08', '2026-12-10', 'Sửa điện', 2),
+          ctx(DEC_10),
+        ),
+      ).toEqual({ ok: true, id: f.id, newVersion: 3 });
+      expect(await closuresOf(f.locationId)).toEqual([['[2026-12-08,2026-12-11)', 'Sửa điện']]);
+    });
+
+    it('(d) a past start other than the stored one → pastStart, unchanged', async () => {
+      const f = await ongoing();
+      const before = await locationSnapshot(other, f.locationId);
+      for (const from of ['2026-12-07', '2026-12-09']) {
+        const error = await rejected(
+          updateLocationClosure(
+            owner,
+            updateInput(f.id, from, '2026-12-12', 'Sửa điện'),
+            ctx(DEC_10),
+          ),
+        );
+        expect(triple(error)).toEqual([
+          'RULE_VIOLATION',
+          409,
+          CLOSURE_MESSAGES.pastStart(from, '2026-12-10'),
+        ]);
+      }
+      expect(await locationSnapshot(other, f.locationId)).toEqual(before);
+    });
+
+    it('stored start kept with a last day before today → endBeforeToday (deleting keeps the past days), unchanged', async () => {
+      const f = await ongoing();
+      const before = await locationSnapshot(other, f.locationId);
+      for (const to of ['2026-12-09', '2026-12-08']) {
+        const error = await rejected(
+          updateLocationClosure(
+            owner,
+            updateInput(f.id, '2026-12-08', to, 'Sửa điện'),
+            ctx(DEC_10),
+          ),
+        );
+        expect(triple(error)).toEqual([
+          'RULE_VIOLATION',
+          409,
+          CLOSURE_MESSAGES.endBeforeToday('2026-12-10'),
+        ]);
+      }
+      expect(await locationSnapshot(other, f.locationId)).toEqual(before);
+    });
+
+    it('order: stored start kept with a last day too far → tooFar; overlap with another closure → overlap message', async () => {
+      const f = await ongoing();
+      await insertClosure(f.locationId, '2026-12-14', '2026-12-15');
+      const before = await locationSnapshot(other, f.locationId);
+      const far = await rejected(
+        updateLocationClosure(owner, updateInput(f.id, '2026-12-08', '2027-12-11'), ctx(DEC_10)),
+      );
+      expect(far.message).toBe(
+        'Chỉ được chọn ngày trong vòng 365 ngày tới (đến 10/12/2027). Hãy chọn lại ngày',
+      );
+      const overlap = await rejected(
+        updateLocationClosure(owner, updateInput(f.id, '2026-12-08', '2026-12-14'), ctx(DEC_10)),
+      );
+      expect(overlap.message).toBe(
+        CLOSURE_MESSAGES.overlap([{ first: '2026-12-14', last: '2026-12-15' }]),
+      );
+      expect(await locationSnapshot(other, f.locationId)).toEqual(before);
+    });
   });
 
   it('GA-6 update = delete + add in one transaction (failure leaves original)', async () => {
@@ -424,7 +524,8 @@ describe('GA-6 overlap, ongoing and ended ranges, update = delete + add', () => 
       updateInput(id, '2026-12-07', '2026-12-09', null),
       ctx(),
     );
-    expect(changed.newVersion).toBe(2);
+    // Same start: updated in place, same id.
+    expect(changed).toEqual({ ok: true, id, newVersion: 2 });
     expect(await closuresOf(b.locationId)).toEqual([['[2026-12-07,2026-12-10)', null]]);
   });
 });
