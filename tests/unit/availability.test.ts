@@ -6,6 +6,7 @@ import { parseHHmm, toHHmm } from '../../src/lib/time';
 import {
   computeAvailability,
   possibleStarts,
+  shiftsOfDay,
   type DayRange,
   type Interval,
   type ScheduleData,
@@ -105,7 +106,7 @@ describe('T029 computeAvailability: spec examples', () => {
     expect(show(computeAvailability(d, T, MON))).toEqual(['08:00-12:00', '13:00-20:00']);
   });
 
-  it('FR-014 (2) D21 exception 14-18 replaces the whole template of D → 14:00-18:00', () => {
+  it('FR-014 (2) exception 14-18 → 14:00-18:00 (D21: replaces the whole template of D)', () => {
     const d = data({
       shiftTemplates: template(T, 1, '08:00-12:00', '13:00-20:00'),
       shiftExceptions: exception(T, MON, '14:00-18:00'),
@@ -180,6 +181,31 @@ describe('T029 computeAvailability: spec examples', () => {
       shiftExceptions: exception(T, MON, '07:00-09:00', '15:00-16:00'),
     });
     expect(show(computeAvailability(d, T, MON))).toEqual(['08:00-09:00', '15:00-16:00']);
+  });
+
+  it('D21 exception whose shifts are all outside opening hours → empty (no fallback to the template)', () => {
+    const d = data({
+      shiftTemplates: template(T, 1, '08:00-20:00'),
+      shiftExceptions: exception(T, MON, '06:00-08:00', '20:00-22:00'),
+    });
+    expect(computeAvailability(d, T, MON)).toEqual([]);
+  });
+
+  it('D21 shiftsOfDay: the exception of the date replaces the template; else the weekday template', () => {
+    const d = data({
+      shiftTemplates: template(T, 1, '08:00-12:00', '13:00-20:00'),
+      shiftExceptions: exception(T, MON, '14:00-18:00'),
+    });
+    expect(shiftsOfDay(d, T, MON)).toEqual({
+      shifts: [span('14:00-18:00')].map((x) => ({ barberId: T, workDate: MON, ...x })),
+      fromException: true,
+    });
+    expect(shiftsOfDay(d, T, NEXT_MON).fromException).toBe(false);
+    expect(shiftsOfDay(d, T, NEXT_MON).shifts.map((x) => [x.startMin, x.endMin])).toEqual([
+      [min('08:00'), min('12:00')],
+      [min('13:00'), min('20:00')],
+    ]);
+    expect(shiftsOfDay(d, T2, MON)).toEqual({ shifts: [], fromException: false });
   });
 
   it('D2 a template applies to its weekday only', () => {
@@ -373,6 +399,31 @@ describe('T029 computeAvailability: edges', () => {
     }
   });
 
+  it('RP-1 impossible days (2026-02-30, 2026-12-32, 2026-12-99, 2026-13-01) → RangeError, also inside a range crossing the year', () => {
+    const d = data({ first: '2026-12-15', last: '2027-01-14', shiftTemplates: weekShifts });
+    for (const bad of ['2026-12-32', '2026-12-99', '2026-13-01', '2026-12-00']) {
+      expect(() => computeAvailability(d, T, bad), bad).toThrow(RangeError);
+    }
+    const feb = data({ first: '2026-02-01', last: '2026-03-31', shiftTemplates: weekShifts });
+    expect(() => computeAvailability(feb, T, '2026-02-30')).toThrow(RangeError);
+    expect(() => computeAvailability(feb, T, '2026-02-29')).toThrow(RangeError); // 2026 not leap
+    expect(show(computeAvailability(feb, T, '2026-02-28'))).toEqual(T_DAY); // a real Saturday
+  });
+
+  it('RP-1 loaded range must be two real days with first <= last → else RangeError', () => {
+    for (const [first, last] of [
+      ['2026-12-31', '2026-12-01'],
+      ['2026-12-00', '2026-12-31'],
+      ['2026-12-01', '2026-12-32'],
+      ['', '2026-12-31'],
+    ] as const) {
+      const d = data({ first, last });
+      expect(() => computeAvailability(d, T, '2026-12-10'), `${first}..${last}`).toThrow(
+        RangeError,
+      );
+    }
+  });
+
   it('RP-1 does not change its input (frozen data)', () => {
     const freeze = <V>(rows: readonly V[]): readonly V[] =>
       Object.freeze(rows.map((r) => Object.freeze({ ...r })));
@@ -398,7 +449,7 @@ describe('T029 possibleStarts', () => {
       return { start: startMin, end: endMin };
     });
 
-  it('FR-014 (4) 08-12, 60 min → 08:00, 08:30, ..., 11:00 (7 starts), no 11:30', () => {
+  it('FR-014 (4) 08-12, 60 min → 08:00..11:00 (7 starts), no 11:30', () => {
     const starts = showStarts(possibleStarts(at('08:00-12:00'), 60));
     expect(starts).toEqual(['08:00', '08:30', '09:00', '09:30', '10:00', '10:30', '11:00']);
     expect(starts).not.toContain('11:30');
@@ -502,10 +553,24 @@ describe('T029 possibleStarts', () => {
     }
   });
 
-  it('D3 durations not in 30..240 step 30 (45, 75, 0, -30, 270, 60.5, NaN, Infinity) → RangeError', () => {
+  it('D3 durations not in 30..240 step 30 (45, 75, 15, 0, -30, 270, 60.5, NaN, Infinity) → RangeError', () => {
     for (const bad of [45, 75, 15, 0, -30, 270, 60.5, Number.NaN, Number.POSITIVE_INFINITY]) {
       expect(() => possibleStarts(at('08:00-20:00'), bad), String(bad)).toThrow(RangeError);
     }
+  });
+
+  it('RP-1 interval bounds not integers in 0..1440 (Infinity, NaN, 60.5, -30, 1470) → RangeError', () => {
+    const bad: Interval[] = [
+      { start: 480, end: Number.POSITIVE_INFINITY },
+      { start: Number.NaN, end: 600 },
+      { start: 480, end: 600.5 },
+      { start: -30, end: 600 },
+      { start: 480, end: 1470 },
+    ];
+    for (const interval of bad) {
+      expect(() => possibleStarts([interval], 60), JSON.stringify(interval)).toThrow(RangeError);
+    }
+    expect(possibleStarts([{ start: 1380, end: 1440 }], 60)).toEqual([1380]);
   });
 });
 
@@ -654,14 +719,27 @@ function randomData(rand: () => number): ScheduleData {
 }
 
 const BASE_SEED = 20261201;
+
+/** AVAILABILITY_SEED must be a whole number (a typo would silently run another seed). */
+function parseSeed(raw: string): number {
+  if (!/^\d+$/.test(raw)) throw new Error(`AVAILABILITY_SEED must be a whole number, got "${raw}"`);
+  return Number(raw);
+}
 const ROUNDS = 500;
 
 describe('T029 naive reference on seeded random data', () => {
+  it('AVAILABILITY_SEED that is not a whole number → clear error', () => {
+    for (const bad of ['abc', '12.5', '-1', '1e3', ' 7']) {
+      expect(() => parseSeed(bad), bad).toThrow(/AVAILABILITY_SEED must be a whole number/);
+    }
+    expect(parseSeed('20261201')).toBe(20261201);
+  });
+
   it(`R1 RP-1 computeAvailability and possibleStarts equal the minute-by-minute reference (${ROUNDS} seeds)`, () => {
     const only = process.env.AVAILABILITY_SEED;
     const seeds =
       only !== undefined && only !== ''
-        ? [Number(only)]
+        ? [parseSeed(only)]
         : Array.from({ length: ROUNDS }, (_, i) => BASE_SEED + i);
     let checkedDays = 0;
     let nonEmptyDays = 0;

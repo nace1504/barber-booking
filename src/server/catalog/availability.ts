@@ -19,7 +19,7 @@
 //
 // Times are minutes since 00:00 on 30-minute marks, ranges are half-open [start, end), all within
 // one day (D4: nothing crosses midnight; the last mark is 23:30, so every end is at most 23:30).
-import { isoWeekdayOf } from './schemas/schedule';
+import { isCalendarDate, isoWeekdayOf } from './schemas/schedule';
 import { DURATION_MAX, DURATION_MIN, DURATION_STEP } from './schemas/service';
 
 /** Spec "Mốc 30 phút" (A4, D4): a possible start has minutes 00 or 30. */
@@ -65,7 +65,14 @@ export type ScheduleData = {
   barberTimeOff: readonly ({ barberId: string } & DayRange)[];
 };
 
-const ISO_DATE = /^\d{4}-\d{2}-\d{2}$/;
+const ISO_DATE = /^(\d{4})-(\d{2})-(\d{2})$/;
+const MINUTES_PER_DAY = 24 * 60;
+
+/** A real calendar day written 'YYYY-MM-DD' ('2026-02-30', '2026-12-32' are not). */
+function isCalendarDay(value: string): boolean {
+  const match = ISO_DATE.exec(value);
+  return match !== null && isCalendarDate(Number(match[1]), Number(match[2]), Number(match[3]));
+}
 
 const covers = (range: DayRange, date: string): boolean =>
   range.first <= date && date <= range.last;
@@ -91,18 +98,48 @@ function joinIntervals(intervals: readonly Interval[]): Interval[] {
   return joined;
 }
 
+/** Shifts of a barber on one day, with whether they come from an exception. */
+export type ShiftsOfDay = {
+  shifts: readonly { startMin: number; endMin: number }[];
+  fromException: boolean;
+};
+
+/**
+ * Spec "Ca làm của thợ T trong ngày D" (D2, D21): the shifts of T's exception for `date` if there is
+ * one (they replace every template shift of that day), else the template shifts of the weekday of
+ * `date`. Not clipped to opening hours and not joined; closures and time off are not looked at.
+ * Shared rule for computeAvailability and the week schedule (T032). `date` must be a real
+ * 'YYYY-MM-DD' day (checked by the callers).
+ */
+export function shiftsOfDay(data: ScheduleData, barberId: string, date: string): ShiftsOfDay {
+  const exception = data.shiftExceptions.filter(
+    (s) => s.barberId === barberId && s.workDate === date,
+  );
+  if (exception.length > 0) return { shifts: exception, fromException: true };
+  const weekday = isoWeekdayOf(date);
+  return {
+    shifts: data.shiftTemplates.filter((s) => s.barberId === barberId && s.weekday === weekday),
+    fromException: false,
+  };
+}
+
 /**
  * FR-014 (1)-(3): availability of `barberId` on `date` ('YYYY-MM-DD'), sorted, with adjacent or
  * overlapping parts joined into one interval. A barber not in `data` (not of this location) has
- * none. Throws RangeError when `date` is not 'YYYY-MM-DD' or lies outside `data.first`..`data.last`
- * (the closures and exceptions of that day were not loaded, so the answer would be wrong).
+ * none. Throws RangeError when `date`, `data.first` or `data.last` is not a real 'YYYY-MM-DD' day,
+ * when `data.first` > `data.last`, or when `date` lies outside `data.first`..`data.last` (the
+ * closures and exceptions of that day were not loaded, so the answer would be wrong).
  */
 export function computeAvailability(
   data: ScheduleData,
   barberId: string,
   date: string,
 ): Interval[] {
-  if (!ISO_DATE.test(date)) throw new RangeError('date must be YYYY-MM-DD');
+  if (!isCalendarDay(date)) throw new RangeError('date must be a real YYYY-MM-DD day');
+  if (!isCalendarDay(data.first) || !isCalendarDay(data.last)) {
+    throw new RangeError('the loaded schedule range must be two real days');
+  }
+  // first > last needs no own check: no date can then lie inside the range (next check).
   if (date < data.first || date > data.last) {
     throw new RangeError('date is outside the loaded schedule range');
   }
@@ -117,16 +154,8 @@ export function computeAvailability(
   if (hours === undefined) return []; // FR-008 (5): no row = closed
 
   // D21: the exception of the day replaces the whole template of that day.
-  const exception = data.shiftExceptions.filter(
-    (s) => s.barberId === barberId && s.workDate === date,
-  );
-  const shifts =
-    exception.length > 0
-      ? exception
-      : data.shiftTemplates.filter((s) => s.barberId === barberId && s.weekday === weekday);
-
   return joinIntervals(
-    shifts.map((s) => ({
+    shiftsOfDay(data, barberId, date).shifts.map((s) => ({
       start: Math.max(s.startMin, hours.openMin),
       end: Math.min(s.endMin, hours.closeMin),
     })),
@@ -143,15 +172,24 @@ function isServiceDuration(durationMin: number): boolean {
   );
 }
 
+const isMinuteOfDay = (value: number): boolean =>
+  Number.isInteger(value) && value >= 0 && value <= MINUTES_PER_DAY;
+
 /**
  * FR-014 (4)-(6): every 30-minute mark t (ascending) with [t, t + durationMin) inside one
  * continuous segment of `availability`. The intervals are joined first, so adjacent intervals
  * count as one segment whatever their order. Throws RangeError when `durationMin` is not a service
- * duration of D3 (a multiple of 30 from 30 to 240): such a value never comes from a valid service.
+ * duration of D3 (a multiple of 30 from 30 to 240): such a value never comes from a valid service;
+ * also when an interval bound is not an integer from 0 to 1440 (e.g. Infinity would never end).
  */
 export function possibleStarts(availability: readonly Interval[], durationMin: number): number[] {
   if (!isServiceDuration(durationMin)) {
     throw new RangeError('durationMin must be a multiple of 30 from 30 to 240 (D3)');
+  }
+  for (const i of availability) {
+    if (!isMinuteOfDay(i.start) || !isMinuteOfDay(i.end)) {
+      throw new RangeError('interval bounds must be integers from 0 to 1440');
+    }
   }
   const starts: number[] = [];
   for (const segment of joinIntervals(availability)) {
