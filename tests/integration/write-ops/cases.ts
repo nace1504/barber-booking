@@ -5,12 +5,14 @@ import { randomUUID } from 'node:crypto';
 import type { Actor } from '../../../src/server/auth/actor';
 import type { WriteOp } from '../../../src/server/catalog/define-op';
 import {
+  addLocationClosure,
   createBarber,
   createLocation,
   createService,
   deleteBarber,
   deleteException,
   deleteLocation,
+  deleteLocationClosure,
   deleteService,
   renameBarber,
   saveException,
@@ -21,12 +23,15 @@ import {
   setOpeningHours,
   setServiceActive,
   updateLocation,
+  updateLocationClosure,
   updateService,
+  type AddLocationClosureInput,
   type CreateBarberInput,
   type CreateLocationInput,
   type CreateServiceInput,
   type DeleteBarberInput,
   type DeleteExceptionInput,
+  type DeleteLocationClosureInput,
   type DeleteLocationInput,
   type DeleteServiceInput,
   type RenameBarberInput,
@@ -37,6 +42,7 @@ import {
   type SetLocationActiveInput,
   type SetOpeningHoursInput,
   type SetServiceActiveInput,
+  type UpdateLocationClosureInput,
   type UpdateLocationInput,
   type UpdateServiceInput,
 } from '../../../src/server/catalog/index';
@@ -192,8 +198,13 @@ export async function locationSnapshot(db: DbClient, locationId: string): Promis
   const hours = await db.sql<{ weekday: number; open_min: number; close_min: number }[]>`
     SELECT weekday, open_min, close_min FROM opening_hours
     WHERE location_id = ${locationId} ORDER BY weekday`;
-  const closures = await db.sql<{ days: string }[]>`
-    SELECT days::text AS days FROM location_closure WHERE location_id = ${locationId} ORDER BY days`;
+  // id and updated_at too, so that rewriting a closure with the same values is seen (T027).
+  const closures = await db.sql<
+    { id: string; days: string; reason: string | null; updated: string }[]
+  >`
+    SELECT id, days::text AS days, reason,
+           to_char(updated_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS updated
+    FROM location_closure WHERE location_id = ${locationId} ORDER BY days`;
   return {
     versions: row
       ? { 'location.version': row.version, 'location.schedule_version': row.schedule_version }
@@ -204,7 +215,7 @@ export async function locationSnapshot(db: DbClient, locationId: string): Promis
         : null,
       barbers: barbers.map((b) => ({ displayName: b.display_name, active: b.active })),
       hours: hours.map((h) => ({ weekday: h.weekday, open: h.open_min, close: h.close_min })),
-      closures: closures.map((c) => c.days),
+      closures: closures.map((c) => [c.id, c.days, c.reason, c.updated]),
     },
     auditEntries: 0,
     updatedAt: await updatedAtOf(db, 'location', locationId),
@@ -818,11 +829,128 @@ const deleteExceptionRow = writeCase<BarberWithExceptionFixture, DeleteException
   snapshot: (db, f) => barberSnapshot(db, f.barberId),
 });
 
+// --- Location closures (T027). -----------------------------------------------------------------
+
+/**
+ * 'YYYY-MM-DD' of today + `days` in Vietnam time by the database clock. The shared tests build
+ * their ctx without `now`, so the closure dates of these rows follow the real date (B-27: at most
+ * today + 365; FR-011 (4): from today on).
+ */
+async function vnDayFromToday(db: DbClient, days: number): Promise<string> {
+  const [row] = await db.sql<{ day: string }[]>`
+    SELECT to_char((now() AT TIME ZONE 'Asia/Ho_Chi_Minh')::date + ${days}::int, 'YYYY-MM-DD')
+      AS day`;
+  return row!.day;
+}
+
+/** Stored reason of the closure fixture (G-9). */
+const CLOSURE_FIXTURE_REASON = 'Sửa điện';
+
+/**
+ * A location (versions 1) with one closure from today + 10 to today + 12 (reason "Sửa điện"),
+ * and a free range today + 20 .. today + 22 for the inputs that add or move a closure.
+ */
+type LocationWithClosureFixture = LocationFixture & {
+  closureId: string;
+  first: string;
+  last: string;
+  freeFrom: string;
+  freeTo: string;
+};
+
+async function insertLocationWithClosureFixture(db: DbClient): Promise<LocationWithClosureFixture> {
+  const f = await insertLocationFixture(db);
+  const [first, last, freeFrom, freeTo] = [
+    await vnDayFromToday(db, 10),
+    await vnDayFromToday(db, 12),
+    await vnDayFromToday(db, 20),
+    await vnDayFromToday(db, 22),
+  ];
+  const [row] = await db.sql<{ id: string }[]>`
+    INSERT INTO location_closure (location_id, days, reason)
+    VALUES (${f.locationId}, daterange(${first}::date, ${last}::date, '[]'),
+            ${CLOSURE_FIXTURE_REASON})
+    RETURNING id`;
+  return { ...f, closureId: row!.id, first, last, freeFrom, freeTo };
+}
+
+// Unit location.schedule_version; locationSnapshot reads the closures (id, range, reason,
+// updated_at). An addition is always a change: no noOpInput.
+const addLocationClosureRow = writeCase<LocationWithClosureFixture, AddLocationClosureInput>({
+  op: addLocationClosure,
+  setup: (db) => insertLocationWithClosureFixture(db),
+  call: (ctx, actor, input) => addLocationClosure(actor, input, ctx),
+  validInput: (f) => ({
+    locationId: f.locationId,
+    from: f.freeFrom,
+    to: f.freeTo,
+    reason: 'Nghỉ lễ',
+    expectedVersion: 1,
+  }),
+  missingInput: (f) => ({
+    locationId: MISSING_ROW_ID,
+    from: f.freeFrom,
+    to: f.freeTo,
+    expectedVersion: 1,
+  }),
+  lockTarget: (f) => ({ table: 'location', id: f.locationId }),
+  unitId: (f) => f.locationId,
+  snapshot: (db, f) => locationSnapshot(db, f.locationId),
+});
+
+// The reason key is always sent (R7-3 (a)).
+const updateLocationClosureRow = writeCase<LocationWithClosureFixture, UpdateLocationClosureInput>({
+  op: updateLocationClosure,
+  setup: (db) => insertLocationWithClosureFixture(db),
+  call: (ctx, actor, input) => updateLocationClosure(actor, input, ctx),
+  // Moves the closure to the free range with another reason.
+  validInput: (f) => ({
+    closureId: f.closureId,
+    from: f.freeFrom,
+    to: f.freeTo,
+    reason: 'Nghỉ lễ',
+    expectedVersion: 1,
+  }),
+  // VC-13 (b): the stored range, the stored reason in NFD with edge spaces.
+  noOpInput: (f) => ({
+    closureId: f.closureId,
+    from: f.first,
+    to: f.last,
+    reason: `  ${CLOSURE_FIXTURE_REASON.normalize('NFD')}${NBSP}`,
+    expectedVersion: 1,
+  }),
+  missingInput: (f) => ({
+    closureId: MISSING_ROW_ID,
+    from: f.freeFrom,
+    to: f.freeTo,
+    reason: null,
+    expectedVersion: 1,
+  }),
+  lockTarget: (f) => ({ table: 'location', id: f.locationId }),
+  unitId: (f) => f.locationId,
+  snapshot: (db, f) => locationSnapshot(db, f.locationId),
+});
+
+// The location stays, so the result carries newVersion (B-29).
+const deleteLocationClosureRow = writeCase<LocationWithClosureFixture, DeleteLocationClosureInput>({
+  op: deleteLocationClosure,
+  setup: (db) => insertLocationWithClosureFixture(db),
+  call: (ctx, actor, input) => deleteLocationClosure(actor, input, ctx),
+  deletesUnit: false,
+  validInput: (f) => ({ closureId: f.closureId, expectedVersion: 1 }),
+  // No noOpInput: a deletion is always a change (plan "Định nghĩa không đổi gì").
+  missingInput: () => ({ closureId: MISSING_ROW_ID, expectedVersion: 1 }),
+  lockTarget: (f) => ({ table: 'location', id: f.locationId }),
+  unitId: (f) => f.locationId,
+  snapshot: (db, f) => locationSnapshot(db, f.locationId),
+});
+
 /**
  * Rows of every write op (T015, T016: the location ops; T017: createService, updateService;
  * T018: setServiceActive, deleteService; T019: createBarber, renameBarber; T020:
  * setBarberActive, deleteBarber; T021: setBarberServices; T022: setOpeningHours; T024:
- * saveTemplateDay; T026: saveException, deleteException).
+ * saveTemplateDay; T026: saveException, deleteException; T027: addLocationClosure,
+ * updateLocationClosure, deleteLocationClosure).
  */
 export const WRITE_CASES: readonly WriteCase[] = [
   createLocationRow,
@@ -842,4 +970,7 @@ export const WRITE_CASES: readonly WriteCase[] = [
   saveTemplateDayRow,
   saveExceptionRow,
   deleteExceptionRow,
+  addLocationClosureRow,
+  updateLocationClosureRow,
+  deleteLocationClosureRow,
 ];

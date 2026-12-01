@@ -102,22 +102,30 @@ export function isoWeekdayOf(date: string): number {
   return at.getUTCDay() === 0 ? 7 : at.getUTCDay();
 }
 
-/** A calendar date "YYYY-MM-DD" (kept as that string, the form Postgres reads and returns). */
-const calendarDate = z
-  .string({
-    error: (issue) =>
-      issue.input === undefined
-        ? EXCEPTION_INPUT_MESSAGES.dateRequired
-        : EXCEPTION_INPUT_MESSAGES.dateInvalid,
-  })
-  .max(DATE_RAW_MAX_LENGTH, { error: EXCEPTION_INPUT_MESSAGES.dateInvalid })
-  .refine(
-    (raw) => {
-      const match = ISO_DATE.exec(raw);
-      return match !== null && isCalendarDate(Number(match[1]), Number(match[2]), Number(match[3]));
-    },
-    { error: EXCEPTION_INPUT_MESSAGES.dateInvalid },
-  );
+/**
+ * A calendar date "YYYY-MM-DD" (kept as that string, the form Postgres reads and returns);
+ * `required` is the message of a missing key, `invalid` of any other bad value. Shared with the
+ * closure schemas (T027, T028).
+ */
+export function calendarDateSchema(required: string, invalid: string) {
+  return z
+    .string({ error: (issue) => (issue.input === undefined ? required : invalid) })
+    .max(DATE_RAW_MAX_LENGTH, { error: invalid })
+    .refine(
+      (raw) => {
+        const match = ISO_DATE.exec(raw);
+        return (
+          match !== null && isCalendarDate(Number(match[1]), Number(match[2]), Number(match[3]))
+        );
+      },
+      { error: invalid },
+    );
+}
+
+const calendarDate = calendarDateSchema(
+  EXCEPTION_INPUT_MESSAGES.dateRequired,
+  EXCEPTION_INPUT_MESSAGES.dateInvalid,
+);
 
 /** ISO weekday: 1 = Monday ... 7 = Sunday (plan data model). */
 const weekday = z

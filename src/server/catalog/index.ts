@@ -13,6 +13,7 @@ export {
   renameBarber,
   setBarberActive,
 } from './barbers';
+export { addLocationClosure, deleteLocationClosure, updateLocationClosure } from './closures';
 export {
   createLocation,
   deleteLocation,
@@ -36,6 +37,11 @@ export type { LocationView } from './locations';
 export type { ServiceAuditEntryView, ServiceView } from './services';
 export type { CreateResult, DeleteResult, ReadContext, WriteResult } from './types';
 export type { SetBarberServicesInput } from './schemas/assignment';
+export type {
+  AddLocationClosureInput,
+  DeleteLocationClosureInput,
+  UpdateLocationClosureInput,
+} from './schemas/closure';
 export type {
   CreateBarberInput,
   DeleteBarberInput,
