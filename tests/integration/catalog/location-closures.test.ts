@@ -364,6 +364,25 @@ describe('GA-6 overlap, ongoing and ended ranges, update = delete + add', () => 
     expect(row!.n).toBe(0);
   });
 
+  it('GA-6 current behaviour (pending owner decision): updating an ongoing range with its stored start, same range and reason → 409 pastStart, unchanged', async () => {
+    const b = await newLocation();
+    const id = await insertClosure(b.locationId, '2026-12-08', '2026-12-12', 'Sửa điện');
+    const before = await locationSnapshot(other, b.locationId);
+    const error = await rejected(
+      updateLocationClosure(
+        owner,
+        updateInput(id, '2026-12-08', '2026-12-12', 'Sửa điện'),
+        ctx(DEC_10),
+      ),
+    );
+    expect(triple(error)).toEqual([
+      'RULE_VIOLATION',
+      409,
+      CLOSURE_MESSAGES.pastStart('2026-12-08', '2026-12-10'),
+    ]);
+    expect(await locationSnapshot(other, b.locationId)).toEqual(before);
+  });
+
   it('GA-6 update = delete + add in one transaction (failure leaves original)', async () => {
     const b = await newLocation();
     const future = await insertClosure(b.locationId, '2026-12-20', '2026-12-21', 'Cũ');

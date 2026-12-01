@@ -60,15 +60,16 @@ export const CLOSURE_MESSAGES = {
 type StoredClosure = DayRange & { reason: string | null };
 
 /**
- * The stored closure `id`, under the location lock (a plain read: every write of these rows takes
- * that lock). Gone since step 3 → NOT_FOUND (C2).
+ * The stored closure `id` of location `locationId`, under the location lock (a plain read: every
+ * write of these rows takes that lock). Gone since step 3 → NOT_FOUND (C2). The location filter is
+ * defence in depth: `locationId` is the one resolved, authorized and locked for this closure.
  */
-async function readClosure(tx: Tx, id: string): Promise<StoredClosure> {
+async function readClosure(tx: Tx, id: string, locationId: string): Promise<StoredClosure> {
   const [row] = await tx.sql<{ first: string; last: string; reason: string | null }[]>`
     SELECT to_char(lower(days), 'YYYY-MM-DD') AS first,
            to_char(upper(days) - 1, 'YYYY-MM-DD') AS last,
            reason
-    FROM location_closure WHERE id = ${id}`;
+    FROM location_closure WHERE id = ${id} AND location_id = ${locationId}`;
   if (!row) throw new AppError('NOT_FOUND');
   return row;
 }
@@ -121,13 +122,19 @@ async function checkNoOverlap(
  * today) is deleted; a range in progress keeps its days before today. The caller has checked that
  * the range has not ended.
  */
-async function removeFromToday(tx: Tx, id: string, stored: DayRange, today: string) {
+async function removeFromToday(
+  tx: Tx,
+  id: string,
+  locationId: string,
+  stored: DayRange,
+  today: string,
+) {
   if (stored.first >= today) {
-    await tx.sql`DELETE FROM location_closure WHERE id = ${id}`;
+    await tx.sql`DELETE FROM location_closure WHERE id = ${id} AND location_id = ${locationId}`;
   } else {
     await tx.sql`
       UPDATE location_closure SET days = daterange(lower(days), ${today}::date, '[)')
-      WHERE id = ${id}`;
+      WHERE id = ${id} AND location_id = ${locationId}`;
   }
 }
 
@@ -251,7 +258,7 @@ export const updateLocationClosure = defineWriteOp(
           'schedule_version',
           expected,
         ); // 6
-        const stored = await readClosure(tx, target.id);
+        const stored = await readClosure(tx, target.id, locationId);
         const window = await dateWindowVN(tx);
         checkNotEnded(stored, window.today); // FR-011 (4)
         checkNewRange(window, data.from, data.to); // FR-011 (4), B-27
@@ -266,7 +273,7 @@ export const updateLocationClosure = defineWriteOp(
         await checkNoOverlap(tx, locationId, data.from, data.to, target.id); // 8
         await testHooks.run('betweenCheckAndWrite', tx.call);
         // 9
-        await removeFromToday(tx, target.id, stored, window.today);
+        await removeFromToday(tx, target.id, locationId, stored, window.today);
         await testHooks.run('betweenDeleteAndInsert', tx.call);
         const id = await insertClosure(tx, locationId, data.from, data.to, data.reason);
         const newVersion = await bumpVersion(
@@ -323,12 +330,12 @@ export const deleteLocationClosure = defineWriteOp(
         return withLocationLock(tx, locationId, async () => {
           // 5
           await lockVersionRow(tx, 'location', locationId, 'schedule_version', expected); // 6
-          const stored = await readClosure(tx, target.id);
+          const stored = await readClosure(tx, target.id, locationId);
           const today = await todayVN(tx);
           checkNotEnded(stored, today); // FR-011 (4)
           await testHooks.run('betweenCheckAndWrite', tx.call);
           // 9
-          await removeFromToday(tx, target.id, stored, today);
+          await removeFromToday(tx, target.id, locationId, stored, today);
           const newVersion = await bumpVersion(
             tx,
             'location',
