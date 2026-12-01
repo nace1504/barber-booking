@@ -9,7 +9,9 @@
 // - a range that overlaps a stored one is refused, the message names the stored ranges;
 // - deleting a range not started yet removes it; deleting a range in progress keeps its past part
 //   (the days before today) and removes the rest; a range that has ended cannot be deleted;
-// - "update" = delete + add in one transaction (GT-2), under the same rules.
+// - "update" (GT-2), under the same rules, in one transaction: keeping the stored first day updates
+//   the row in place (one row, same id; owner decision 2026-12-01, option B); another first day
+//   is delete + add (the range is removed from today on, as by a deletion, then a new row).
 import { formatDate } from '../../lib/format';
 import type { Actor } from '../auth/actor';
 import { requireActor } from '../auth/authorize';
@@ -99,6 +101,10 @@ function checkNotEnded(stored: DayRange, today: string): void {
  * range. A `from` equal to it is accepted even in the past (an ongoing range keeps its start, so
  * only the days from today on change); its `to` must then be today or later (endBeforeToday), so
  * that no past day is removed.
+ *
+ * Order dependency: the caller must run checkNotEnded on the stored range first. The `storedStart`
+ * exemption is only safe for a range that has not ended: without that check, an ended range sent
+ * back with its start and a `to` of today or later would be extended, changing a closed past.
  */
 function checkNewRange(
   window: DateWindow,
@@ -233,8 +239,9 @@ export const addLocationClosure = defineWriteOp(
 );
 
 /**
- * GA-6, GT-2: replaces closure `closureId` by [from, to] with `reason` (delete + add in one
- * transaction, under the rules of both). Same permissions as addLocationClosure (the location is
+ * GA-6, GT-2: replaces closure `closureId` by [from, to] with `reason`, in one transaction, under
+ * the rules of add and delete: the stored first day kept → the row is updated in place (same id);
+ * another first day → delete (from today on) + add (new id). Same permissions as addLocationClosure (the location is
  * the closure's, read from the database). location.schedule_version. Returns the id of the closure
  * now holding [from, to] and the new version.
  * - 2: as addLocationClosure; the reason key is required (R7-3 (a));

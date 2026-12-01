@@ -242,7 +242,7 @@ describe('FR-011 (1)(2) add and delete', () => {
   });
 });
 
-describe('GA-6 overlap, ongoing and ended ranges, update = delete + add', () => {
+describe('GA-6 overlap, ongoing and ended ranges, update (in place when the start is kept, else delete + add)', () => {
   it('GA-6 overlapping closure rejected with message naming the existing range', async () => {
     const b = await newLocation();
     await insertClosure(b.locationId, '2026-12-07', '2026-12-09');
@@ -423,6 +423,22 @@ describe('GA-6 overlap, ongoing and ended ranges, update = delete + add', () => 
       expect(await closuresOf(f.locationId)).toEqual([['[2026-12-08,2026-12-11)', 'Sửa điện']]);
     });
 
+    it('boundary: a range starting today, start kept, last day changed → in place, same id', async () => {
+      const b = await newLocation();
+      const id = await insertClosure(b.locationId, '2026-12-10', '2026-12-12', 'Sửa điện');
+      expect(
+        await updateLocationClosure(
+          owner,
+          updateInput(id, '2026-12-10', '2026-12-15', 'Sửa điện'),
+          ctx(DEC_10),
+        ),
+      ).toEqual({ ok: true, id, newVersion: 2 });
+      expect(await closuresOf(b.locationId)).toEqual([['[2026-12-10,2026-12-16)', 'Sửa điện']]);
+      const [row] = await other.sql<{ id: string }[]>`
+        SELECT id FROM location_closure WHERE location_id = ${b.locationId}`;
+      expect(row!.id).toBe(id);
+    });
+
     it('(d) a past start other than the stored one → pastStart, unchanged', async () => {
       const f = await ongoing();
       const before = await locationSnapshot(other, f.locationId);
@@ -483,7 +499,41 @@ describe('GA-6 overlap, ongoing and ended ranges, update = delete + add', () => 
     });
   });
 
-  it('GA-6 update = delete + add in one transaction (failure leaves original)', async () => {
+  it('GA-6 update in place (start kept) in one transaction: failure at the version bump leaves the row and the version', async () => {
+    const b = await newLocation();
+    const id = await insertClosure(b.locationId, '2026-12-08', '2026-12-12', 'Sửa điện');
+    // A test-only trigger fails the UPDATE of the location row (bumpVersion, after the in-place
+    // UPDATE of the closure) when schedule_version is 4242; no test hook needed.
+    await other.sql`UPDATE location SET schedule_version = 4242 WHERE id = ${b.locationId}`;
+    await other.sql`
+      CREATE FUNCTION test_fail_t027() RETURNS trigger LANGUAGE plpgsql AS $$
+      BEGIN RAISE EXCEPTION 'test: fail at the version bump'; END $$`;
+    await other.sql`
+      CREATE TRIGGER test_fail_t027 BEFORE UPDATE ON location FOR EACH ROW
+      WHEN (OLD.schedule_version = 4242) EXECUTE FUNCTION test_fail_t027()`;
+    try {
+      const before = await locationSnapshot(other, b.locationId);
+      const spy = querySpy(db());
+      const error = await rejected(
+        updateLocationClosure(
+          owner,
+          updateInput(id, '2026-12-08', '2026-12-20', 'Mất nước', 4242),
+          { db: spy.client, now: DEC_10 },
+        ),
+      );
+      expect(error.code).toBe('INTERNAL_ERROR');
+      // The in-place UPDATE of the closure did run before the failing bump.
+      const writes = spy.statements.filter((q) => /^\s*UPDATE\b/i.test(q));
+      expect(writes[0]).toMatch(/^\s*UPDATE location_closure\b/);
+      expect(writes[1]).toMatch(/^\s*UPDATE "location" SET "schedule_version"/);
+      expect(await locationSnapshot(other, b.locationId)).toEqual(before);
+    } finally {
+      await other.sql`DROP TRIGGER test_fail_t027 ON location`;
+      await other.sql`DROP FUNCTION test_fail_t027()`;
+    }
+  });
+
+  it('GA-6 update with another start = delete + add in one transaction (failure leaves original)', async () => {
     const b = await newLocation();
     const future = await insertClosure(b.locationId, '2026-12-20', '2026-12-21', 'Cũ');
     const ongoing = await insertClosure(b.locationId, '2026-12-08', '2026-12-12', 'Sửa điện');
