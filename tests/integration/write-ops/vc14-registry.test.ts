@@ -8,13 +8,78 @@
 //   - an exported write op outside LOCK_EXEMPT_OPS (createLocation, createService), creations
 //     included (createBarber), has no row in cases.ts, or its row has no lockTarget (RP-2, R2-3);
 //   - plus stale entries: a row or a registered op that the barrel does not export.
+//   - an exported write op, LOCK_EXEMPT_OPS included, has no row in cases.ts (T033, owner review
+//     round 3): VC-3 / VC-4 / VC-13 / FR-016 only run on rows.
 // The rules are a pure function so that control cases can feed it broken inputs.
+// T033 (VC-14 (1)-(3), FR-016, RP-2, RP-10) pins the exact lists, by hand from plan "Giao diện"
+// (API table plus the two update* ops of GT-2): EXPECTED_WRITE_OPS and EXPECTED_READ_OPS.
 import { describe, expect, it } from 'vitest';
-import { listWriteOps, writeOpMeta, type WriteOpMeta } from '../../../src/server/catalog/define-op';
+import { ACTION_RULES } from '../../../src/server/auth/authorize';
+import {
+  listWriteOps,
+  writeOpMeta,
+  type VersionUnit,
+  type WriteOpMeta,
+} from '../../../src/server/catalog/define-op';
 import * as catalog from '../../../src/server/catalog/index';
 import * as internal from '../../../src/server/catalog/internal';
 import { LOCK_EXEMPT_OPS, WRITE_CASES } from './cases';
-import { READ_CASES } from './read-cases';
+import { READ_CASES, readCaseTitle, type ReadScope } from './read-cases';
+
+/**
+ * Every write op of F1 with its version unit, by hand from the plan's API table ("Version" column;
+ * null = creation) plus updateLocationClosure and updateBarberTimeOff (GT-2, TĐ-4). 23 ops.
+ */
+const EXPECTED_WRITE_OPS: Readonly<Record<string, VersionUnit | null>> = {
+  createLocation: null,
+  updateLocation: 'location.version',
+  setLocationActive: 'location.version',
+  deleteLocation: 'location.version',
+  createService: null,
+  updateService: 'service.version',
+  setServiceActive: 'service.version',
+  deleteService: 'service.version',
+  createBarber: null,
+  renameBarber: 'barber.version',
+  setBarberActive: 'barber.version',
+  deleteBarber: 'barber.version',
+  setBarberServices: 'barber.services_version',
+  setOpeningHours: 'location.schedule_version',
+  saveTemplateDay: 'barber.schedule_version',
+  saveException: 'barber.schedule_version',
+  deleteException: 'barber.schedule_version',
+  addLocationClosure: 'location.schedule_version',
+  updateLocationClosure: 'location.schedule_version',
+  deleteLocationClosure: 'location.schedule_version',
+  addBarberTimeOff: 'barber.schedule_version',
+  updateBarberTimeOff: 'barber.schedule_version',
+  deleteBarberTimeOff: 'barber.schedule_version',
+};
+
+/**
+ * Every read op with its scope (read-cases.ts): `target` / `list` = admin reads of matrix D1
+ * (actor, fr016-permissions); `public` = the customer read (no actor, allowlisted DTO);
+ * `internal` = server-internal reads for F3/F4 (no actor, exported by internal.ts only, B-47).
+ * Plan "Giao diện" names listServiceAudit, listServices, getWeekSchedule, publicCatalog and three
+ * internal reads; listLocations, getLocation, listBarbers, getBarber (D1 "Xem cơ sở, thợ") and
+ * loadScheduleData (B-51) are not in its table (report P4-T033, "Điểm cần quyết").
+ */
+const EXPECTED_READ_OPS: Readonly<Record<string, ReadScope>> = {
+  listLocations: 'list',
+  getLocation: 'target',
+  listServices: 'list',
+  listServiceAudit: 'target',
+  listBarbers: 'target',
+  getBarber: 'target',
+  getWeekSchedule: 'target',
+  publicCatalog: 'public',
+  loadScheduleData: 'internal',
+  eligibleBarbers: 'internal',
+  computeAvailability: 'internal',
+  possibleStarts: 'internal',
+};
+
+const sorted = (names: Iterable<string>) => [...names].sort();
 
 /** What the rules look at; a row is reduced to the fields the rules need. */
 type RegistryInput = {
@@ -58,6 +123,9 @@ function registryProblems(input: RegistryInput): string[] {
     }
     if (meta.versionUnit === null && !input.createOps.includes(meta.name)) {
       problems.push(`${meta.name}: versionUnit null but not in CREATE_OPS`);
+    }
+    if (!row) {
+      problems.push(`${meta.name}: write op without a row in cases.ts (T033, exempt ops included)`);
     }
     if (!row && !input.lockExempt.includes(meta.name)) {
       problems.push(
@@ -125,6 +193,87 @@ describe('VC-14 registry, barrel and test tables agree', () => {
     expect(functionsOf(internal)).toEqual(internalRows);
     const barrel = functionsOf(catalog);
     expect(internalRows.filter((name) => barrel.includes(name))).toEqual([]);
+  });
+
+  it('VC-14 exported write ops equal EXPECTED_WRITE_OPS exactly', () => {
+    const exported = Object.entries({ ...catalog, ...internal })
+      .filter(([, value]) => typeof value === 'function' && writeOpMeta(value) !== undefined)
+      .map(([name]) => name);
+    expect(Object.keys(EXPECTED_WRITE_OPS)).toHaveLength(23);
+    expect(sorted(exported)).toEqual(sorted(Object.keys(EXPECTED_WRITE_OPS)));
+    expect(sorted(listWriteOps().map((m) => m.name))).toEqual(
+      sorted(Object.keys(EXPECTED_WRITE_OPS)),
+    );
+    // VC-14 (2)(3), RP-10: each op checks the version unit of the plan.
+    const units = Object.fromEntries(listWriteOps().map((m) => [m.name, m.versionUnit]));
+    expect(units).toEqual(EXPECTED_WRITE_OPS);
+  });
+
+  it('VC-14 READ_OPS equals EXPECTED_READ_OPS exactly, each read-cases.ts row with its scope', () => {
+    expect(sorted(catalog.READ_OPS)).toEqual(sorted(Object.keys(EXPECTED_READ_OPS)));
+    for (const row of READ_CASES) {
+      expect(row.scope, `${readCaseTitle(row)} scope`).toBe(EXPECTED_READ_OPS[row.name]);
+    }
+    expect(sorted(new Set(READ_CASES.map((row) => row.name)))).toEqual(
+      sorted(Object.keys(EXPECTED_READ_OPS)),
+    );
+  });
+
+  it('VC-14 every op with versionUnit has VC-3/VC-4 rows; every update op has a VC-13 row', () => {
+    for (const [name, unit] of Object.entries(EXPECTED_WRITE_OPS)) {
+      const row = WRITE_CASES.find((r) => r.op.writeOp.name === name);
+      if (unit === null) continue;
+      // vc03 and vc04 run every row whose op has a versionUnit; vc03 needs unitId.
+      expect(row?.unitId, `${name}: VC-3/VC-4 row with unitId`).toBeTypeOf('function');
+      const kind = row!.op.writeOp.kind;
+      if (kind === 'update' || kind === 'setActive' || kind === 'replace') {
+        expect(row!.noOpInput, `${name}: VC-13 row (noOpInput)`).toBeTypeOf('function');
+      }
+    }
+  });
+
+  it('VC-14 only createLocation/createService/createBarber have versionUnit null', () => {
+    const creations = listWriteOps()
+      .filter((m) => m.versionUnit === null)
+      .map((m) => m.name);
+    expect(sorted(creations)).toEqual(['createBarber', 'createLocation', 'createService']);
+    expect(sorted(catalog.CREATE_OPS)).toEqual(sorted(creations));
+  });
+
+  it('VC-14 every write op except the exempt list has a lockTarget row (RP-2)', () => {
+    const withoutLock = Object.keys(EXPECTED_WRITE_OPS).filter(
+      (name) => !WRITE_CASES.find((r) => r.op.writeOp.name === name)?.lockTarget,
+    );
+    expect(withoutLock).toEqual([...LOCK_EXEMPT_OPS]);
+  });
+
+  it('VC-14 every exported write op has a cases.ts row (exempt ops included)', () => {
+    expect(sorted(WRITE_CASES.map((r) => r.op.writeOp.name))).toEqual(
+      sorted(Object.keys(EXPECTED_WRITE_OPS)),
+    );
+  });
+
+  it('FR-016 every write and read op has a permission row', () => {
+    // fr016-permissions runs every row of cases.ts (all write ops, checked just above) and every
+    // target/list row of read-cases.ts through matrix D1; the internal and public rows are
+    // matched there against hand-written lists.
+    for (const name of Object.keys(EXPECTED_WRITE_OPS)) {
+      const action = WRITE_CASES.find((r) => r.op.writeOp.name === name)?.op.writeOp.action;
+      expect(Object.hasOwn(ACTION_RULES, action ?? ''), `${name} action in D1`).toBe(true);
+    }
+    for (const [name, scope] of Object.entries(EXPECTED_READ_OPS)) {
+      const rows = READ_CASES.filter((r) => r.name === name);
+      expect(rows.length, `${name} has a read-cases.ts row`).toBeGreaterThan(0);
+      for (const r of rows) {
+        if (scope === 'internal' || scope === 'public') expect(r.action).toBe('-');
+        else expect(Object.hasOwn(ACTION_RULES, r.action), `${name} action in D1`).toBe(true);
+      }
+    }
+  });
+
+  it('B-57 read-cases.ts rows have unique test titles', () => {
+    const titles = READ_CASES.map(readCaseTitle);
+    expect(titles.filter((t, i) => titles.indexOf(t) !== i)).toEqual([]);
   });
 
   it('RP-2 LOCK_EXEMPT_OPS is exactly createLocation and createService (createBarber must lock)', () => {
@@ -231,6 +380,23 @@ describe('VC-14 control cases (broken inputs are reported)', () => {
       'getBarber: in READ_OPS but not an exported function',
     ],
   ];
+
+  it('control: an exported exempt op (createLocation) without a row is reported (T033)', () => {
+    const createLocation = meta({
+      name: 'createLocation',
+      action: 'createLocation',
+      versionUnit: null,
+      kind: 'create',
+    });
+    const input: RegistryInput = {
+      ...good,
+      exports: { ...good.exports, createLocation: fn(createLocation) },
+      registered: [...good.registered, createLocation],
+    };
+    expect(registryProblems(input)).toEqual([
+      'createLocation: write op without a row in cases.ts (T033, exempt ops included)',
+    ]);
+  });
 
   for (const [label, patch, problem] of broken) {
     it(`control: ${label} is reported`, () => {

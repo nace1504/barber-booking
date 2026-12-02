@@ -24,7 +24,7 @@ import {
   OTHER_LOCATION_ID,
 } from './fake-ops';
 import { outcomeOf } from './helpers';
-import { READ_CASES, type ReadCase } from './read-cases';
+import { READ_CASES, readCaseTitle, type ReadCase } from './read-cases';
 
 /**
  * Rows of matrix D1; the internal reads (no actor, F3/F4) and the public read (no actor, customers,
@@ -167,8 +167,9 @@ async function checkWriteRow(row: WriteCase): Promise<void> {
 }
 
 async function checkReadRow(row: ReadCase): Promise<void> {
+  const title = readCaseTitle(row);
   if (row.scope === 'internal' || row.scope === 'public') {
-    throw new Error(`FR-016: ${row.name} is ${row.scope}, not in D1`);
+    throw new Error(`FR-016: ${title} is ${row.scope}, not in D1`);
   }
   const scope = row.scope;
   for (const who of WHO) {
@@ -178,15 +179,14 @@ async function checkReadRow(row: ReadCase): Promise<void> {
     const got = await outcomeOf(row.call({ db: runtime }, actor, row.validInput(fixture)));
     if (got.code !== want) {
       throw new Error(
-        `FR-016: ${row.name} (${row.action}) as ${who} gave ${got.code}, expected ${want}`,
+        `FR-016: ${title} (${row.action}) as ${who} gave ${got.code}, expected ${want}`,
         { cause: got.error },
       );
     }
     if (want !== 'ok') expect(got.status).toBe(STATUS[want]);
   }
   if (row.scope === 'list') return;
-  if (!row.missingInput)
-    throw new Error(`FR-016: ${row.name} has no missingInput in read-cases.ts`);
+  if (!row.missingInput) throw new Error(`FR-016: ${title} has no missingInput in read-cases.ts`);
   for (const who of WHO) {
     const fixture = await row.setup(other);
     const actor = actorFor(who, row.locationOf(fixture));
@@ -194,7 +194,7 @@ async function checkReadRow(row: ReadCase): Promise<void> {
     const got = await outcomeOf(row.call({ db: runtime }, actor, row.missingInput(fixture)));
     if (got.code !== want) {
       throw new Error(
-        `FR-016: ${row.name} on a missing id as ${who} gave ${got.code}, expected ${want}`,
+        `FR-016: ${title} on a missing id as ${who} gave ${got.code}, expected ${want}`,
         { cause: got.error },
       );
     }
@@ -254,7 +254,7 @@ describe('FR-016 every write and read op follows matrix D1', () => {
     });
   }
   for (const row of ADMIN_READ_CASES) {
-    it(`FR-016 read ${row.name} × {owner, manager own, manager other, null} and 404 before 403`, async () => {
+    it(`FR-016 read ${readCaseTitle(row)} × {owner, manager own, manager other, null} and 404 before 403`, async () => {
       await checkReadRow(row);
     });
   }

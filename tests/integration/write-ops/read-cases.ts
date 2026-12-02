@@ -51,6 +51,8 @@ export type ReadScope = 'target' | 'list' | 'internal' | 'public';
 export interface ReadCase<F = unknown, I = unknown> {
   /** Exported function name, listed in READ_OPS. */
   readonly name: string;
+  /** Tells apart two rows of the same function (B-57: getWeekSchedule by location / barber). */
+  readonly label?: string;
   /** Permission action of matrix D1 (key of ACTION_RULES); '-' for an `internal` or `public` row. */
   readonly action: string;
   readonly scope: ReadScope;
@@ -64,6 +66,11 @@ export interface ReadCase<F = unknown, I = unknown> {
   missingInput?(fixture: F): I;
   /** Location of the entity read (null for chain-wide entities); "manager of own location". */
   locationOf(fixture: F): string | null;
+}
+
+/** Name of a row in test titles and messages: the function, plus its label if any (B-57). */
+export function readCaseTitle(row: Pick<ReadCase, 'name' | 'label'>): string {
+  return row.label ? `${row.name} (${row.label})` : row.name;
 }
 
 /** Keeps the fixture/input types of a row while storing it in READ_CASES. */
@@ -149,6 +156,7 @@ export const READ_CASES: readonly ReadCase[] = [
   // T032: the week of a location, then the week of one barber (location from the database).
   readCase<BarberFixture, { locationId: string; weekStart: string }>({
     name: 'getWeekSchedule',
+    label: 'by location',
     action: 'getWeekSchedule',
     scope: 'target',
     setup: (db) => insertBarberFixture(db),
@@ -159,6 +167,7 @@ export const READ_CASES: readonly ReadCase[] = [
   }),
   readCase<BarberFixture, { barberId: string; weekStart: string }>({
     name: 'getWeekSchedule',
+    label: 'by barber',
     action: 'getWeekSchedule',
     scope: 'target',
     setup: (db) => insertBarberFixture(db),
