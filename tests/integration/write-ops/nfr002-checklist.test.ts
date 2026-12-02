@@ -1,19 +1,25 @@
 // T033, NFR-002 (POLICIES P2): every constraint of FR-001..FR-016 (FR-013 moved to F3) has at least
 // one row that sends a violating request straight to the service layer (no UI, no Server Action):
 // the call must be rejected with the expected code (and HTTP status of the plan's error table) and
-// the whole database must be unchanged (every table of the public schema, every column, as JSON).
+// the whole database must be unchanged (every table of the public schema, every column).
 //
-// The rows are checked against EXPECTED_CONSTRAINT_IDS, written by hand from the acceptance
-// criteria of the spec that reject or forbid something, plus the rejections added after G1 (B-27,
-// TĐ-4). A missing id is red; a row with an id outside the list is red too.
+// EXPECTED_CONSTRAINT_IDS is written by hand from the spec: (a) the acceptance criteria that reject
+// or forbid something, "FR-nnn (k)"; (b) the rules stated only in the description of an FR or in
+// matrix D1, "FR-nnn (mô tả: ...)" (review T033); (c) the rejections added after G1 (B-27, TĐ-4).
+// A missing id is red; a row with an id outside the list is red too.
 //
-// Criteria with no rejection (not in the list): FR-001 (1)(4)(6), FR-002 (1)(3)(5)(7)(8),
-// FR-003 (1)(2), FR-004 (1)(5)(6), FR-005 (1)(2), FR-006 (all: visibility and reactivation,
-// T016/T018/T020/T031), FR-007 (1)(3)(4), FR-008 (1)(5)(7), FR-009 (1)(2)(3)(5), FR-010 (3),
-// FR-011 (1)(2)(3), FR-012 (all: reads, T032), FR-014 (all: computation, T029), FR-015 (all:
-// eligibility and customer list, T030/T031), FR-016 (4) (owner accepted). FR-016 (5) is a
-// "never shown" rule of the public read, not a request to reject: public-catalog.test.ts (T031)
-// checks the allowlisted DTO. D1 read restrictions beyond FR-003 (3) are in fr016-permissions.
+// Not in the list (no request to reject, or not an F1 rule; see the report P4-T033.md):
+// FR-001 (1)(4)(6), FR-002 (1)(3)(5)(7)(8), FR-003 (1)(2), FR-004 (1)(5)(6), FR-005 (1)(2), FR-006
+// (visibility and reactivation, T016/T018/T020/T031), FR-007 (1)(3)(4) and "an entity that ever had
+// an appointment can only be deactivated" (F3-5: F1 has no appointments), FR-008 (1)(5)(7),
+// FR-009 (1)(2)(3)(5), FR-010 (3), FR-011 (1)(2)(3) and "a closure / time off wins over hours"
+// (computation, T029), FR-012 (reads, T032), FR-014 (computation, T029), FR-015 (eligibility and
+// customer list, T030/T031), FR-016 (4) (owner accepted). FR-016 (5) and the description's "customers
+// do not see reasons, inactive state, the log" are a "never returned" rule of the public read, not a
+// request to reject: public-catalog.test.ts (T031) checks the allowlisted DTO. "Same day" of
+// FR-008/FR-010 is FR-008 (2) / FR-010 (1) (an end before the start is the only way to cross
+// midnight). Plan-level rules that are not in the spec (closure overlap, text lengths, R7-3 keys)
+// are tested by their task (T015-T028).
 import { beforeAll, describe, expect, it } from 'vitest';
 import type { Actor } from '../../../src/server/auth/actor';
 import { listWriteOps } from '../../../src/server/catalog/define-op';
@@ -32,10 +38,12 @@ import {
   type WriteCase,
 } from './cases';
 import { OTHER_LOCATION_ID } from './fake-ops';
+import { READ_CASES, readCaseTitle, type ReadCase } from './read-cases';
 
 /**
  * Constraint ids, by hand from spec F1 (see the report P4-T033.md for the sentence of each). The
- * number in brackets is the acceptance criterion; TĐ-4 has two rejections, named by their rule.
+ * number in brackets is the acceptance criterion; "mô tả" names a rule of the FR description or of
+ * matrix D1; TĐ-4 has two rejections, named by their rule.
  */
 const EXPECTED_CONSTRAINT_IDS: readonly string[] = [
   'FR-001 (2)', // duplicate location name (case and edge spaces ignored)
@@ -45,11 +53,13 @@ const EXPECTED_CONSTRAINT_IDS: readonly string[] = [
   'FR-002 (2)', // duplicate service name
   'FR-002 (4)', // duration outside {30, 60, ..., 240}
   'FR-002 (6)', // price not a positive integer
+  'FR-002 (mô tả: tên bắt buộc)', // "tên (bắt buộc ...)"
   'FR-003 (3)', // a manager or a customer opens the service log
   'FR-003 (4)', // editing or deleting a log entry
   'FR-004 (2)', // barber without a location, or in an inactive location
   'FR-004 (3)', // changing or adding the location of a barber
   'FR-004 (4)', // duplicate barber name in the location (inactive barbers included)
+  'FR-004 (mô tả: tên hiển thị bắt buộc)', // "tên hiển thị (bắt buộc)"
   'FR-005 (3)', // assigning an inactive service
   'FR-007 (2)', // deleting a location that still has a barber (active or inactive)
   'FR-008 (2)', // opening after closing
@@ -58,15 +68,21 @@ const EXPECTED_CONSTRAINT_IDS: readonly string[] = [
   'FR-008 (6)', // new hours leave a template shift outside (D19)
   'FR-008 (8)', // new hours leave a future exception shift outside (D19)
   'FR-008 (9)', // D19 with two barbers: one message listing both
+  'FR-008 (mô tả: Thứ Hai..Chủ Nhật)', // "cho từng thứ (Thứ Hai đến Chủ Nhật)"
+  'FR-008 (mô tả: đóng cửa hoặc một khoảng)', // "mỗi thứ chọn một trong hai"
   'FR-009 (4)', // an exception with no shift
+  'FR-009 (mô tả: Thứ Hai..Chủ Nhật)', // "mỗi thứ" of the weekly template
   'FR-010 (1)', // shift start not before end, or not on a 30-minute mark
   'FR-010 (2)', // overlapping shifts of one barber on one day
   'FR-010 (4)', // shift outside the opening hours (template or exception)
   'FR-010 (5)', // shift on a closed weekday
   'FR-011 (4)', // adding, editing or deleting a closure, time off or exception before today
+  'FR-011 (mô tả: D7 ngày liên tiếp)', // "một hoặc nhiều ngày liên tiếp": from after to
   'FR-016 (1)', // a manager acting on another location
   'FR-016 (2)', // a manager creating, editing, deactivating, deleting a location or a service
   'FR-016 (3)', // any write without signing in
+  'FR-016 (mô tả, D1: đọc cơ sở khác)', // "chỉ thao tác trên dữ liệu của cơ sở đó"; D1 "Xem ..."
+  'FR-016 (mô tả, D1: đọc quản trị khi chưa đăng nhập)', // "Khách chỉ đọc được danh sách dành cho khách"
   'B-27', // a date after today + 365 days (exception, closure, time off; add and edit)
   'TĐ-4 (end before today)', // editing an ongoing range so that it ends before today
   'TĐ-4 (new start before today)', // moving the start of a range to a day before today
@@ -82,10 +98,10 @@ const DAY = {
   nextMonday: '2026-12-14',
   freeFrom: '2026-12-20',
   freeTo: '2026-12-22',
+  /** A Sunday (closed in every scene). */
+  nextSunday: '2026-12-13',
   /** today + 366 (today + 365 = 2027-12-10 is the last day accepted, B-27). */
   tooFar: '2027-12-11',
-  /** A Monday after today + 365. */
-  tooFarMonday: '2027-12-13',
 } as const;
 
 type Expected = ErrorCode | `pg:${string}`;
@@ -110,6 +126,11 @@ interface ConstraintRow<F = unknown> {
   readonly realClock?: boolean;
   /** Overrides the default call `catalog[op](actor, input, ctx)`. */
   readonly call?: Call;
+  /**
+   * The violating input without its violation (rows rejecting an extra key): run after the
+   * rejection, it must be accepted, so the key alone caused the rejection (review T033).
+   */
+  acceptedInput?(fixture: F): unknown;
 }
 
 function row<F>(r: ConstraintRow<F>): ConstraintRow {
@@ -259,14 +280,31 @@ const exception = (barberId: string, date: string, shifts: [string, string][]) =
 
 // Message fragments (spec wording or the field named, NFR-001).
 const MSG = {
-  nameTaken: /đã (có|tồn tại)/i,
+  locationNameTaken: /^Tên cơ sở đã tồn tại/,
+  serviceNameTaken: /^Tên dịch vụ đã tồn tại/,
+  barberNameTaken: /^Tên thợ đã tồn tại ở cơ sở này/,
+  unknownField: /^Dữ liệu gửi lên có trường không được phép$/,
+  forbidden: /không có quyền/,
+  signIn: /đăng nhập/,
+  /** Exceptions (shifts.ts): "Không thể thay đổi ngoại lệ của ngày đã qua (...)". */
+  exceptionPast:
+    /^Không thể thay đổi ngoại lệ của ngày đã qua \(07\/12\/2026\)\. Hãy chọn ngày từ hôm nay \(10\/12\/2026\) trở đi$/,
+  /** Closures and time off: the new range starts before today. */
+  rangePastStart:
+    /^Không thể khai báo ngày nghỉ bắt đầu từ ngày đã qua \(09\/12\/2026\)\. Hãy chọn ngày bắt đầu từ hôm nay \(10\/12\/2026\) trở đi$/,
+  /** Closures and time off: the stored range ended before today. */
+  rangeEnded:
+    /đã kết thúc nên không thể sửa hoặc xóa\. Chỉ sửa, xóa được ngày nghỉ còn kéo dài tới hôm nay \(10\/12\/2026\) trở đi$/,
+  shiftOverlap: /^Ca làm việc bị trùng với ca khác/,
+  nameRequired: /^Tên không được để trống/,
+  fromAfterTo: /^Ngày bắt đầu nghỉ phải trước hoặc trùng ngày kết thúc nghỉ/,
+  weekday: /^Thứ trong tuần không hợp lệ \(từ Thứ Hai đến Chủ Nhật\)$/,
   phone: /số điện thoại/i,
   address: /địa chỉ/i,
   duration: /30 phút/i,
   price: /giá/i,
-  pastDay: /hôm nay/i,
   tooFar: /365 ngày tới/,
-  endBeforeToday: /Ngày kết thúc nghỉ không thể trước hôm nay/,
+  endBeforeToday: /^Ngày kết thúc nghỉ không thể trước hôm nay \(10\/12\/2026\)/,
 };
 
 // --- Hand-written rows ---------------------------------------------------------------------------
@@ -280,8 +318,23 @@ const HAND_ROWS: readonly ConstraintRow[] = [
     setup: twoLocations,
     violatingInput: (f) => locationInput({ name: `  ${f.b.name.toLowerCase()} ` }),
     expectedCode: 'RULE_VIOLATION',
-    message: MSG.nameTaken,
+    message: MSG.locationNameTaken,
   }),
+  ...(['name', 'phone'] as const).map((field) =>
+    row({
+      id: 'FR-001 (3)',
+      label: `createLocation without ${field}`,
+      op: 'createLocation',
+      setup: async () => ({}),
+      violatingInput: () => {
+        const input: Record<string, unknown> = locationInput();
+        delete input[field];
+        return input;
+      },
+      expectedCode: 'VALIDATION_ERROR',
+      message: field === 'name' ? MSG.nameRequired : MSG.phone,
+    }),
+  ),
   row({
     id: 'FR-001 (3)',
     label: 'createLocation without address',
@@ -341,7 +394,7 @@ const HAND_ROWS: readonly ConstraintRow[] = [
       expectedVersion: 1,
     }),
     expectedCode: 'RULE_VIOLATION',
-    message: MSG.nameTaken,
+    message: MSG.locationNameTaken,
   }),
   // FR-002
   row({
@@ -355,7 +408,7 @@ const HAND_ROWS: readonly ConstraintRow[] = [
     },
     violatingInput: (name) => serviceInput({ name: ` ${name.toLowerCase()}  ` }),
     expectedCode: 'RULE_VIOLATION',
-    message: MSG.nameTaken,
+    message: MSG.serviceNameTaken,
   }),
   row({
     id: 'FR-002 (2)',
@@ -367,9 +420,9 @@ const HAND_ROWS: readonly ConstraintRow[] = [
     }),
     violatingInput: (f) => updateServiceInput(f.own.serviceId, f.taken.toLowerCase()),
     expectedCode: 'RULE_VIOLATION',
-    message: MSG.nameTaken,
+    message: MSG.serviceNameTaken,
   }),
-  ...([45, 270, 60.5, undefined] as const).map((durationMin) =>
+  ...([0, -30, 45, 270, 60.5, undefined] as const).map((durationMin) =>
     row({
       id: 'FR-002 (4)',
       label: `createService with duration ${durationMin ?? '(missing)'}`,
@@ -389,10 +442,10 @@ const HAND_ROWS: readonly ConstraintRow[] = [
     expectedCode: 'VALIDATION_ERROR',
     message: MSG.duration,
   }),
-  ...([0, 100_000.5, 'abc', 'từ 200000'] as const).map((priceVnd) =>
+  ...([0, 100_000.5, 'abc', 'từ 200000', undefined] as const).map((priceVnd) =>
     row({
       id: 'FR-002 (6)',
-      label: `createService with price ${String(priceVnd)}`,
+      label: `createService with price ${priceVnd ?? '(missing)'}`,
       op: 'createService',
       setup: async () => ({}),
       violatingInput: () => serviceInput({ priceVnd }),
@@ -462,7 +515,7 @@ const HAND_ROWS: readonly ConstraintRow[] = [
     setup: async () => ({}),
     violatingInput: () => ({ displayName: 'Minh' }),
     expectedCode: 'VALIDATION_ERROR',
-    message: /cơ sở/i,
+    message: /^Chưa chọn cơ sở cho thợ$/,
   }),
   row({
     id: 'FR-004 (2)',
@@ -475,7 +528,7 @@ const HAND_ROWS: readonly ConstraintRow[] = [
     },
     violatingInput: (f) => ({ locationId: f.locationId, displayName: 'Minh' }),
     expectedCode: 'RULE_VIOLATION',
-    message: /ngừng/i,
+    message: /^Cơ sở đang ngừng hoạt động, hãy kích hoạt lại cơ sở trước khi thêm thợ$/,
   }),
   row({
     id: 'FR-004 (3)',
@@ -492,7 +545,13 @@ const HAND_ROWS: readonly ConstraintRow[] = [
       expectedVersion: 1,
     }),
     expectedCode: 'VALIDATION_ERROR',
-    message: /không được phép/,
+    message: MSG.unknownField,
+    // The same input without locationId: the stored name again, a no-op that is accepted.
+    acceptedInput: (f) => ({
+      barberId: f.barber.barberId,
+      displayName: f.barber.name,
+      expectedVersion: 1,
+    }),
   }),
   row({
     id: 'FR-004 (3)',
@@ -509,7 +568,8 @@ const HAND_ROWS: readonly ConstraintRow[] = [
       expectedVersion: 1,
     }),
     expectedCode: 'VALIDATION_ERROR',
-    message: /không được phép/,
+    message: MSG.unknownField,
+    acceptedInput: (f) => ({ barberId: f.barber.barberId, active: true, expectedVersion: 1 }),
   }),
   row({
     id: 'FR-004 (4)',
@@ -518,7 +578,7 @@ const HAND_ROWS: readonly ConstraintRow[] = [
     setup: (db) => insertBarberFixture(db, 'Minh'),
     violatingInput: (f) => ({ locationId: f.locationId, displayName: f.name.toLowerCase() }),
     expectedCode: 'RULE_VIOLATION',
-    message: MSG.nameTaken,
+    message: MSG.barberNameTaken,
   }),
   row({
     id: 'FR-004 (4)',
@@ -538,7 +598,7 @@ const HAND_ROWS: readonly ConstraintRow[] = [
       expectedVersion: 1,
     }),
     expectedCode: 'RULE_VIOLATION',
-    message: MSG.nameTaken,
+    message: MSG.barberNameTaken,
   }),
   // FR-005
   row({
@@ -622,7 +682,8 @@ const HAND_ROWS: readonly ConstraintRow[] = [
       ranges: [{ open: '13:00', close: '20:00' }],
     }),
     expectedCode: 'VALIDATION_ERROR',
-    message: /không được phép/,
+    message: MSG.unknownField,
+    acceptedInput: (f) => hours(f.locationId, '08:00', '12:00'),
   }),
   row({
     id: 'FR-008 (6)',
@@ -703,7 +764,7 @@ const HAND_ROWS: readonly ConstraintRow[] = [
         ['11:00', '15:00'],
       ]),
     expectedCode: 'RULE_VIOLATION',
-    message: /trùng/i,
+    message: MSG.shiftOverlap,
   }),
   row({
     id: 'FR-010 (2)',
@@ -716,7 +777,7 @@ const HAND_ROWS: readonly ConstraintRow[] = [
         ['11:00', '15:00'],
       ]),
     expectedCode: 'RULE_VIOLATION',
-    message: /trùng/i,
+    message: MSG.shiftOverlap,
   }),
   row({
     id: 'FR-010 (4)',
@@ -745,6 +806,15 @@ const HAND_ROWS: readonly ConstraintRow[] = [
     expectedCode: 'RULE_VIOLATION',
     message: /đóng cửa Chủ Nhật/,
   }),
+  row({
+    id: 'FR-010 (5)',
+    label: 'saveException on Sunday 13/12/2026 (closed)',
+    op: 'saveException',
+    setup: (db) => scene(db),
+    violatingInput: (f) => exception(f.barberId, DAY.nextSunday, [['09:00', '12:00']]),
+    expectedCode: 'RULE_VIOLATION',
+    message: /^Cơ sở đóng cửa Chủ Nhật nên không khai báo được ca ngoại lệ ngày 13\/12\/2026/,
+  }),
   // FR-011 (4): today is 10/12/2026 (NOW).
   row({
     id: 'FR-011 (4)',
@@ -753,7 +823,7 @@ const HAND_ROWS: readonly ConstraintRow[] = [
     setup: (db) => scene(db),
     violatingInput: (f) => exception(f.barberId, DAY.pastMonday, [['09:00', '12:00']]),
     expectedCode: 'RULE_VIOLATION',
-    message: MSG.pastDay,
+    message: MSG.exceptionPast,
   }),
   row({
     id: 'FR-011 (4)',
@@ -762,7 +832,7 @@ const HAND_ROWS: readonly ConstraintRow[] = [
     setup: (db) => scene(db, { exception: { date: DAY.pastMonday, shift: ['09:00', '12:00'] } }),
     violatingInput: (f) => ({ barberId: f.barberId, date: DAY.pastMonday, expectedVersion: 1 }),
     expectedCode: 'RULE_VIOLATION',
-    message: MSG.pastDay,
+    message: MSG.exceptionPast,
   }),
   row({
     id: 'FR-011 (4)',
@@ -776,7 +846,7 @@ const HAND_ROWS: readonly ConstraintRow[] = [
       expectedVersion: 1,
     }),
     expectedCode: 'RULE_VIOLATION',
-    message: MSG.pastDay,
+    message: MSG.rangePastStart,
   }),
   row({
     id: 'FR-011 (4)',
@@ -791,7 +861,7 @@ const HAND_ROWS: readonly ConstraintRow[] = [
       expectedVersion: 1,
     }),
     expectedCode: 'RULE_VIOLATION',
-    message: MSG.pastDay,
+    message: MSG.rangeEnded,
   }),
   row({
     id: 'FR-011 (4)',
@@ -800,7 +870,7 @@ const HAND_ROWS: readonly ConstraintRow[] = [
     setup: (db) => scene(db, { closure: ENDED }),
     violatingInput: (f) => ({ closureId: f.closureId, expectedVersion: 1 }),
     expectedCode: 'RULE_VIOLATION',
-    message: MSG.pastDay,
+    message: MSG.rangeEnded,
   }),
   row({
     id: 'FR-011 (4)',
@@ -814,7 +884,7 @@ const HAND_ROWS: readonly ConstraintRow[] = [
       expectedVersion: 1,
     }),
     expectedCode: 'RULE_VIOLATION',
-    message: MSG.pastDay,
+    message: MSG.rangePastStart,
   }),
   row({
     id: 'FR-011 (4)',
@@ -828,7 +898,7 @@ const HAND_ROWS: readonly ConstraintRow[] = [
       expectedVersion: 1,
     }),
     expectedCode: 'RULE_VIOLATION',
-    message: MSG.pastDay,
+    message: MSG.rangeEnded,
   }),
   row({
     id: 'FR-011 (4)',
@@ -837,7 +907,7 @@ const HAND_ROWS: readonly ConstraintRow[] = [
     setup: (db) => scene(db, { timeOff: ENDED }),
     violatingInput: (f) => ({ timeOffId: f.timeOffId, expectedVersion: 1 }),
     expectedCode: 'RULE_VIOLATION',
-    message: MSG.pastDay,
+    message: MSG.rangeEnded,
   }),
   // TĐ-4: the stored range 08/12-12/12/2026 is ongoing on 10/12/2026.
   row({
@@ -882,7 +952,7 @@ const HAND_ROWS: readonly ConstraintRow[] = [
       expectedVersion: 1,
     }),
     expectedCode: 'RULE_VIOLATION',
-    message: MSG.pastDay,
+    message: MSG.rangePastStart,
   }),
   row({
     id: 'TĐ-4 (new start before today)',
@@ -896,15 +966,15 @@ const HAND_ROWS: readonly ConstraintRow[] = [
       expectedVersion: 1,
     }),
     expectedCode: 'RULE_VIOLATION',
-    message: MSG.pastDay,
+    message: MSG.rangePastStart,
   }),
   // B-27: today + 365 = 10/12/2027.
   row({
     id: 'B-27',
-    label: 'saveException on 13/12/2027',
+    label: 'saveException on 11/12/2027 (today + 366, a Saturday)',
     op: 'saveException',
     setup: (db) => scene(db),
-    violatingInput: (f) => exception(f.barberId, DAY.tooFarMonday, [['09:00', '12:00']]),
+    violatingInput: (f) => exception(f.barberId, DAY.tooFar, [['09:00', '12:00']]),
     expectedCode: 'RULE_VIOLATION',
     message: MSG.tooFar,
   }),
@@ -965,6 +1035,150 @@ const HAND_ROWS: readonly ConstraintRow[] = [
     expectedCode: 'RULE_VIOLATION',
     message: MSG.tooFar,
   }),
+  // --- Rules of the FR descriptions and of matrix D1 (review T033) ----------------------------
+  row({
+    id: 'FR-002 (mô tả: tên bắt buộc)',
+    label: 'createService without name',
+    op: 'createService',
+    setup: async () => ({}),
+    violatingInput: () => {
+      const input: Record<string, unknown> = serviceInput();
+      delete input.name;
+      return input;
+    },
+    expectedCode: 'VALIDATION_ERROR',
+    message: MSG.nameRequired,
+  }),
+  row({
+    id: 'FR-002 (mô tả: tên bắt buộc)',
+    label: 'updateService with a blank name',
+    op: 'updateService',
+    setup: (db) => insertServiceFixture(db),
+    violatingInput: (f) => updateServiceInput(f.serviceId, '   '),
+    expectedCode: 'VALIDATION_ERROR',
+    message: MSG.nameRequired,
+  }),
+  row({
+    id: 'FR-004 (mô tả: tên hiển thị bắt buộc)',
+    label: 'createBarber without displayName',
+    op: 'createBarber',
+    setup: (db) => insertLocationFixture(db),
+    violatingInput: (f) => ({ locationId: f.locationId }),
+    expectedCode: 'VALIDATION_ERROR',
+    message: MSG.nameRequired,
+  }),
+  row({
+    id: 'FR-004 (mô tả: tên hiển thị bắt buộc)',
+    label: 'renameBarber to a blank name',
+    op: 'renameBarber',
+    setup: (db) => insertBarberFixture(db),
+    violatingInput: (f) => ({ barberId: f.barberId, displayName: '  ', expectedVersion: 1 }),
+    expectedCode: 'VALIDATION_ERROR',
+    message: MSG.nameRequired,
+  }),
+  ...([0, 8] as const).map((weekday) =>
+    row({
+      id: 'FR-008 (mô tả: Thứ Hai..Chủ Nhật)',
+      label: `setOpeningHours on weekday ${weekday}`,
+      op: 'setOpeningHours',
+      setup: (db) => insertLocationFixture(db),
+      violatingInput: (f) => ({ ...hours(f.locationId, '08:00', '20:00'), weekday }),
+      expectedCode: 'VALIDATION_ERROR',
+      message: MSG.weekday,
+    }),
+  ),
+  row({
+    id: 'FR-008 (mô tả: đóng cửa hoặc một khoảng)',
+    label: 'setOpeningHours with neither closed nor open',
+    op: 'setOpeningHours',
+    setup: (db) => insertLocationFixture(db),
+    violatingInput: (f) => ({ locationId: f.locationId, weekday: MON, expectedVersion: 1 }),
+    expectedCode: 'VALIDATION_ERROR',
+    message: /^Hãy chọn mở cửa hoặc đóng cửa cho ngày này$/,
+  }),
+  row({
+    id: 'FR-008 (mô tả: đóng cửa hoặc một khoảng)',
+    label: 'setOpeningHours closed and with a range',
+    op: 'setOpeningHours',
+    setup: (db) => insertLocationFixture(db),
+    violatingInput: (f) => ({ ...hours(f.locationId, '08:00', '20:00'), closed: true }),
+    expectedCode: 'VALIDATION_ERROR',
+    message: MSG.unknownField,
+    acceptedInput: (f) => ({
+      locationId: f.locationId,
+      weekday: MON,
+      closed: true,
+      expectedVersion: 1,
+    }),
+  }),
+  ...([0, 8] as const).map((weekday) =>
+    row({
+      id: 'FR-009 (mô tả: Thứ Hai..Chủ Nhật)',
+      label: `saveTemplateDay on weekday ${weekday}`,
+      op: 'saveTemplateDay',
+      setup: (db) => scene(db),
+      violatingInput: (f) => template(f.barberId, [['09:00', '12:00']], weekday),
+      expectedCode: 'VALIDATION_ERROR',
+      message: MSG.weekday,
+    }),
+  ),
+  row({
+    id: 'FR-011 (mô tả: D7 ngày liên tiếp)',
+    label: 'addLocationClosure from 22/12 to 20/12/2026',
+    op: 'addLocationClosure',
+    setup: (db) => scene(db),
+    violatingInput: (f) => ({
+      locationId: f.locationId,
+      from: DAY.freeTo,
+      to: DAY.freeFrom,
+      expectedVersion: 1,
+    }),
+    expectedCode: 'VALIDATION_ERROR',
+    message: MSG.fromAfterTo,
+  }),
+  row({
+    id: 'FR-011 (mô tả: D7 ngày liên tiếp)',
+    label: 'updateLocationClosure from 22/12 to 20/12/2026',
+    op: 'updateLocationClosure',
+    setup: (db) => scene(db),
+    violatingInput: (f) => ({
+      closureId: f.closureId,
+      from: DAY.freeTo,
+      to: DAY.freeFrom,
+      reason: null,
+      expectedVersion: 1,
+    }),
+    expectedCode: 'VALIDATION_ERROR',
+    message: MSG.fromAfterTo,
+  }),
+  row({
+    id: 'FR-011 (mô tả: D7 ngày liên tiếp)',
+    label: 'addBarberTimeOff from 22/12 to 20/12/2026',
+    op: 'addBarberTimeOff',
+    setup: (db) => scene(db),
+    violatingInput: (f) => ({
+      barberId: f.barberId,
+      from: DAY.freeTo,
+      to: DAY.freeFrom,
+      expectedVersion: 1,
+    }),
+    expectedCode: 'VALIDATION_ERROR',
+    message: MSG.fromAfterTo,
+  }),
+  row({
+    id: 'FR-011 (mô tả: D7 ngày liên tiếp)',
+    label: 'updateBarberTimeOff from 22/12 to 20/12/2026',
+    op: 'updateBarberTimeOff',
+    setup: (db) => scene(db),
+    violatingInput: (f) => ({
+      timeOffId: f.timeOffId,
+      from: DAY.freeTo,
+      to: DAY.freeFrom,
+      expectedVersion: 1,
+    }),
+    expectedCode: 'VALIDATION_ERROR',
+    message: MSG.fromAfterTo,
+  }),
 ];
 
 // --- FR-016 (1)(2)(3): one row per write op of cases.ts (its fixture and valid input) ----------
@@ -998,8 +1212,34 @@ function fromWriteCase(
     realClock: true,
     call: (ctx, a, input) => c.call(ctx, a, input),
     expectedCode,
+    message: expectedCode === 'UNAUTHENTICATED' ? MSG.signIn : MSG.forbidden,
   };
 }
+
+/** FR-016 description and D1 "Xem ...": one row per admin read of read-cases.ts. */
+function fromReadCase(
+  c: ReadCase,
+  id: string,
+  who: string,
+  actor: Actor | null,
+  expectedCode: 'FORBIDDEN' | 'UNAUTHENTICATED',
+): ConstraintRow {
+  return {
+    id,
+    label: `${readCaseTitle(c)} as ${who}`,
+    op: c.name,
+    setup: (db) => c.setup(db),
+    violatingInput: (f) => c.validInput(f),
+    actor: () => actor,
+    realClock: true,
+    call: (ctx, a, input) => c.call(ctx, a, input),
+    expectedCode,
+    message: expectedCode === 'UNAUTHENTICATED' ? MSG.signIn : MSG.forbidden,
+  };
+}
+
+/** Admin reads (matrix D1); internal and public reads take no actor. */
+const ADMIN_READ_CASES = READ_CASES.filter((c) => c.scope === 'target' || c.scope === 'list');
 
 /** Manager of the row's location when it has one (FR-016 (2): even their own), else another. */
 const managerOfTarget = (c: WriteCase) => (f: unknown) => {
@@ -1017,6 +1257,26 @@ const PERMISSION_ROWS: readonly ConstraintRow[] = [
     fromWriteCase(c, 'FR-016 (2)', 'a manager', managerOfTarget(c)),
   ),
   ...WRITE_CASES.map((c) => fromWriteCase(c, 'FR-016 (3)', 'nobody signed in', () => null)),
+  // A `target` read names one entity: a manager of another location is refused. A `list` read
+  // (listLocations, listServices) is filtered instead, checked in fr016-permissions.
+  ...ADMIN_READ_CASES.filter((c) => c.scope === 'target').map((c) =>
+    fromReadCase(
+      c,
+      'FR-016 (mô tả, D1: đọc cơ sở khác)',
+      'a manager of another location',
+      manager(OTHER_LOCATION_ID),
+      'FORBIDDEN',
+    ),
+  ),
+  ...ADMIN_READ_CASES.map((c) =>
+    fromReadCase(
+      c,
+      'FR-016 (mô tả, D1: đọc quản trị khi chưa đăng nhập)',
+      'nobody signed in',
+      null,
+      'UNAUTHENTICATED',
+    ),
+  ),
 ];
 
 const CONSTRAINT_ROWS: readonly ConstraintRow[] = [...HAND_ROWS, ...PERMISSION_ROWS];
@@ -1102,9 +1362,12 @@ async function checkRow(r: ConstraintRow): Promise<void> {
     const pattern = typeof r.message === 'function' ? r.message(fixture) : r.message;
     expect(got.message, `${title} message`).toMatch(pattern);
   }
-  const after = await databaseSnapshot(migrator);
-  if (JSON.stringify(after) !== JSON.stringify(before)) {
-    throw new Error(`${title}: rejected but the database changed`);
+  expect(await databaseSnapshot(migrator), `${title}: rejected but the database changed`).toEqual(
+    before,
+  );
+  if (r.acceptedInput) {
+    const accepted = await outcome(call(ctx, actor, r.acceptedInput(fixture)));
+    expect(accepted.code, `${title}: the same input without the violation`).toBe('ok');
   }
 }
 
@@ -1201,6 +1464,19 @@ describe('NFR-002 control cases (broken rows and tables are reported)', () => {
       message: undefined,
     });
     await expect(checkRow(leaky)).rejects.toThrow('rejected but the database changed');
+  });
+
+  it('control: an accepted input that is still rejected is reported', async () => {
+    const strict = row({
+      ...someRow,
+      label: 'control: accepted input rejected too',
+      setup: async () => ({}),
+      violatingInput: () => locationInput({ phone: '12345' }),
+      acceptedInput: () => locationInput({ phone: 'abc' }),
+      expectedCode: 'VALIDATION_ERROR',
+      message: undefined,
+    });
+    await expect(checkRow(strict)).rejects.toThrow('the same input without the violation');
   });
 
   it('control: a row naming a function the catalog does not export is reported', () => {

@@ -11,8 +11,16 @@ import { beforeAll, describe, expect, it } from 'vitest';
 import type { Actor } from '../../../src/server/auth/actor';
 import { ACTION_RULES } from '../../../src/server/auth/authorize';
 import type { DbClient } from '../../../src/server/db/client';
+import { AppError } from '../../../src/server/errors';
 import { useFreshDb } from '../helpers/db';
-import { TARGETLESS_CREATE_OPS, TEST_OWNER, WRITE_CASES, type WriteCase } from './cases';
+import {
+  insertLocationFixture,
+  TARGETLESS_CREATE_OPS,
+  TEST_OWNER,
+  WRITE_CASES,
+  type LocationFixture,
+  type WriteCase,
+} from './cases';
 import {
   barberCreateRow,
   barberRenameRow,
@@ -24,7 +32,7 @@ import {
   OTHER_LOCATION_ID,
 } from './fake-ops';
 import { outcomeOf } from './helpers';
-import { READ_CASES, readCaseTitle, type ReadCase } from './read-cases';
+import { READ_CASES, readCase, readCaseTitle, type ReadCase } from './read-cases';
 
 /**
  * Rows of matrix D1; the internal reads (no actor, F3/F4) and the public read (no actor, customers,
@@ -184,6 +192,18 @@ async function checkReadRow(row: ReadCase): Promise<void> {
       );
     }
     if (want !== 'ok') expect(got.status).toBe(STATUS[want]);
+    // A `list` read with a location (listLocations) filters instead of refusing (review T033,
+    // security): the fixture's entity is listed for the owner and its manager, and never for a
+    // manager of another location. Chain-wide lists (listServices, locationOf null) are exempt.
+    const location = row.locationOf(fixture);
+    if (scope === 'list' && location !== null && want === 'ok') {
+      const listed = JSON.stringify(got.value).includes(location);
+      if (listed !== (who !== 'managerOther')) {
+        throw new Error(
+          `FR-016: ${title} as ${who} ${listed ? 'lists' : 'does not list'} the location of the fixture`,
+        );
+      }
+    }
   }
   if (row.scope === 'list') return;
   if (!row.missingInput) throw new Error(`FR-016: ${title} has no missingInput in read-cases.ts`);
@@ -310,6 +330,34 @@ describe('FR-016 control cases (fake ops)', () => {
       await checkReadRow(row);
     });
   }
+
+  // A list read by location: the correct fake keeps a manager's own location only.
+  const fakeListRow = (filters: boolean) =>
+    readCase<LocationFixture, Record<string, never>>({
+      name: filters ? 'fakeListOwnLocations' : 'fakeListAllLocations',
+      action: 'listLocations',
+      scope: 'list',
+      setup: (db) => insertLocationFixture(db),
+      call: async (ctx, actor) => {
+        if (!actor) throw new AppError('UNAUTHENTICATED');
+        const rows = await ctx.db!.sql<{ id: string }[]>`SELECT id FROM location ORDER BY id`;
+        return filters && actor.role === 'manager'
+          ? rows.filter((r) => r.id === actor.locationId)
+          : rows;
+      },
+      validInput: () => ({}),
+      locationOf: (f) => f.locationId,
+    });
+
+  it('control: a list read that keeps a manager to their own location passes (review T033)', async () => {
+    await checkReadRow(fakeListRow(true));
+  });
+
+  it('control: a list read that shows a manager every location is reported (review T033)', async () => {
+    await expect(checkReadRow(fakeListRow(false))).rejects.toThrow(
+      'FR-016: fakeListAllLocations as managerOther lists the location of the fixture',
+    );
+  });
 
   it('control: a correct fake createBarber passes, including the missing-location check (R2-2)', async () => {
     await checkWriteRow(barberCreateRow(fakeCreateBarber));

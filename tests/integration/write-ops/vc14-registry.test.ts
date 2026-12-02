@@ -1,15 +1,14 @@
 // T013b, VC-14 (framework; the exact list is fixed at T033), RP-2, QĐ-G2-1: the catalog barrel,
 // the write-op registry and the test tables stay in step. Red when:
 //   - an exported function is neither in READ_OPS nor declared through defineWriteOp;
-//   - an op with a versionUnit has no row in cases.ts;
+//   - an exported write op, LOCK_EXEMPT_OPS included, has no row in cases.ts (one rule since
+//     T033: VC-3 / VC-4 / VC-13 / FR-016 / RP-2 only run on rows);
 //   - an update / setActive / replace op has no noOpInput (VC-13 (b));
 //   - an op with versionUnit = null is not in CREATE_OPS;
 //   - a read op of READ_OPS has no row in read-cases.ts (or is not exported);
-//   - an exported write op outside LOCK_EXEMPT_OPS (createLocation, createService), creations
-//     included (createBarber), has no row in cases.ts, or its row has no lockTarget (RP-2, R2-3);
+//   - a row has no lockTarget and its op is outside LOCK_EXEMPT_OPS (createLocation,
+//     createService; createBarber must lock) (RP-2, R2-3);
 //   - plus stale entries: a row or a registered op that the barrel does not export.
-//   - an exported write op, LOCK_EXEMPT_OPS included, has no row in cases.ts (T033, owner review
-//     round 3): VC-3 / VC-4 / VC-13 / FR-016 only run on rows.
 // The rules are a pure function so that control cases can feed it broken inputs.
 // T033 (VC-14 (1)-(3), FR-016, RP-2, RP-10) pins the exact lists, by hand from plan "Giao diện"
 // (API table plus the two update* ops of GT-2): EXPECTED_WRITE_OPS and EXPECTED_READ_OPS.
@@ -115,22 +114,16 @@ function registryProblems(input: RegistryInput): string[] {
   const rows = new Map(input.writeRows.map((row) => [row.name, row]));
   for (const meta of writeOps.values()) {
     const row = rows.get(meta.name);
-    if (meta.versionUnit !== null && !row) {
-      problems.push(`${meta.name}: has versionUnit ${meta.versionUnit} but no row in cases.ts`);
-    }
     if (NEEDS_NO_OP.has(meta.kind) && !row?.hasNoOp) {
       problems.push(`${meta.name}: ${meta.kind} op without noOpInput in cases.ts (VC-13)`);
     }
     if (meta.versionUnit === null && !input.createOps.includes(meta.name)) {
       problems.push(`${meta.name}: versionUnit null but not in CREATE_OPS`);
     }
+    // One rule for a missing row (review T033): it covers versioned ops (VC-3/VC-4), ops outside
+    // LOCK_EXEMPT_OPS (RP-2) and the exempt ones (VC-13/FR-016 run on rows only).
     if (!row) {
       problems.push(`${meta.name}: write op without a row in cases.ts (T033, exempt ops included)`);
-    }
-    if (!row && !input.lockExempt.includes(meta.name)) {
-      problems.push(
-        `${meta.name}: write op without a row in cases.ts and not in LOCK_EXEMPT_OPS (RP-2)`,
-      );
     }
   }
   for (const row of input.writeRows) {
@@ -232,6 +225,16 @@ describe('VC-14 registry, barrel and test tables agree', () => {
     }
   });
 
+  it('VC-14 every write op checks the D1 action of its own name (all 23)', () => {
+    // Review T033 (security): an op declared with another op's action would be authorized by the
+    // wrong rule of matrix D1 (e.g. a location op under a barber rule).
+    const mismatched = listWriteOps()
+      .filter((m) => m.action !== m.name)
+      .map((m) => `${m.name} → ${m.action}`);
+    expect(listWriteOps()).toHaveLength(23);
+    expect(mismatched).toEqual([]);
+  });
+
   it('VC-14 only createLocation/createService/createBarber have versionUnit null', () => {
     const creations = listWriteOps()
       .filter((m) => m.versionUnit === null)
@@ -244,7 +247,7 @@ describe('VC-14 registry, barrel and test tables agree', () => {
     const withoutLock = Object.keys(EXPECTED_WRITE_OPS).filter(
       (name) => !WRITE_CASES.find((r) => r.op.writeOp.name === name)?.lockTarget,
     );
-    expect(withoutLock).toEqual([...LOCK_EXEMPT_OPS]);
+    expect(sorted(withoutLock)).toEqual(sorted(LOCK_EXEMPT_OPS));
   });
 
   it('VC-14 every exported write op has a cases.ts row (exempt ops included)', () => {
@@ -332,7 +335,7 @@ describe('VC-14 control cases (broken inputs are reported)', () => {
     [
       'versioned op without a row',
       { writeRows: good.writeRows.filter((r) => r.name !== 'renameBarber') },
-      'renameBarber: has versionUnit barber.version but no row in cases.ts',
+      'renameBarber: write op without a row in cases.ts (T033, exempt ops included)',
     ],
     [
       'update op without noOpInput',
@@ -367,7 +370,7 @@ describe('VC-14 control cases (broken inputs are reported)', () => {
     [
       'exported createBarber without a row (R2-3)',
       { writeRows: good.writeRows.filter((r) => r.name !== 'createBarber') },
-      'createBarber: write op without a row in cases.ts and not in LOCK_EXEMPT_OPS (RP-2)',
+      'createBarber: write op without a row in cases.ts (T033, exempt ops included)',
     ],
     [
       'defined but not exported',
