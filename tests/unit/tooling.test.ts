@@ -1,0 +1,238 @@
+import { spawnSync } from 'node:child_process';
+import { existsSync, readFileSync } from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { ESLint } from 'eslint';
+import { describe, expect, it } from 'vitest';
+import vitestConfig from '../../vitest.config';
+
+const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
+
+type InlineProject = {
+  test?: { name?: string; include?: string[]; passWithNoTests?: boolean; env?: object };
+};
+
+function inlineProjects(): InlineProject[] {
+  const projects = (vitestConfig.test?.projects ?? []) as unknown[];
+  return projects.filter((p): p is InlineProject => typeof p === 'object' && p !== null);
+}
+
+function runCheckSh(args: string[], env: NodeJS.ProcessEnv = process.env) {
+  return spawnSync('bash', ['scripts/check.sh', ...args], { cwd: root, env, encoding: 'utf8' });
+}
+
+/**
+ * Environment for a nested Vitest process: VITEST* variables of the current run are not
+ * inherited, and DATABASE_ADMIN_URL points to a closed port so that anything needing the
+ * database (the integration globalSetup) fails loudly instead of silently using it.
+ */
+function nestedVitestEnv(): NodeJS.ProcessEnv {
+  // Cast: Next.js types declare NODE_ENV as required in ProcessEnv (T014).
+  const env = {} as NodeJS.ProcessEnv;
+  for (const [key, value] of Object.entries(process.env)) {
+    if (!key.startsWith('VITEST')) env[key] = value;
+  }
+  env.DATABASE_ADMIN_URL = 'postgres://nobody:none@127.0.0.1:1/postgres';
+  return env;
+}
+
+const VITEST_BIN = path.join(root, 'node_modules', 'vitest', 'vitest.mjs');
+
+// Resolves the projects exactly as `vitest run` (no --project filter, i.e. `npm test`) would,
+// without running any test or globalSetup.
+const RESOLVE_PROJECTS_SCRIPT = `
+import { createVitest } from 'vitest/node';
+const vitest = await createVitest('test', { watch: false, run: true });
+const projects = vitest.projects.map((p) => ({
+  name: p.name,
+  groupOrder: p.config.sequence.groupOrder,
+  maxWorkers: p.config.maxWorkers,
+}));
+await vitest.close();
+console.log(JSON.stringify(projects));
+`;
+
+describe('tooling', () => {
+  it('TM-08 ESLint rejects dangerouslySetInnerHTML', { timeout: 60_000 }, async () => {
+    const eslint = new ESLint({ cwd: root });
+    const filePath = path.join(root, 'src', '__lint_probe__.tsx');
+
+    const [bad] = await eslint.lintText(
+      "export function Probe() {\n  return <div dangerouslySetInnerHTML={{ __html: '<b>x</b>' }} />;\n}\n",
+      { filePath },
+    );
+    expect(bad?.messages.map((m) => m.ruleId)).toContain('no-restricted-syntax');
+    expect(bad?.errorCount).toBeGreaterThan(0);
+
+    const [badProps] = await eslint.lintText(
+      "export const props = { dangerouslySetInnerHTML: { __html: 'x' } };\n",
+      { filePath },
+    );
+    expect(badProps?.errorCount).toBeGreaterThan(0);
+
+    const [good] = await eslint.lintText('export function Probe() {\n  return <div>x</div>;\n}\n', {
+      filePath,
+    });
+    expect(good?.errorCount).toBe(0);
+    expect(good?.fatalErrorCount).toBe(0);
+  });
+
+  it('NFR-003 test runner runs in UTC', () => {
+    expect(process.env.TZ).toBe('UTC');
+    expect(new Date(0).getTimezoneOffset()).toBe(0);
+    expect(Intl.DateTimeFormat().resolvedOptions().timeZone).toBe('UTC');
+  });
+
+  it('P5 npm test runs both unit and integration projects and passWithNoTests is off', () => {
+    const pkg = JSON.parse(readFileSync(path.join(root, 'package.json'), 'utf8')) as {
+      scripts: Record<string, string>;
+    };
+    // `npm test` must run every project: no --project filter, no --passWithNoTests escape hatch.
+    expect(pkg.scripts.test).toBe('vitest run');
+    expect(pkg.scripts['test:integration']).toBe('vitest run --project integration');
+    expect(pkg.scripts['test:unit']).toBe('vitest run --project unit');
+
+    expect(vitestConfig.test?.passWithNoTests).toBe(false);
+    const projects = inlineProjects();
+    expect(projects.map((p) => p.test?.name).sort()).toEqual(['integration', 'unit']);
+    for (const p of projects) expect(p.test?.passWithNoTests).not.toBe(true);
+
+    const integration = projects.find((p) => p.test?.name === 'integration');
+    expect(integration?.test?.include).toEqual(['tests/integration/**/*.test.ts']);
+    expect(integration?.test?.env).toMatchObject({ TZ: 'UTC', TEST_HOOKS: '1' });
+
+    // check.sh is what CI and the Stop hook call; it must run lint, typecheck and both projects
+    // (as `test:unit` + `test:integration` since T004, see the next test).
+    const checkSh = readFileSync(path.join(root, 'scripts', 'check.sh'), 'utf8');
+    expect(checkSh).toMatch(/^set -e$/m);
+    expect(checkSh).toMatch(/^npm run lint$/m);
+    expect(checkSh).toMatch(/^npm run typecheck$/m);
+    expect(checkSh).toMatch(/^npm run test:unit$/m);
+  });
+
+  it('P5 check.sh runs npm run test:integration', () => {
+    // T004: integration runs as its own Vitest invocation, so an empty or filtered-out
+    // integration project fails check.sh (passWithNoTests is off) instead of hiding behind
+    // the unit tests inside a combined `npm test` run.
+    const checkSh = readFileSync(path.join(root, 'scripts', 'check.sh'), 'utf8');
+    const commands = checkSh
+      .split('\n')
+      .map((line) => line.trim())
+      .filter((line) => /^npm\b/.test(line));
+    expect(commands).toEqual([
+      'npm run lint',
+      'npm run typecheck',
+      'npm run test:unit',
+      'npm run test:integration',
+    ]);
+    // No escape hatches on any command.
+    expect(checkSh).not.toMatch(/--if-present|--passWithNoTests|\|\|\s*true/);
+
+    const pkg = JSON.parse(readFileSync(path.join(root, 'package.json'), 'utf8')) as {
+      scripts: Record<string, string>;
+    };
+    expect(pkg.scripts['test:integration']).toBe('vitest run --project integration');
+  });
+
+  it(
+    'P5 npm test runs both projects in one Vitest run: vitest list exits 0 and lists unit and integration tests without the database',
+    { timeout: 60_000 },
+    () => {
+      // `vitest list` with the same configuration as `npm test` (all projects). It only collects
+      // test files: no test body runs (so this file does not recurse) and no globalSetup runs
+      // (DATABASE_ADMIN_URL points to a closed port and the listing still succeeds).
+      const run = spawnSync(process.execPath, [VITEST_BIN, 'list', '--json'], {
+        cwd: root,
+        env: nestedVitestEnv(),
+        encoding: 'utf8',
+        timeout: 50_000,
+      });
+      expect(run.status, run.stderr).toBe(0);
+      const tests = JSON.parse(run.stdout) as { name: string; file: string; projectName: string }[];
+      const byProject = (name: string) => tests.filter((t) => t.projectName === name);
+      expect(byProject('unit').length).toBeGreaterThan(0);
+      expect(byProject('integration').length).toBeGreaterThan(0);
+      expect(new Set(tests.map((t) => t.projectName))).toEqual(new Set(['unit', 'integration']));
+      expect(byProject('unit').some((t) => t.file.endsWith('tests/unit/tooling.test.ts'))).toBe(
+        true,
+      );
+      expect(
+        byProject('integration').some((t) => t.file.endsWith('tests/integration/db-setup.test.ts')),
+      ).toBe(true);
+    },
+  );
+
+  it(
+    'P5 npm test: projects with different maxWorkers have distinct sequence.groupOrder, unit before integration',
+    { timeout: 60_000 },
+    () => {
+      // Vitest only checks this rule when it schedules a run ("Projects ... have different
+      // 'maxWorkers' but same 'sequence.groupOrder'"), which `vitest list` never does. So the rule
+      // is checked here on the configuration resolved by Vitest itself, in a child process.
+      const run = spawnSync(
+        process.execPath,
+        ['--input-type=module', '-e', RESOLVE_PROJECTS_SCRIPT],
+        {
+          cwd: root,
+          env: nestedVitestEnv(),
+          encoding: 'utf8',
+          timeout: 50_000,
+        },
+      );
+      expect(run.status, run.stderr).toBe(0);
+      const projects = JSON.parse(run.stdout.trim().split('\n').at(-1) ?? '[]') as {
+        name: string;
+        groupOrder: number;
+        maxWorkers: number;
+      }[];
+      expect(projects.map((p) => p.name).sort()).toEqual(['integration', 'unit']);
+      const unit = projects.find((p) => p.name === 'unit')!;
+      const integration = projects.find((p) => p.name === 'integration')!;
+      expect(unit.groupOrder).toBeLessThan(integration.groupOrder);
+      // Same rule as Vitest's scheduler: one maxWorkers per group order.
+      for (const a of projects) {
+        for (const b of projects) {
+          if (a.groupOrder === b.groupOrder)
+            expect(a.maxWorkers, `${a.name}/${b.name}`).toBe(b.maxWorkers);
+        }
+      }
+    },
+  );
+
+  it('P5 package.json defines test:smoke', () => {
+    // The CI step (T003) runs `npm run test:smoke --if-present`: renaming or removing the script
+    // would silently skip the TH-1 smoke test.
+    const pkg = JSON.parse(readFileSync(path.join(root, 'package.json'), 'utf8')) as {
+      scripts: Record<string, string>;
+    };
+    expect(pkg.scripts['test:smoke']).toBe('node tests/smoke/th1-prod-start.mjs');
+    expect(existsSync(path.join(root, 'tests', 'smoke', 'th1-prod-start.mjs'))).toBe(true);
+    const ci = readFileSync(path.join(root, '.github', 'workflows', 'ci.yml'), 'utf8');
+    expect(ci).toMatch(/^\s*- run: npm run test:smoke --if-present\s*$/m);
+  });
+
+  it('QT-3 .github/workflows/ci.yml runs "bash scripts/check.sh --full"', () => {
+    // Read only: CI must run the concurrency tests 50 times, not the default 5.
+    const ci = readFileSync(path.join(root, '.github', 'workflows', 'ci.yml'), 'utf8');
+    expect(ci).toMatch(/^\s*- run: bash scripts\/check\.sh --full\s*$/m);
+    expect(ci).not.toMatch(/^\s*- run: bash scripts\/check\.sh\s*$/m);
+  });
+
+  it('QT-3 check.sh sets CONCURRENCY_RUNS=5 by default and 50 with --full; unknown argument exits non-zero', () => {
+    // An inherited value must not leak through: check.sh always decides.
+    const env = { ...process.env, CONCURRENCY_RUNS: '1' };
+
+    const byDefault = runCheckSh(['--print-config'], env);
+    expect(byDefault.status).toBe(0);
+    expect(byDefault.stdout.trim()).toBe('CONCURRENCY_RUNS=5');
+
+    const full = runCheckSh(['--full', '--print-config'], env);
+    expect(full.status).toBe(0);
+    expect(full.stdout.trim()).toBe('CONCURRENCY_RUNS=50');
+
+    const unknown = runCheckSh(['--fast', '--print-config'], env);
+    expect(unknown.status).not.toBe(0);
+    expect(unknown.stderr).toContain('unknown argument: --fast');
+    expect(unknown.stderr).toContain('Usage: bash scripts/check.sh');
+  });
+});

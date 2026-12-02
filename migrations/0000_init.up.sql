@@ -1,0 +1,1 @@
+-- 0000_init: empty baseline migration (T004). Proves the runner applies and reverts cleanly.
