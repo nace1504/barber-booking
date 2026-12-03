@@ -11,12 +11,12 @@ jobs:
     runs-on: ubuntu-latest
     environment: staging          # tạo trong Settings > Environments
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - run: 'echo "TODO - lệnh triển khai staging"'
   production:
     needs: staging
     runs-on: ubuntu-latest
     environment: production       # đặt Required reviewers = chủ dự án -> dừng chờ duyệt ở đây
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - run: 'echo "TODO - lệnh triển khai production"'
