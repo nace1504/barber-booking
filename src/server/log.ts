@@ -1,5 +1,6 @@
 // Structured logger: one JSON object per line, sensitive fields redacted (TM-14).
 // Never pass a request body; keys that look like credentials or personal data are replaced.
+import { findPgError } from './db/errors';
 
 export type LogLevel = 'debug' | 'info' | 'warn' | 'error';
 export type LogFields = Readonly<Record<string, unknown>>;
@@ -15,6 +16,19 @@ export function isSensitiveKey(key: string): boolean {
 
 /** A SQLSTATE is five characters, digits or upper-case letters (e.g. 23505, 55P03). */
 const SQLSTATE = /^[0-9A-Z]{5}$/;
+
+export type PgErrorFields = { sqlstate?: string; constraint?: string; table?: string };
+
+/**
+ * SQLSTATE, constraint and table of the first Postgres error in a cause chain (findPgError), the
+ * only database details a log line may carry (TM-14, C1). Exposed here so that src/app, which must
+ * not import src/server/db (B-49, Q5), can log them (runAction, T035a).
+ */
+export function pgErrorFields(error: unknown): PgErrorFields {
+  const pg = findPgError(error);
+  if (pg === undefined) return {};
+  return { sqlstate: pg.code, constraint: pg.constraint_name, table: pg.table_name };
+}
 
 type ErrorFields = Error & { code?: unknown; constraint_name?: unknown; table_name?: unknown };
 
