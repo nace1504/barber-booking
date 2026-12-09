@@ -8,11 +8,34 @@ permissions:
 jobs:
   check:
     runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          # Throwaway credentials for the one-shot CI container only; not a real secret.
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: ci-only-throwaway
+          POSTGRES_DB: postgres
+          POSTGRES_INITDB_ARGS: --locale=C.UTF-8 --encoding=UTF8
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    env:
+      DATABASE_ADMIN_URL: postgres://postgres:ci-only-throwaway@localhost:5432/postgres
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
-          node-version: 20
+          node-version: 24
           cache: npm
       - run: npm ci
-      - run: bash scripts/check.sh
+      - run: bash scripts/check.sh --full
+      - run: npx playwright install --with-deps chromium
+      - run: npm run test:smoke --if-present
+      - run: npm run test:e2e --if-present
+        env:
+          AUTH_DEV_STUB: '1'

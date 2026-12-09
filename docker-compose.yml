@@ -1,0 +1,25 @@
+# Local PostgreSQL 17 for development and integration tests (T004, ADR-0001, RP-3).
+# The default password `local-dev-only` is NOT a secret: it only protects this throwaway container,
+# which listens on 127.0.0.1 only. Override it with POSTGRES_PASSWORD (for example in a local .env
+# that docker compose reads) and set DATABASE_ADMIN_URL to match.
+name: barber-booking
+services:
+  db:
+    image: postgres:17
+    environment:
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-local-dev-only}
+      POSTGRES_DB: postgres
+      POSTGRES_INITDB_ARGS: --locale=C.UTF-8 --encoding=UTF8
+    ports:
+      - '127.0.0.1:5432:5432'
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+      - ./docker/initdb:/docker-entrypoint-initdb.d:ro
+    healthcheck:
+      test: ['CMD-SHELL', 'pg_isready -U postgres']
+      interval: 2s
+      timeout: 5s
+      retries: 15
+volumes:
+  pgdata:

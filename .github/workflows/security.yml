@@ -10,6 +10,10 @@ permissions:
 jobs:
   secrets:
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      # gitleaks-action lists the PR's commits through the API.
+      pull-requests: read
     steps:
       - uses: actions/checkout@v4
         with: { fetch-depth: 0 }
@@ -18,16 +22,30 @@ jobs:
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
   dependency-review:
-    if: github.event_name == 'pull_request'
+    # Needs Dependency graph + GitHub Advanced Security, which this private repo does not have.
+    # Enable by creating the repo variable ADVANCED_SECURITY=true; npm-audit covers dependencies meanwhile.
+    if: github.event_name == 'pull_request' && vars.ADVANCED_SECURITY == 'true'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
       - uses: actions/dependency-review-action@v4
         with:
           fail-on-severity: high
+  npm-audit:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - run: npm audit --audit-level=high
   codeql:
+    # Code scanning needs GitHub Advanced Security on private repos, which this repo does not have.
+    # Enable by creating the repo variable ADVANCED_SECURITY=true (public repo or Advanced Security).
+    if: vars.ADVANCED_SECURITY == 'true'
     runs-on: ubuntu-latest
     permissions:
+      actions: read
       contents: read
       security-events: write
     strategy:
