@@ -3,7 +3,7 @@ import { existsSync, readFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { ESLint } from 'eslint';
-import { describe, expect, it } from 'vitest';
+import { beforeAll, describe, expect, it } from 'vitest';
 import * as nextPhases from 'next/constants';
 import nextConfig from '../../next.config';
 import vitestConfig from '../../vitest.config';
@@ -100,6 +100,196 @@ describe('tooling', () => {
       const config = nextConfig(phase) as { experimental?: Record<string, unknown> };
       expect(config.experimental?.allowDevelopmentBuild ?? false, phase).toBe(false);
     }
+  });
+
+  describe('TM-03 src/app never imports or re-exports catalog internal functions', () => {
+    // B-49 (Q5, R6-G1): reverse check of the src/app block of eslint.config.mjs. Each red case is
+    // linted alone as src/app/__lint_probe__.ts (a file that does not exist) and must fail with
+    // the given rule; each green case must pass. The probe sits at src/app/, so a relative path
+    // to src/server starts with "../".
+    const IMPORTS = 'no-restricted-imports';
+    const SYNTAX = 'no-restricted-syntax';
+    const INTERNAL_NAMES = [
+      'loadScheduleData',
+      'eligibleBarbers',
+      'computeAvailability',
+      'possibleStarts',
+      'MAX_SCHEDULE_RANGE_DAYS',
+      'DayRange',
+      'Interval',
+      'ScheduleData',
+    ];
+    const red: [label: string, code: string, rule: string][] = [
+      // Path of internal.ts: alias, relative, with extension, multi-line, other case.
+      ['internal path, alias', "import { x } from '@/server/catalog/internal';", IMPORTS],
+      ['internal path, relative', "import { x } from '../server/catalog/internal';", IMPORTS],
+      [
+        'internal path, deep relative',
+        "import { x } from '../../src/server/catalog/internal';",
+        IMPORTS,
+      ],
+      [
+        'internal path, .ts extension',
+        "import { x } from '@/server/catalog/internal.ts';",
+        IMPORTS,
+      ],
+      ['internal path, side-effect import', "import '@/server/catalog/internal';", IMPORTS],
+      ['internal path, default import', "import x from '@/server/catalog/internal';", IMPORTS],
+      [
+        'internal path, multi-line',
+        "import {\n  x,\n  y,\n} from\n  '@/server/catalog/internal';",
+        IMPORTS,
+      ],
+      ['internal path, upper case', "import { x } from '@/Server/Catalog/Internal';", IMPORTS],
+      [
+        'internal path behind eslint-disable (noInlineConfig, R8-2)',
+        "// eslint-disable-next-line no-restricted-imports\nimport { x } from '@/server/catalog/internal';",
+        IMPORTS,
+      ],
+      [
+        'internal path, backslash',
+        "import { x } from '..\\\\server\\\\catalog\\\\internal';",
+        IMPORTS,
+      ],
+      // Other deep paths of the catalog.
+      ['eligibility, alias', "import { x } from '@/server/catalog/eligibility';", IMPORTS],
+      ['availability, relative', "import { x } from '../server/catalog/availability';", IMPORTS],
+      ['schedule-data, alias', "import { x } from '@/server/catalog/schedule-data';", IMPORTS],
+      [
+        'barrel by its file name (deep path)',
+        "import { x } from '@/server/catalog/index';",
+        IMPORTS,
+      ],
+      [
+        'import type from a deep path',
+        "import type { X } from '@/server/catalog/availability';",
+        IMPORTS,
+      ],
+      // Internal names, whatever the module (barrel, other file, package), also renamed or typed.
+      ...INTERNAL_NAMES.map((name): [string, string, string] => [
+        `internal name ${name} from the barrel`,
+        `import { ${name} } from '@/server/catalog';`,
+        IMPORTS,
+      ]),
+      [
+        'internal name renamed',
+        "import { possibleStarts as starts } from '@/lib/anything';",
+        IMPORTS,
+      ],
+      [
+        'internal name, import type',
+        "import type { ScheduleData } from '@/server/catalog';",
+        IMPORTS,
+      ],
+      ['internal name, inline type', "import { type DayRange } from '../lib/x';", IMPORTS],
+      ['namespace import of the barrel', "import * as catalog from '@/server/catalog';", IMPORTS],
+      // server/db and server/test-hooks (Q5): no way to build a service ctx.
+      ['server/db, alias', "import { db } from '@/server/db/client';", IMPORTS],
+      ['server/db, barrel path', "import { x } from '@/server/db';", IMPORTS],
+      ['server/db, relative', "import { runWriteTx } from '../server/db/tx';", IMPORTS],
+      ['server/db, import type', "import type { WriteContext } from '@/server/db/tx';", IMPORTS],
+      ['server/test-hooks, alias', "import { hooks } from '@/server/test-hooks';", IMPORTS],
+      [
+        'server/test-hooks, relative',
+        "import { hooks } from '../server/test-hooks/index';",
+        IMPORTS,
+      ],
+      // Re-exports (R6-G1), even of an allowed barrel name.
+      ['re-export of an allowed name', "export { renameBarber } from '@/server/catalog';", SYNTAX],
+      ['re-export renamed', "export { renameBarber as rename } from '@/server/catalog';", SYNTAX],
+      ['re-export type', "export type { Actor } from '@/server/auth/actor';", SYNTAX],
+      ['export *', "export * from '@/server/catalog';", SYNTAX],
+      ['export * as', "export * as catalog from '@/server/catalog';", SYNTAX],
+      [
+        're-export of an internal name',
+        "export { loadScheduleData } from '@/server/catalog/internal';",
+        SYNTAX,
+      ],
+      // Rules of the other blocks still apply in src/app (options repeated, not replaced).
+      ['tests/ import (R9-G4)', "import { x } from '../../tests/helpers';", IMPORTS],
+      [
+        'sql.unsafe (R7-1)',
+        "export const f = (sql: { unsafe: (q: string) => void }) => sql.unsafe('x');",
+        SYNTAX,
+      ],
+      [
+        'x.file (R8-1)',
+        "export const f = (sql: { file: (q: string) => void }) => sql.file('x');",
+        SYNTAX,
+      ],
+      [
+        'dangerouslySetInnerHTML props (TM-08)',
+        "export const p = { dangerouslySetInnerHTML: { __html: 'x' } };",
+        SYNTAX,
+      ],
+    ];
+    const green: [label: string, code: string][] = [
+      [
+        'barrel, alias',
+        "import { renameBarber } from '@/server/catalog';\nexport const f = renameBarber;",
+      ],
+      [
+        'barrel, relative',
+        "import { renameBarber } from '../server/catalog';\nexport const f = renameBarber;",
+      ],
+      [
+        'barrel, import type',
+        "import type { WeekSchedule } from '@/server/catalog';\nexport type W = WeekSchedule;",
+      ],
+      [
+        'actor and errors',
+        "import { getActor } from '@/server/auth/actor';\nimport { AppError } from '@/server/errors';\nexport const g = [getActor, AppError];",
+      ],
+      ['package import', "import { z } from 'zod';\nexport const s = z.string();"],
+      ['local export without source', 'const a = 1;\nexport { a };\nexport const b = 2;'],
+      [
+        'a name that only contains an internal name',
+        "import { loadScheduleDataLabel } from '@/lib/x';\nexport const l = loadScheduleDataLabel;",
+      ],
+    ];
+    const filePath = path.join(root, 'src', 'app', '__lint_probe__.ts');
+    let eslint: ESLint;
+    const lint = async (code: string) => (await eslint.lintText(code, { filePath }))[0]!;
+
+    beforeAll(() => {
+      eslint = new ESLint({ cwd: root });
+    });
+
+    it.each(red)('red: %s', { timeout: 60_000 }, async (_label, code, rule) => {
+      const result = await lint(code);
+      expect(result.fatalErrorCount, JSON.stringify(result.messages)).toBe(0);
+      expect(result.errorCount).toBeGreaterThan(0);
+      expect(result.messages.map((m) => m.ruleId)).toContain(rule);
+    });
+
+    it.each(green)('green: %s', { timeout: 60_000 }, async (_label, code) => {
+      const result = await lint(code);
+      expect(result.messages, JSON.stringify(result.messages)).toEqual([]);
+    });
+
+    it('the same red code outside src/app is not refused by the src/app block (scope check)', async () => {
+      const outside = path.join(root, 'src', 'server', '__lint_probe__.ts');
+      const code =
+        "import { loadScheduleData } from './catalog/internal';\nexport const l = [loadScheduleData];\n";
+      const [result] = await eslint.lintText(code, { filePath: outside });
+      expect(result?.messages).toEqual([]);
+      // Control: the same code inside src/app is refused.
+      const inside = await lint(code.replace('./catalog/internal', '../server/catalog/internal'));
+      expect(inside.messages.map((m) => m.ruleId)).toContain(IMPORTS);
+    });
+  });
+
+  it('B-08 playwright.config.ts (root config, T035b) is out of the raw SQL scope', async () => {
+    // `x.file` is refused in the raw SQL scope (R8-1); the root config files are named one by one.
+    const eslint = new ESLint({ cwd: root });
+    const code = "const out = { file: 'x' };\nexport default { reporter: out.file };\n";
+    const [config] = await eslint.lintText(code, {
+      filePath: path.join(root, 'playwright.config.ts'),
+    });
+    expect(config?.messages).toEqual([]);
+    // Control: another root file with the same code stays in scope.
+    const [other] = await eslint.lintText(code, { filePath: path.join(root, 'other.config.ts') });
+    expect(other?.messages.map((m) => m.ruleId)).toContain('no-restricted-syntax');
   });
 
   it('NFR-003 test runner runs in UTC', () => {

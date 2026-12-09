@@ -19,9 +19,15 @@ const ALL_SOURCES = '**/*.{js,mjs,cjs,jsx,ts,mts,cts,tsx}';
 // R8-G1: the raw SQL rules (R7-1, R8-1) and R8-2 apply to every source file of the repository
 // except tests/ (they build databases and roles with raw SQL) and the configuration files at the
 // repository root. R9-1: those are named one by one (the JS/TS config files of the root today:
-// eslint.config.mjs, whose selectors spell the refused names, next.config.ts, vitest.config.ts),
-// so a new root file such as `db.config.ts` stays in scope. Add a new tool config here on purpose.
-const ROOT_CONFIG_FILES = ['eslint.config.mjs', 'next.config.ts', 'vitest.config.ts'];
+// eslint.config.mjs, whose selectors spell the refused names, next.config.ts, vitest.config.ts;
+// playwright.config.ts, listed before the file exists, B-08, T035a), so a new root file such as
+// `db.config.ts` stays in scope. Add a new tool config here on purpose.
+const ROOT_CONFIG_FILES = [
+  'eslint.config.mjs',
+  'next.config.ts',
+  'playwright.config.ts',
+  'vitest.config.ts',
+];
 const RAW_SQL_SCOPE_IGNORES = ['tests/**', ...ROOT_CONFIG_FILES];
 
 // TM-08: raw HTML injection is forbidden everywhere, via JSX or props objects.
@@ -110,6 +116,68 @@ const fileForms = [
   `ExportNamedDeclaration[source.value=${POSTGRES_MODULE}] > ExportSpecifier[local.value='file']`,
 ].map((selector) => ({ selector, message: FILE_MESSAGE }));
 
+// R9-G4: the pattern of the src/** block below; the src/app block repeats it (later blocks
+// replace the options of no-restricted-imports).
+const noImportFromTests = {
+  regex: String.raw`(^|[\\/])tests([\\/]|$)`,
+  message:
+    'src/ must not import from tests/ (R9-G4): tests/ is not checked by the raw SQL ' +
+    'rules. Move shared code into src/.',
+};
+
+// B-49 (TM-03, R6-G1, B-30; T035a, Q5): Server Actions, pages and routes (src/app) reach the
+// catalog only through its admin barrel, which checks the actor. They must not reach the internal
+// reads of src/server/catalog/internal.ts (no actor, no permission check), nor build a service
+// `ctx` (database client, timeouts, `now`, `callTag`) from src/server/db or src/server/test-hooks.
+// Checked on the syntax tree: `import`, `import type`, `export … from`, multi-line imports, `@/`
+// alias and relative paths (regex patterns are case-insensitive by default). Known limits (TM-03
+// residual): a dynamic `import()`, `require`, and a file outside src/app that re-exports an
+// internal name under another name are not seen; left to review.
+const CATALOG_INTERNAL_NAMES = [
+  'loadScheduleData',
+  'eligibleBarbers',
+  'computeAvailability',
+  'possibleStarts',
+  'MAX_SCHEDULE_RANGE_DAYS',
+  'DayRange',
+  'Interval',
+  'ScheduleData',
+];
+const appImportPatterns = [
+  noImportFromTests,
+  {
+    // Any path below src/server/catalog (internal, availability, eligibility, schedule-data, …).
+    regex: String.raw`(^|[\\/])server[\\/]catalog[\\/]`,
+    message:
+      'src/app imports the catalog only through its barrel "@/server/catalog" (B-49, TM-03): ' +
+      'the internal reads take no actor and check no permission.',
+  },
+  {
+    // Every module, so that a file re-exporting these names elsewhere is caught too. Side effect:
+    // a namespace import (`import * as x`) is refused in src/app whatever the module.
+    regex: '.',
+    importNames: CATALOG_INTERNAL_NAMES,
+    message:
+      'Internal catalog reads (src/server/catalog/internal.ts) must not be used from src/app ' +
+      '(B-49, TM-03): they take no actor and check no permission. Namespace imports are ' +
+      'refused in src/app for the same reason; import names one by one.',
+  },
+  {
+    regex: String.raw`(^|[\\/])server[\\/](db|test-hooks)([\\/]|$)`,
+    message:
+      'src/app must not import src/server/db or src/server/test-hooks (B-49, R6-G1, Q5): a ' +
+      'Server Action passes only the actor and the validated input, never a service ctx.',
+  },
+];
+// R6-G1: a file of src/app must not re-export (`export … from`, `export *`), so a Server Action
+// file cannot expose a service function as is; each action is a wrapper around runAction.
+const noReExport = ['ExportAllDeclaration', 'ExportNamedDeclaration[source]'].map((selector) => ({
+  selector,
+  message:
+    'Re-exports are forbidden in src/app (R6-G1, B-49): write a wrapper that calls the ' +
+    'service function with (await getActor(), input) through runAction.',
+}));
+
 const txAllowedCall =
   `CallExpression[arguments.0.type='Identifier']` +
   `[arguments.0.name=${LOCK_SQL_CONSTANTS.toString()}]`;
@@ -178,18 +246,22 @@ export default defineConfig(
   {
     files: ['src/**'],
     rules: {
-      'no-restricted-imports': [
+      'no-restricted-imports': ['error', { patterns: [noImportFromTests] }],
+    },
+  },
+  // B-49 (TM-03, R6-G1, Q5), see appImportPatterns. Repeats the tests/ pattern of the block above
+  // and every no-restricted-syntax selector of the raw SQL block (src/app is in that scope).
+  {
+    files: ['src/app/**'],
+    rules: {
+      'no-restricted-imports': ['error', { patterns: appImportPatterns }],
+      'no-restricted-syntax': [
         'error',
-        {
-          patterns: [
-            {
-              regex: String.raw`(^|[\\/])tests([\\/]|$)`,
-              message:
-                'src/ must not import from tests/ (R9-G4): tests/ is not checked by the raw SQL ' +
-                'rules. Move shared code into src/.',
-            },
-          ],
-        },
+        ...noDangerousHtml,
+        unsafeMember(),
+        ...unsafeOtherForms,
+        ...fileForms,
+        ...noReExport,
       ],
     },
   },
