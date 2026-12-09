@@ -49,6 +49,7 @@ Chỉ V2, thêm `tests/integration/helpers/race.ts`. Diff này bỏ barrier, gi�
 | V0 có khóa (commit gốc) | 0 | 22 s | 44 / 0 |
 | V1 bỏ khóa | 1 | 31 s | 17 / 27 |
 | V2 bỏ khóa + bỏ barrier | 1 | 32 s | 17 / 27 (cùng tập test đỏ với V1) |
+| V3 bỏ khóa + bỏ barrier + bỏ độ trễ (chạy 2026-12-09, HEAD `66d784c`) | 1 | 31 s | 17 / 27 (cùng tập test đỏ với V1) |
 
 44 test gồm: `template.test.ts` 12, `exceptions.test.ts` 4, `rp02-lock-required.test.ts` 28 (1 ca miễn khóa, 21 hàm, 6 ca đối chứng).
 
@@ -81,6 +82,26 @@ Ví dụ `rp02`:
 - Hàm không còn khóa nào trên hàng `location`: `RP-2: saveTemplateDay finished without waiting for the location lock (missing withLocationLock / withServiceLock?)`.
 - Hàm có khóa hàng `location` khác, ví dụ `setOpeningHours`: `waited on another locking statement, not on the lock of withLocationLock … SELECT "schedule_version" AS v FROM "location" WHERE id = $1 FOR UPDATE`.
 
+### V3: bỏ khóa + bỏ barrier + bỏ độ trễ (đối chứng tasks.md:567)
+Diff tạm: `tx.ts` như V1, cộng `race.ts`:
+```diff
+-      await iteration.barrier.arrive(callTag);
++      // T034 V3: barrier removed
+       iteration.passed.add(callTag);
+ ...
+-  if (delay) {
++  if (delay && false) { // T034 V3: delay removed
+```
+Các test 50x đọc theo thứ tự `expect`, nên phân biệt được "có trộn/xung đột" với "không":
+
+| Test 50x | V3 | Ý nghĩa |
+| --- | --- | --- |
+| NFR-007 (c2) `saveTemplateDay` | đỏ ở vòng 1/50, `template.test.ts:470`: trạng thái trộn `[[540,720],[780,900]]` | Vẫn bắt được lỗi thật, không cần barrier lẫn độ trễ |
+| VC-9 `setOpeningHours` ↔ `saveTemplateDay` | đỏ ở vòng 1/50: `expected [ true, true ] to have a length of 1` | Vẫn bắt được lỗi thật (VC-9 không kiểm `delayed`) |
+| NFR-007 `saveException` cùng ngày | đỏ ở vòng 1/50, `exceptions.test.ts:272`: `expected undefined to be defined` (`r.delayed`) | Vòng 1 **không** trộn (đã qua `toContainEqual`); đỏ chỉ vì không có bên bị trễ. Không có độ trễ thì cặp này không lộ lỗi ở vòng 1 |
+
+Sau V3: `git diff --exit-code` thoát 0, `git status --short` rỗng, HEAD = `66d784c`.
+
 ## Nhận xét
 - **(c2) đỏ khi bỏ khóa, nên (c2) chứng minh được khóa cơ sở.**
   - Khi bỏ khóa cơ sở và bật `skipVersionCheck`, bên thứ hai vẫn chờ khóa hàng `shift_template` mà câu DELETE của bên kia lấy (comment `template.test.ts:10-13`).
@@ -93,12 +114,15 @@ Ví dụ `rp02`:
   - Độ nhạy về hành vi chỉ được chứng minh cho (c2), cặp `saveException` cùng ngày và VC-9.
   - Các cặp khác đơn vị version còn lại (ví dụ ngoại lệ ↔ giờ mở cửa, gán dịch vụ ↔ ngừng dịch vụ) chỉ được bảo đảm về **cấu trúc** qua `rp02-lock-required`, tức kiểm 18/18 hàm có đi qua `withLocationLock`. Mức này đủ cho RP-2, nhưng T034 không phải bằng chứng hành vi cho mọi cặp.
 - **Vai trò barrier.**
-  - Số liệu: ở cả V1 và V2, ba test 50x đều đỏ ngay vòng 1. Với một mẫu cho mỗi test thì **không kết luận được** bỏ barrier làm thay đổi độ nhạy hay không.
+  - Số đo (V1, V2, V3; một mẫu mỗi test, vì test dừng ở vòng đỏ đầu):
+    - Bỏ barrier (V2): cả ba test 50x vẫn đỏ ở vòng 1 vì lỗi thật. Barrier **không** cần cho độ nhạy khi đã có độ trễ.
+    - Bỏ cả barrier lẫn độ trễ (V3): (c2) và VC-9 vẫn lộ lỗi thật ở vòng 1; `saveException` thì **không** lộ ở vòng 1. Phần tạo chồng lấn ở cặp này là **độ trễ**, không phải barrier.
+    - Kết luận có số đo: trên máy này, độ nhạy khi bỏ khóa đến từ `Promise.all` với client mở sẵn, cộng độ trễ cho cặp `saveException`. Barrier không làm tăng độ nhạy đo được.
   - V2 chỉ ảnh hưởng tới các test dùng `createRace`: ba test 50x, (c1) và VC-5 (c). Các ca xác định và `rp02` không dùng barrier, nên "cùng tập test đỏ với V1" là điều hiển nhiên, không phải bằng chứng.
-  - Lý do thiết kế (chưa có số đo):
+  - Vì sao vẫn giữ barrier (lý do thiết kế, phần này chưa có số đo riêng):
     - Barrier ở `afterResolveBeforeLock` bảo đảm không bên nào tới bước khóa, và do đó không bên nào commit, trước khi cả hai đã qua bước tra đích.
     - Không có barrier, lệch thời điểm khởi động có thể để một bên chạy xong cả giao dịch trước khi bên kia bắt đầu. Khi đó hai lời gọi thực chất chạy nối tiếp, nên khi bỏ khóa test có thể xanh giả. Ở trạng thái có khóa, test cũng không thấy được chờ khóa thật (`assertSawLockWait`, quy tắc 4).
-    - Lần chạy này không lộ ra hiện tượng đó, có thể vì các client đã mở sẵn và độ trễ 50 ms lấn át.
+    - Trên máy này không lộ hiện tượng đó (V3), nhưng nó phụ thuộc tải máy và độ trễ khởi động. Trên CI chậm hơn hoặc khác lịch thì barrier là thứ bảo đảm, không phải may mắn. Chưa đo trường hợp "có khóa, bỏ barrier" (barrier có cần cho `assertSawLockWait` không); việc này ngoài các biến thể chủ dự án yêu cầu.
 - **Sai khác so với B-38 (2), chưa xử lý.**
   - B-38 bắt buộc kết nối phụ trong test đặt `SET lock_timeout = '5s'`. Các kết nối `a`, `b`, `observer` (`openRaceClients`) và kết nối `other` (vai migrator, giữ khóa `holdRow`) trong `rp02-lock-required` **chưa** đặt.
   - Client `a`/`b` đi qua giao dịch ghi nên đã có `lock_timeout` 3 s. Chỗ hở là `observer` và `other`: nếu một giao dịch sót còn giữ hàng, chúng có thể chờ vô hạn. Khi đó `scripts/check.sh` (CI, hook Stop) không có timeout cứng.
@@ -106,9 +130,7 @@ Ví dụ `rp02`:
   - T034 không được sửa test, nên mục này chuyển thành backlog B-59.
 
 ## Phần chưa làm so với tasks.md
-- **Đối chứng "bỏ cả barrier lẫn độ trễ" (tasks.md:567) chưa chạy.** Lần này chỉ chạy ba trạng thái chủ dự án duyệt: có khóa, bỏ khóa, bỏ khóa + bỏ barrier.
-- Biến thể này vẫn đo được: thứ tự `expect` của (c2) phân biệt "trộn" (đỏ ở dòng 467-470) với "không trộn" (đỏ ở `expect(r.delayed)`), còn VC-9 50x không kiểm `delayed`.
-- Có chạy hay không chờ chủ dự án quyết.
+- Không còn. Đối chứng "bỏ cả barrier lẫn độ trễ" (tasks.md:567) đã chạy ở V3 theo quyết định chủ dự án 2026-12-09.
 
 ## Khôi phục và kiểm lại
 - Sau V1 và sau V2: `git diff --exit-code` thoát 0, `git status --short` rỗng, HEAD = `c5dd1b6`.
