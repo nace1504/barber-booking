@@ -4,6 +4,8 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { ESLint } from 'eslint';
 import { describe, expect, it } from 'vitest';
+import * as nextPhases from 'next/constants';
+import nextConfig from '../../next.config';
 import vitestConfig from '../../vitest.config';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
@@ -75,6 +77,29 @@ describe('tooling', () => {
     });
     expect(good?.errorCount).toBe(0);
     expect(good?.fatalErrorCount).toBe(0);
+  });
+
+  it('R3-G1 next.config.ts never enables experimental.allowDevelopmentBuild', () => {
+    // allowDevelopmentBuild makes `next build` define NODE_ENV as "development", which breaks the
+    // build-mode block of the dev/test flags (T014, TM-06). Checked for every Next phase.
+    const phases = Object.entries(nextPhases)
+      .filter(([name, value]) => name.startsWith('PHASE_') && typeof value === 'string')
+      .map(([, value]) => value as string);
+    expect(phases).toEqual(
+      expect.arrayContaining([
+        nextPhases.PHASE_PRODUCTION_BUILD,
+        nextPhases.PHASE_PRODUCTION_SERVER,
+        nextPhases.PHASE_DEVELOPMENT_SERVER,
+        nextPhases.PHASE_EXPORT,
+        nextPhases.PHASE_TEST,
+        nextPhases.PHASE_INFO,
+        nextPhases.PHASE_ANALYZE,
+      ]),
+    );
+    for (const phase of phases) {
+      const config = nextConfig(phase) as { experimental?: Record<string, unknown> };
+      expect(config.experimental?.allowDevelopmentBuild ?? false, phase).toBe(false);
+    }
   });
 
   it('NFR-003 test runner runs in UTC', () => {
