@@ -1,4 +1,5 @@
 // T009: structured logger with redaction (TM-14).
+import { DrizzleQueryError } from 'drizzle-orm';
 import { describe, expect, it } from 'vitest';
 import { REDACTED, createLogger, type LogLevel } from '../../src/server/log';
 
@@ -56,24 +57,80 @@ describe('log', () => {
     });
   });
 
-  it('TM-14 errors are logged as name, message, code and constraint only (no detail with values)', () => {
+  it('TM-14 a non-database error is logged as name, message and code only (no cause, no other field)', () => {
     const { logger, lines } = capture();
-    const pg = Object.assign(new Error('duplicate key value violates unique constraint'), {
-      name: 'PostgresError',
-      code: '23505',
-      constraint_name: 'location_name_key_unique',
-      detail: 'Key (name_key)=(cơ sở quận 1) already exists.',
+    const error = Object.assign(new RangeError('statementTimeoutMs out of range'), {
+      code: 'ERR_OUT_OF_RANGE',
+      extra: 'not logged',
+      cause: new Error('cause is never logged'),
     });
+    logger.error('op.failed', { error });
+    expect(JSON.parse(lines[0]!.line).error).toEqual({
+      name: 'RangeError',
+      message: 'statementTimeoutMs out of range',
+      code: 'ERR_OUT_OF_RANGE',
+    });
+    expect(lines[0]!.line).not.toContain('cause is never logged');
+    expect(lines[0]!.line).not.toContain('not logged');
+  });
+
+  it('R2-G4 redact drops message and detail of a Postgres error', () => {
+    const { logger, lines } = capture();
+    const pg = Object.assign(
+      new Error('duplicate key value violates unique constraint "x" for (cơ sở quận 1)'),
+      {
+        name: 'PostgresError',
+        code: '23505',
+        constraint_name: 'location_name_key_unique',
+        table_name: 'location',
+        detail: 'Key (name_key)=(cơ sở quận 1) already exists.',
+        where: 'SQL statement with cơ sở quận 1',
+      },
+    );
     logger.error('db.error', { error: pg });
     expect(lines[0]!.level).toBe('error');
     const entry = JSON.parse(lines[0]!.line);
     expect(entry.error).toEqual({
       name: 'PostgresError',
-      message: 'duplicate key value violates unique constraint',
       code: '23505',
       constraint: 'location_name_key_unique',
+      table: 'location',
     });
     expect(lines[0]!.line).not.toContain('quận 1');
+    expect(lines[0]!.line).not.toContain('duplicate key');
+
+    // Any error carrying a SQLSTATE code is treated the same, whatever its name.
+    const coded = Object.assign(new Error('value (secret-sample) out of range'), {
+      code: '22003',
+      detail: 'secret-sample',
+    });
+    logger.error('db.error', { error: coded });
+    expect(JSON.parse(lines[1]!.line).error).toEqual({ name: 'Error', code: '22003' });
+    expect(lines[1]!.line).not.toContain('secret-sample');
+  });
+
+  it('R2-G4 redact drops the message (SQL text with params) of a DrizzleQueryError and its cause', () => {
+    const { logger, lines } = capture();
+    const cause = Object.assign(new Error('pg says cơ sở quận 1'), {
+      name: 'PostgresError',
+      code: '23505',
+      detail: 'Key (name_key)=(cơ sở quận 1) already exists.',
+    });
+    // Same shape as drizzle-orm DrizzleQueryError: name "Error", fields query and params.
+    const wrapped = Object.assign(
+      new Error('Failed query: insert into location values ($1)\nparams: cơ sở quận 1'),
+      { query: 'insert into location values ($1)', params: ['cơ sở quận 1'], cause },
+    );
+    logger.error('db.error', { error: wrapped });
+    expect(JSON.parse(lines[0]!.line).error).toEqual({ name: 'DrizzleQueryError' });
+    expect(lines[0]!.line).not.toContain('quận 1');
+    expect(lines[0]!.line).not.toContain('insert into');
+
+    // The real class of drizzle-orm is recognised by the same shape.
+    const real = new DrizzleQueryError('insert into location values ($1)', ['cơ sở quận 1'], cause);
+    logger.error('db.error', { error: real });
+    expect(JSON.parse(lines[1]!.line).error).toEqual({ name: 'DrizzleQueryError' });
+    expect(lines[1]!.line).not.toContain('quận 1');
   });
 
   it('fields cannot override time, level and event', () => {

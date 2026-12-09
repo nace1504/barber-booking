@@ -13,7 +13,32 @@ export function isSensitiveKey(key: string): boolean {
   return SENSITIVE_KEY.test(key);
 }
 
-/** Copies a value with sensitive keys replaced; Errors keep only name, message, code, constraint. */
+/** A SQLSTATE is five characters, digits or upper-case letters (e.g. 23505, 55P03). */
+const SQLSTATE = /^[0-9A-Z]{5}$/;
+
+type ErrorFields = Error & { code?: unknown; constraint_name?: unknown; table_name?: unknown };
+
+/** A Postgres error (postgres.js `PostgresError`, or anything carrying a SQLSTATE `code`). */
+function isSqlStateError(e: ErrorFields): boolean {
+  return e.name === 'PostgresError' || (typeof e.code === 'string' && SQLSTATE.test(e.code));
+}
+
+/**
+ * Drizzle wraps driver errors in DrizzleQueryError (fields `query` and `params`; its name stays
+ * "Error"), whose message is the SQL text with its parameters. Recognised by shape, so this module
+ * does not load drizzle-orm (it is also used by the startup check).
+ */
+function isDrizzleQueryError(e: Error): boolean {
+  const fields = e as Error & { query?: unknown };
+  return typeof fields.query === 'string' && 'params' in e;
+}
+
+/**
+ * Copies a value with sensitive keys replaced. Errors keep only name, message, code, constraint;
+ * R2-G4 (TM-14): a Postgres error keeps only name, SQLSTATE, constraint and table (its message
+ * and detail may hold input values) and a DrizzleQueryError keeps only its name. `cause` is never
+ * written.
+ */
 export function redact(value: unknown, depth = 0): unknown {
   if (value === null || typeof value !== 'object') {
     return typeof value === 'bigint' ? value.toString() : value;
@@ -21,7 +46,14 @@ export function redact(value: unknown, depth = 0): unknown {
   if (depth >= MAX_DEPTH) return '[Truncated]';
   if (value instanceof Date) return value.toISOString();
   if (value instanceof Error) {
-    const e = value as Error & { code?: unknown; constraint_name?: unknown };
+    const e = value as ErrorFields;
+    if (isSqlStateError(e)) {
+      return redact(
+        { name: e.name, code: e.code, constraint: e.constraint_name, table: e.table_name },
+        depth + 1,
+      );
+    }
+    if (isDrizzleQueryError(e)) return { name: 'DrizzleQueryError' };
     return redact(
       { name: e.name, message: e.message, code: e.code, constraint: e.constraint_name },
       depth + 1,
