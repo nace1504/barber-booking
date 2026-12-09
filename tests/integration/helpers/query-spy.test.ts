@@ -9,7 +9,7 @@ describe('query-spy', () => {
   it('query-spy self-test: records BEGIN and statements of a sample write; records nothing when no call is made', async () => {
     const spy = querySpy(db());
     // Activity on another client of the same database is not recorded.
-    await db().client('runtime').sql`SELECT 1`;
+    await db().client('runtime', { sessionLockTimeout: true }).sql`SELECT 1`;
     expect(spy.statements).toEqual([]);
     expect(spy.begins()).toBe(0);
 

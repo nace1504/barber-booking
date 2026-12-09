@@ -113,7 +113,7 @@ function integrationMaxWorkers(): number {
 
 describe('db setup', () => {
   it('RP-3 database uses UTF-8 and lower() folds Vietnamese', async () => {
-    const { sql } = db().client('runtime');
+    const { sql } = db().client('runtime', { sessionLockTimeout: true });
     const [encoding] = await sql`SHOW server_encoding`;
     expect(encoding?.server_encoding).toBe('UTF8');
     const [info] = await sql`
@@ -127,7 +127,7 @@ describe('db setup', () => {
   it('T004 migrations apply up then down then up cleanly', async () => {
     const scratch = await freshDb();
     try {
-      const { sql } = scratch.client('migrator');
+      const { sql } = scratch.client('migrator', { sessionLockTimeout: true });
       const all = listMigrations().map((m) => m.version);
       expect(all[0]).toBe('0000');
       // The template was migrated by globalSetup, so the clone starts fully applied.
@@ -165,7 +165,7 @@ describe('db setup', () => {
         'CREATE TABLE probe (id int PRIMARY KEY);\nINSERT INTO probe VALUES (1);\n',
       );
       writeFileSync(path.join(dir, '0000_probe.down.sql'), 'DROP TABLE probe;\n');
-      const { sql } = scratch.client('migrator');
+      const { sql } = scratch.client('migrator', { sessionLockTimeout: true });
       await migrateDown(sql, { steps: 'all' }); // remove the real 0000_init from the clone
 
       const tableExists = async () =>
@@ -197,11 +197,11 @@ describe('db setup', () => {
     const other = await freshDb();
     try {
       expect(other.name).not.toBe(own.name);
-      const mine = own.client('migrator').sql;
+      const mine = own.client('migrator', { sessionLockTimeout: true }).sql;
       await mine`CREATE TABLE isolation_probe (v text)`;
       await mine`INSERT INTO isolation_probe VALUES ('only here')`;
 
-      const theirs = other.client('runtime').sql;
+      const theirs = other.client('runtime', { sessionLockTimeout: true }).sql;
       const [current] = await theirs`SELECT current_database() AS name`;
       expect(current?.name).toBe(other.name);
       const [probe] = await theirs`SELECT to_regclass('public.isolation_probe') AS t`;
@@ -325,7 +325,7 @@ describe('db setup', () => {
       );
       expect(template).toEqual({ datistemplate: true, datallowconn: false });
 
-      const { sql } = dbs[0]!.client('migrator');
+      const { sql } = dbs[0]!.client('migrator', { sessionLockTimeout: true });
       expect(await appliedVersions(sql)).toEqual(listMigrations().map((m) => m.version));
     } finally {
       await Promise.all(dbs.map((d) => d.drop()));
@@ -334,7 +334,7 @@ describe('db setup', () => {
 
   it('GT-8 freshDb databases are dropped at teardown and leftovers of interrupted runs are removed', async () => {
     const temp = await freshDb();
-    temp.client('runtime');
+    temp.client('runtime', { sessionLockTimeout: true });
     expect(await databaseExists(temp.name)).toBe(true);
     await temp.drop();
     expect(await databaseExists(temp.name)).toBe(false);
@@ -354,8 +354,8 @@ describe('db setup', () => {
   });
 
   it('GT-8 two clients from freshDb have distinct backend pids and the suite stays below max_connections', async () => {
-    const a = db().client('runtime').sql;
-    const b = db().client('runtime').sql;
+    const a = db().client('runtime', { sessionLockTimeout: true }).sql;
+    const b = db().client('runtime', { sessionLockTimeout: true }).sql;
     const [[pa], [pb]] = await Promise.all([
       a`SELECT pg_backend_pid() AS pid`,
       b`SELECT pg_backend_pid() AS pid`,

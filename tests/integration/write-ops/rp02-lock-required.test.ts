@@ -39,6 +39,7 @@ import { lockVersionRow } from '../../../src/server/db/version';
 import { AppError } from '../../../src/server/errors';
 import { testHooks } from '../../../src/server/test-hooks';
 import { TEST_SESSION_LOCK_TIMEOUT, useFreshDb } from '../helpers/db';
+import { querySpy } from '../helpers/query-spy';
 import { openRaceClients, waitForLockWait, type RaceClients } from '../helpers/race';
 import {
   LOCK_EXEMPT_OPS,
@@ -191,9 +192,10 @@ async function expectCallWaitsForLock(
 }
 
 describe('B-59 / B-38 (2) only helper connections have a session lock_timeout', () => {
-  it('B-59 SHOW lock_timeout is 5s on the helper connections (observer, `other`) and 0 on the clients that run service functions (a, b, runtime), as in production', async () => {
+  it('B-59 SHOW lock_timeout is 5s on the helper connections (observer, `other`) and 0 on the clients that run service functions (a, b, runtime, querySpy), as in production', async () => {
     // Plain runtime client, opened like the shared `runtime` of the catalog files.
     const runtime = db().client('runtime');
+    const spy = querySpy(db());
     const show = async (client: DbClient) => {
       const [row] = await client.sql<{ lock_timeout: string }[]>`SHOW lock_timeout`;
       return row!.lock_timeout;
@@ -204,6 +206,7 @@ describe('B-59 / B-38 (2) only helper connections have a session lock_timeout', 
       a: await show(clients.a),
       b: await show(clients.b),
       runtime: await show(runtime),
+      spy: await show(spy.client),
     };
     expect(seen).toEqual({
       observer: TEST_SESSION_LOCK_TIMEOUT,
@@ -211,6 +214,7 @@ describe('B-59 / B-38 (2) only helper connections have a session lock_timeout', 
       a: '0',
       b: '0',
       runtime: '0',
+      spy: '0',
     });
     expect(TEST_SESSION_LOCK_TIMEOUT).toBe('5s');
   });

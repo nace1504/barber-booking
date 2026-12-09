@@ -12,8 +12,10 @@ const db = useFreshDb();
 // audit trigger (app_runtime has no UPDATE on service_audit at all).
 let runtimeSql: Sql | undefined;
 let migratorSql: Sql | undefined;
-const runtime = (): Sql => (runtimeSql ??= db().client('runtime').sql);
-const migrator = (): Sql => (migratorSql ??= db().client('migrator').sql);
+const runtime = (): Sql =>
+  (runtimeSql ??= db().client('runtime', { sessionLockTimeout: true }).sql);
+const migrator = (): Sql =>
+  (migratorSql ??= db().client('migrator', { sessionLockTimeout: true }).sql);
 
 const uniq = (prefix: string) => `${prefix} ${randomBytes(3).toString('hex')}`;
 

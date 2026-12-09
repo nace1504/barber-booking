@@ -12,8 +12,10 @@ import { expectDownUpRoundTrip, expectPgError } from '../helpers/schema';
 const db = useFreshDb();
 let runtimeSql: Sql | undefined;
 let migratorSql: Sql | undefined;
-const runtime = (): Sql => (runtimeSql ??= db().client('runtime').sql);
-const migrator = (): Sql => (migratorSql ??= db().client('migrator').sql);
+const runtime = (): Sql =>
+  (runtimeSql ??= db().client('runtime', { sessionLockTimeout: true }).sql);
+const migrator = (): Sql =>
+  (migratorSql ??= db().client('migrator', { sessionLockTimeout: true }).sql);
 
 const CATALOG_TABLES = [
   'barber',
@@ -270,7 +272,7 @@ describe('0003_audit_roles', () => {
   it('T007 migration 0003 applies up then down then up cleanly', async () => {
     const scratch = await freshDb();
     try {
-      const s = scratch.client('migrator').sql;
+      const s = scratch.client('migrator', { sessionLockTimeout: true }).sql;
       await expectDownUpRoundTrip(s, '0003', {
         relations: ['service_audit'],
         functions: ['service_audit_block_change'],
@@ -283,7 +285,7 @@ describe('0003_audit_roles', () => {
   it('T007 down of 0003 revokes every app_runtime grant', async () => {
     const scratch = await freshDb();
     try {
-      const s = scratch.client('migrator').sql;
+      const s = scratch.client('migrator', { sessionLockTimeout: true }).sql;
       expect(await migrateDown(s)).toEqual(['0003']);
       const [row] = await s`
         SELECT count(*)::int AS n FROM information_schema.role_table_grants

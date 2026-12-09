@@ -8,7 +8,7 @@ import { expectDownUpRoundTrip, expectPgError } from '../helpers/schema';
 const db = useFreshDb();
 // One migrator client for the whole file (owner role; app_runtime grants come with 0003).
 let shared: Sql | undefined;
-const sql = (): Sql => (shared ??= db().client('migrator').sql);
+const sql = (): Sql => (shared ??= db().client('migrator', { sessionLockTimeout: true }).sql);
 
 const H = (hhmm: string): number => {
   const [h, m] = hhmm.split(':').map(Number);
@@ -224,15 +224,19 @@ describe('0002_schedule constraints', () => {
   it('T006 migration 0002 applies up then down then up cleanly', async () => {
     const scratch = await freshDb();
     try {
-      await expectDownUpRoundTrip(scratch.client('migrator').sql, '0002', {
-        relations: [
-          'opening_hours',
-          'shift_template',
-          'shift_exception',
-          'location_closure',
-          'barber_time_off',
-        ],
-      });
+      await expectDownUpRoundTrip(
+        scratch.client('migrator', { sessionLockTimeout: true }).sql,
+        '0002',
+        {
+          relations: [
+            'opening_hours',
+            'shift_template',
+            'shift_exception',
+            'location_closure',
+            'barber_time_off',
+          ],
+        },
+      );
     } finally {
       await scratch.drop();
     }

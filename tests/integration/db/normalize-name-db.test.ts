@@ -43,7 +43,7 @@ describe('normalizeName vs database CHECK', () => {
     expect(accepted.filter((v) => FORBIDDEN.test(v))).toEqual([]);
     const unique = [...new Set(accepted)];
 
-    const sql = db().client('runtime').sql;
+    const sql = db().client('runtime', { sessionLockTimeout: true }).sql;
     await expect(
       sql.begin(async (tx) => {
         const [loc] = await tx`

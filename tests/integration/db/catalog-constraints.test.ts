@@ -13,7 +13,7 @@ import {
 const db = useFreshDb();
 // One migrator client for the whole file (owner role; app_runtime grants come with 0003).
 let shared: Sql | undefined;
-const sql = (): Sql => (shared ??= db().client('migrator').sql);
+const sql = (): Sql => (shared ??= db().client('migrator', { sessionLockTimeout: true }).sql);
 
 let counter = 0;
 /** A name unique within this file, so that tests sharing the database do not collide. */
@@ -334,11 +334,15 @@ describe('0001_catalog constraints', () => {
   it('T005 migration 0001 applies up then down then up cleanly', async () => {
     const scratch = await freshDb();
     try {
-      await expectDownUpRoundTrip(scratch.client('migrator').sql, '0001', {
-        relations: ['location', 'service', 'barber', 'barber_service'],
-        functions: ['set_updated_at', 'barber_block_location_change'],
-        extensions: ['btree_gist'],
-      });
+      await expectDownUpRoundTrip(
+        scratch.client('migrator', { sessionLockTimeout: true }).sql,
+        '0001',
+        {
+          relations: ['location', 'service', 'barber', 'barber_service'],
+          functions: ['set_updated_at', 'barber_block_location_change'],
+          extensions: ['btree_gist'],
+        },
+      );
     } finally {
       await scratch.drop();
     }
