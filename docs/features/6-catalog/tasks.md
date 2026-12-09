@@ -51,9 +51,10 @@ Ghi chú: "⚠ Cần phép" = task cần chủ dự án cho phép riêng trướ
 | T033 | VC-14 chốt danh mục hàm ghi đầy đủ; bảng quyền FR-016 đủ; rà NFR-002 | S | T031, T032 | Không |
 | T034 | Bằng chứng "bỏ khóa thì (c2) và VC-9 đỏ" ghi vào `docs/reports/6-catalog/` | S | T025, T026 | Không |
 | **G. Giao diện quản trị** | | | | |
-| T035 | Khung giao diện quản trị, đăng nhập giả cho dev, bọc Server Action, cấu hình Playwright | M | T014, T033 | Không |
-| T036 | Màn hình cơ sở | M | T035 | Không |
-| T037 | Màn hình dịch vụ và nhật ký | M | T035 | Không |
+| T035a | Nền an toàn quản trị (không UI): logger, header bảo mật, `getActor` UUID, luật lint B-49, bọc Server Action `runAction` (tách từ T035, 2026-12-09) | M | T014, T033 | Không |
+| T035b | Khung giao diện quản trị, đăng nhập giả cho dev, Server Action thợ đầu tiên, cấu hình Playwright, smoke R3-G2/R5-G8 (tách từ T035, 2026-12-09) | M | T035a | Không |
+| T036 | Màn hình cơ sở | M | T035b | Không |
+| T037 | Màn hình dịch vụ và nhật ký | M | T035b | Không |
 | T038 | Màn hình thợ và gán dịch vụ | M | T036, T037 | Không |
 | T039 | Màn hình giờ mở cửa và ngày nghỉ cơ sở | M | T036 | Không |
 | T040 | Màn hình lịch của thợ: mẫu tuần, ngoại lệ, ngày nghỉ thợ | M | T038, T039 | Không |
@@ -63,7 +64,7 @@ Ghi chú: "⚠ Cần phép" = task cần chủ dự án cho phép riêng trướ
 | T043 | Đo NFR-005: dữ liệu mẫu A1, script đo p95 gọi lớp dịch vụ (local và DB staging), báo cáo | M | T031, T023 | Không |
 | T044 | Tài liệu: mục "Lệnh" ở `CLAUDE.md`, `CLAUDE.md` module, architecture, glossary (giao `tech-writer`) | S | T042, T043 | Không |
 
-Tổng: 46 task (T001-T044, cộng T011b, T013b tách ở review G3). S: 11, M: 35, L: 0. Task cần phép riêng: T001, T003.
+Tổng: 47 task (T001-T044, cộng T011b, T013b tách ở review G3; T035 tách thành T035a, T035b ngày 2026-12-09). S: 11, M: 36, L: 0. Task cần phép riêng: T001, T003.
 Thứ tự thực hiện nhóm D: T008, T009, T010, **T011b, T011**, T012, T013, T013b, T014. T011b làm trước T011 vì test NFR-007 (b) của T011 cần `waitForLockWait` trong `race.ts`; hai helper này không phụ thuộc code giao dịch.
 
 ## Quy tắc vận hành (chủ dự án đặt 2026-11-29, áp dụng từ T013b trở đi)
@@ -168,7 +169,7 @@ Mỗi task vẫn một hoặc vài commit riêng, chỉ commit khi `check.sh` in
   - `services.postgres`: image chính thức `postgres:17`, biến khởi tạo với locale UTF-8 (`POSTGRES_INITDB_ARGS: --locale=C.UTF-8 --encoding=UTF8`, RP-3), healthcheck `pg_isready`, cổng 5432. Mật khẩu là giá trị chỉ dùng cho container CI dùng một lần, không phải secret thật.
   - `env` của job: `DATABASE_ADMIN_URL` trỏ tới service container (để globalSetup ở T004 tạo role, DB mẫu).
   - Giữ `npm ci`; đổi bước check thành `bash scripts/check.sh --full` (test đồng thời 50 lần ở CI, quyết định G3 cho QT-3).
-  - Thêm bước sau check: `npx playwright install --with-deps chromium`; `npm run test:smoke --if-present` (TH-1, script có từ T014); `npm run test:e2e --if-present` với `AUTH_DEV_STUB=1` (script có từ T035). `--if-present` nên CI xanh cả trước khi các script đó tồn tại.
+  - Thêm bước sau check: `npx playwright install --with-deps chromium`; `npm run test:smoke --if-present` (TH-1, script có từ T014); `npm run test:e2e --if-present` với `AUTH_DEV_STUB=1` (script có từ T035b). `--if-present` nên CI xanh cả trước khi các script đó tồn tại.
   - Không thêm secret. Không đụng `deploy.yml`, `security.yml`.
 - **File chạm:** `.github/workflows/ci.yml`.
 - **Test cần viết:** không có test mới (test `P5 ci.yml runs check.sh --full` thêm ở T014 cùng các ca tooling khác). Kiểm chứng: `pre-commit` `check-yaml` qua; job `ci` trên PR nháp xanh và log có dòng service Postgres khỏe.
@@ -573,49 +574,123 @@ Mỗi task trong nhóm này: hàm ở `src/server/catalog/<area>.ts`, khai báo 
 - **Phụ thuộc:** T025, T026 · **Độ lớn/rủi ro:** S / thấp.
 
 ### G. Giao diện quản trị
-Mỗi màn hình: Server Actions mỏng (parse, gọi lớp dịch vụ, `revalidatePath`), không kiểm quyền ở middleware (TM-05), không cache dữ liệu danh mục (NFR-004), mọi chuỗi tiếng Việt (NFR-001), form mang `expectedVersion` và cập nhật bằng `newVersion` (QĐ-G2-1), lỗi `VERSION_CONFLICT`/`NOT_FOUND` có nút "Tải lại", `BUSY` có nút "Thử lại". E2E chạy với `next dev`, `AUTH_DEV_STUB=1` (GT-6). Mỗi màn hình (T036-T041) **thêm dòng cho các Server Action của mình** vào `tests/integration/admin-actions.test.ts` (T035: không đăng nhập → 401, cơ sở khác → 403 nếu áp dụng, thiếu `expectedVersion` → 400), cùng commit với màn hình; id và `expectedVersion` đi bằng hidden input. E2E ở nhóm này kiểm luồng giao diện; quy tắc nghiệp vụ đã có test integration ở nhóm E/F, e2e không thay chúng.
+Mỗi màn hình: Server Actions mỏng (parse, gọi lớp dịch vụ, `revalidatePath`), không kiểm quyền ở middleware (TM-05), không cache dữ liệu danh mục (NFR-004), mọi chuỗi tiếng Việt (NFR-001), form mang `expectedVersion` và cập nhật bằng `newVersion` (QĐ-G2-1), lỗi `VERSION_CONFLICT`/`NOT_FOUND` có nút "Tải lại", `BUSY` có nút "Thử lại". E2E chạy với `next dev`, `AUTH_DEV_STUB=1` (GT-6). Mỗi màn hình (T036-T041) **thêm dòng cho các Server Action của mình** vào `tests/integration/admin-actions.test.ts` (T035b: không đăng nhập → 401, cơ sở khác → 403 nếu áp dụng, thiếu `expectedVersion` → 400), cùng commit với màn hình; id và `expectedVersion` đi bằng hidden input. E2E ở nhóm này kiểm luồng giao diện; quy tắc nghiệp vụ đã có test integration ở nhóm E/F, e2e không thay chúng.
 
 **Quy ước tên `file` (sau review đợt 9, R9-2):** ngoài `tests/`, mọi thuộc tính hoặc khóa tên `file` (`x.file`, `{ file }`, `x['file']`, `Reflect.get(x, 'file')`) bị ESLint từ chối, không có lối thoát (để chặn `sql.file` của postgres.js, R8-1; `eslint-disable` không có tác dụng, R8-2). Prop, field hay biến tách ra từ object phải đổi tên, ví dụ `upload`, `attachment`. Chuỗi `'file'` thường vẫn dùng được (`<input type="file">`, `form.get('file')`), `input.files` cũng vậy.
 
-#### T035. Khung giao diện quản trị và Playwright
-- **Mục tiêu:** layout quản trị (điều hướng theo vai trò), trang đăng nhập giả `/admin/dev-login` (chỉ hiển thị khi bản giả bật, đặt cookie `dev_actor`), bọc Server Action `runAction()` ánh xạ `AppError` → `{ ok: false, code, status, message }`, thành phần thông báo lỗi có nút "Tải lại"/"Thử lại"; cấu hình Playwright (`webServer` chạy `next dev` với DB e2e đã migrate, seed), helper e2e.
-- **Bổ sung sau review đợt 2 (chủ dự án, 2026-11-29), làm trong T035 (trước khi có Server Action):**
-  - Header bảo mật trong `next.config.ts` (`headers()`): chống nhúng khung (`Content-Security-Policy: frame-ancestors 'none'` và `X-Frame-Options: DENY`), `X-Content-Type-Options: nosniff`, `Referrer-Policy` (ví dụ `strict-origin-when-cross-origin`), CSP cơ bản (R2-G3). Test: unit đọc cấu hình `headers()` của `next.config.ts` và kiểm đủ các header trên.
-  - Logger: `redact()` bỏ `message` của lỗi có SQLSTATE (lỗi Postgres), chỉ giữ SQLSTATE, tên ràng buộc/bảng (C1, R2-G4). Test cùng ca `TM-14 logging a wrapped Postgres error …` ở trên: chuỗi mẫu trong `message` của lỗi Postgres không xuất hiện trong dòng log.
-- **Bổ sung sau review đợt 3 (chủ dự án, 2026-11-29), làm trong T035:**
-  - R3-G1: ca tooling (unit, `tests/unit/tooling.test.ts`) kiểm `next.config.ts` không bật `experimental.allowDevelopmentBuild` (bật thì `next build` định nghĩa `NODE_ENV` là `development`, phá cơ chế chặn theo chế độ build, xem T014).
-  - R3-G2: smoke TH-1 quét `.next/server/**` sau `next build`: khi đã có route dùng `getActor`/`testHooks`, trong mọi bản bundle của hàm `isProductionBuild` không còn biểu thức `process.env.NODE_ENV` chưa được thay (mới chỉ chứng minh trong chunk instrumentation).
-- **Bổ sung sau review đợt 4 (chủ dự án, 2026-11-29), làm trong T035:**
-  - R4-G2: ca smoke TH-1 khi đã có route dùng DB. Sau R4-G3, bản build thiếu `DATABASE_URL` đã thoát lúc khởi động, nên ca này đổi thành: `next start` bản build với `NODE_ENV=development` và `DATABASE_URL` hợp lệ cú pháp nhưng trỏ cổng đóng (ví dụ `127.0.0.1:1`); gọi route dùng DB → `INTERNAL_ERROR` (500, thông báo chung, C1); và chứng minh trên bundle thật rằng route không bao giờ kết nối chuỗi local mặc định `localhost:5432` (ví dụ: không có phiên `app_runtime` mới trong `pg_stat_activity` của Postgres local trong lúc gọi, hoặc listener tạm ở `127.0.0.1:5432` khi cổng trống không nhận kết nối nào). Ghi rõ cách chứng minh đã chọn trong báo cáo task.
-- **Bổ sung sau review đợt 5 và 6 (chủ dự án, 2026-11-29), làm trong T035:**
-  - R6-G1: mỗi Server Action là **wrapper** gọi `fn(await getActor(), input)`; không bao giờ chuyển tiếp `ctx` (hay bất kỳ đối số thứ ba nào) từ client, vì `ctx` của lớp dịch vụ (client DB, `lockTimeoutMs`, `now`, `callTag`) chỉ do code server hoặc test dựng. Không re-export thẳng hàm của `src/server/catalog` trong file `'use server'`. Cân nhắc một test tooling (unit) quét các file `'use server'` và đỏ khi có `export { ... } from` / `export *` từ `src/server/catalog`, hoặc khi một action truyền hơn hai đối số cho hàm lớp dịch vụ.
-  - R5-G8: xem lại ca R4-G2 ở trên. `DATABASE_URL` trỏ cổng 1 thì `DATABASE_URL` đã đặt, nên nhánh rơi về chuỗi local mặc định không thể xảy ra và phép chứng minh "không bao giờ kết nối `localhost:5432`" không có ý nghĩa. Thiết kế lại để ca đó thực sự đi qua chỗ có thể rơi về chuỗi local (ví dụ bản build không đặt `DATABASE_URL` nhưng chặn được kiểm lúc khởi động, hoặc chứng minh trên bundle rằng `resolveDatabaseUrl` không có nhánh local), và ghi rõ cách đã chọn trong báo cáo task.
-  - Bản giả `getActor` phải sinh hoặc bắt buộc `userId` dạng UUID: cookie `dev_actor` không có `userId` UUID hợp lệ thì dùng một UUID cố định theo vai trò (và cơ sở với quản lý), hoặc từ chối (coi như chưa đăng nhập). Lý do: `service_audit.actor_user_id` là `uuid NOT NULL` (T007), giá trị hiện tại `dev:owner:all` làm mọi lần ghi nhật ký dịch vụ qua bản giả lỗi 22P02 → 500. Test: unit `actor.test.ts` (cookie không có `userId`, `userId` không phải UUID) và một ca integration ghi nhật ký dịch vụ bằng actor của bản giả.
-- **Điều kiện bắt buộc từ B-49 (chủ dự án, 2026-12-09), làm trong T035 trước Server Action đầu tiên** (nguồn: `docs/reports/6-catalog/backlog.md` B-49, gồm review T030, T031, T032, T033):
-  - Chặn đường vào hàm nội bộ: luật `no-restricted-imports` trong `eslint.config.mjs` hoặc test quét `src/app/**` trong `tests/unit/tooling.test.ts`. Cấm import `src/server/catalog/internal` (mọi dạng đường dẫn, kể cả alias và tương đối). Cấm import hoặc xuất lại các tên mà `internal.ts` đang xuất: `loadScheduleData`, `eligibleBarbers`, `computeAvailability`, `possibleStarts`, `MAX_SCHEDULE_RANGE_DAYS` (và kiểu `DayRange`, `Interval`, `ScheduleData`). Kiểm ngược: thêm một import cấm vào một file mẫu trong `src/app/**` thì lint/test đỏ; ghi bằng chứng vào báo cáo task.
-  - `ctx` của lớp dịch vụ (`db`, `statementTimeoutMs`, `lockTimeoutMs`, `now`, `callTag`) không bao giờ dựng từ request, cookie hay dữ liệu client. Server Action chỉ truyền actor và input đã validate (bổ sung cho R6-G1; `now` chỉ dành cho test, GT-9).
-  - `runAction()` chuyển mọi lỗi không phải `AppError` (ví dụ `RangeError`, lỗi lập trình ném từ kiểm `statementTimeoutMs`) thành `INTERNAL_ERROR` chung (C1); thông báo gốc không tới client. Có ca unit tương ứng trong `run-action.test.ts`.
+#### T035a. Nền an toàn quản trị (không UI)
+Tách từ T035 theo thiết kế `P4-T035-design.md` (chủ dự án duyệt 2026-12-09, APPROVED G2 amend F1 2026-12-09 trên #6). Gồm việc 1-5 của thiết kế mục (e). Quyết định 2026-12-09: Q1 tách T035a/T035b; Q2 (A) R4-G2 phần route dùng DB chuyển sang T036; Q3 (A) T035b tạo `createBarberAction`/`renameBarberAction`; Q4 duyệt câu chữ và sửa threat model; Q5 mở rộng luật lint.
+- **Mục tiêu:** dựng nền an toàn cho Server Action, chưa có trang nào: logger bỏ thông điệp lỗi Postgres, header bảo mật, bản giả `getActor` dùng `userId` UUID, luật lint chặn `src/app` vào hàm nội bộ, bọc `runAction()` ánh xạ `AppError` → `{ ok: false, code, status, message }`, helper đổi `FormData` sang input, thành phần thông báo lỗi `ActionError` có nút "Tải lại"/"Thử lại". Phải xong trước Server Action đầu tiên (`devLoginAction`, T035b).
+- **Thứ tự việc con và commit** (thiết kế mục (e), nhóm 1):
+  1. `fix(log)` R2-G4.
+  2. `feat(config)` R2-G3 + R3-G1.
+  3. `fix(auth)` getActor UUID.
+  4. `chore(lint)` B-49 (mở rộng theo Q5) + B-08.
+  5. `feat(admin)` `runAction` + helper form + `ActionError`.
+- **Quyết định đã duyệt (chủ dự án, 2026-12-09), áp cho T035a-T041:**
+  - Server Action trả `{ ok: true, data }` khi thành công và `{ ok: false, code, status, message }` khi lỗi. Plan chỉ định nghĩa dạng lỗi; dạng thành công trước đây là giả định của thiết kế mục (f), nay đã duyệt.
+  - B-30 làm ở mức tối thiểu: Server Action không dựng `ctx`, bảo đảm bằng cấu trúc `runAction` (đúng hai đối số) và luật lint (cấm `server/db`, `server/test-hooks` trong `src/app`). Phương án mạnh ("`ctx.now` chỉ có tác dụng khi `TEST_HOOKS=1`") chạm `src/server/db/tx.ts`, ngoài phạm vi, không làm.
+- **Việc 1. Logger, bổ sung sau review đợt 2 (chủ dự án, 2026-11-29), R2-G4:** `redact()` bỏ `message` của lỗi có SQLSTATE (lỗi Postgres), chỉ giữ SQLSTATE, tên ràng buộc/bảng (C1). Cách làm đã duyệt (thiết kế mục (d)), ở `src/server/log.ts` (`redact` của `Error`):
+  - Lỗi có `name === 'PostgresError'` hoặc có `code` dạng 5 ký tự: bỏ `message` và `detail`, chỉ giữ `code`, `constraint`, `table`.
+  - `DrizzleQueryError` cũng bỏ `message` (chứa chuỗi SQL kèm tham số).
+  - `cause` tiếp tục không được ghi.
+  - Test cùng ca `TM-14 logging a wrapped Postgres error …` ở `run-action.test.ts`: chuỗi mẫu trong `message` của lỗi Postgres không xuất hiện trong dòng log.
+- **Việc 2. Header bảo mật, bổ sung sau review đợt 2 (R2-G3) và đợt 3 (R3-G1), chủ dự án 2026-11-29:**
+  - R2-G3: header bảo mật trong `next.config.ts` (`headers()`): chống nhúng khung (`Content-Security-Policy: frame-ancestors 'none'` và `X-Frame-Options: DENY`), `X-Content-Type-Options: nosniff`, `Referrer-Policy` (ví dụ `strict-origin-when-cross-origin`), CSP cơ bản. Test: unit đọc cấu hình `headers()` của `next.config.ts` và kiểm đủ các header trên.
+  - Cách làm đã duyệt (thiết kế mục (d)): `next.config.ts` chuyển sang dạng hàm `(phase) => config`, `headers()` cho `/:path*`. CSP: `default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'`. Chỉ ở `PHASE_DEVELOPMENT_SERVER` mới thêm `'unsafe-eval'` và `ws:` cho HMR; dựa vào `phase`, không dựa `NODE_ENV` (R2-1).
+  - Tồn dư: `script-src` còn `'unsafe-inline'`, nên chống XSS dựa vào React escape và TM-08. Dùng nonce là điều kiện trước F3 (mục "Điều kiện trước khi mở đường gọi công khai (F3)"); threat model TM-08 đã ghi (sửa sau G2, TĐ-5).
+  - R3-G1: ca tooling (unit, `tests/unit/tooling.test.ts`) kiểm `next.config.ts` không bật `experimental.allowDevelopmentBuild` (bật thì `next build` định nghĩa `NODE_ENV` là `development`, phá cơ chế chặn theo chế độ build, xem T014). Gọi config với mọi phase.
+- **Việc 3. Bản giả `getActor` dùng `userId` UUID, bổ sung sau review đợt 5 và 6 (chủ dự án, 2026-11-29):**
+  - Yêu cầu gốc: bản giả `getActor` phải sinh hoặc bắt buộc `userId` dạng UUID: cookie `dev_actor` không có `userId` UUID hợp lệ thì dùng một UUID cố định theo vai trò (và cơ sở với quản lý), hoặc từ chối (coi như chưa đăng nhập). Lý do: `service_audit.actor_user_id` là `uuid NOT NULL` (T007), giá trị hiện tại `dev:owner:all` làm mọi lần ghi nhật ký dịch vụ qua bản giả lỗi 22P02 → 500.
+  - Cách làm đã duyệt (thiết kế mục (b)): `userId` có mà không phải UUID thì **từ chối (trả `null`)**, không âm thầm thay id khác. Thiếu `userId` thì owner dùng hằng `DEV_OWNER_USER_ID`; quản lý dùng UUID suy ra tất định từ `locationId` (băm SHA-1 bằng `node:crypto` kiểu UUID v5, không thêm dependency).
+  - Cookie chỉ được đọc sau khi `devStubEnabled()` đúng; không đọc header, query hay trường form nào khác.
+  - Test: unit `actor.test.ts` (cookie không có `userId`, `userId` không phải UUID). Ca integration ghi nhật ký dịch vụ bằng actor của bản giả cần Server Action thật nên nằm ở `admin-actions.test.ts` (T035b).
+- **Việc 4. Luật lint: điều kiện bắt buộc từ B-49 (chủ dự án, 2026-12-09), mở rộng theo Q5, làm trước Server Action đầu tiên** (nguồn: `docs/reports/6-catalog/backlog.md` B-49, gồm review T030, T031, T032, T033):
+  - Yêu cầu gốc B-49: chặn đường vào hàm nội bộ bằng luật `no-restricted-imports` trong `eslint.config.mjs` hoặc test quét `src/app/**` trong `tests/unit/tooling.test.ts`. Cấm import `src/server/catalog/internal` (mọi dạng đường dẫn, kể cả alias và tương đối). Cấm import hoặc xuất lại các tên mà `internal.ts` đang xuất: `loadScheduleData`, `eligibleBarbers`, `computeAvailability`, `possibleStarts`, `MAX_SCHEDULE_RANGE_DAYS` (và kiểu `DayRange`, `Interval`, `ScheduleData`). Kiểm ngược: thêm một import cấm vào một file mẫu trong `src/app/**` thì lint/test đỏ; ghi bằng chứng vào báo cáo task.
+  - Đã chọn luật lint, không dùng test quét (thiết kế mục (c)): kiểm theo cây cú pháp, chạy trong `check.sh` và editor, `noInlineConfig` đã chặn `eslint-disable`.
+  - Q5 (duyệt 2026-12-09): cấm thêm `server/db` và `server/test-hooks` trong `src/app`, để không dựng được `ctx`.
+  - Cách làm: khối `files: ['src/app/**']` trong `eslint.config.mjs`, **lặp lại** pattern `tests/` của khối `src/**` (flat config ghi đè tùy chọn). Gồm: `regex` cấm mọi đường dẫn sâu `server[\\/]catalog[\\/]` (alias `@/` lẫn tương đối; `src/app` chỉ import barrel `@/server/catalog`); `importNames` cho các tên nội bộ ở trên; cấm `server/db`, `server/test-hooks`; `no-restricted-syntax` cho `ExportAllDeclaration` và `ExportNamedDeclaration[source]` (R6-G1: không xuất lại), lặp các selector `noDangerousHtml`, `unsafe`, `file`.
+  - Giới hạn (đã ghi vào tồn dư TM-03, sửa sau G2, TĐ-5): `import()` động, `require`, và file trung gian ngoài `src/app` xuất lại tên nội bộ không bị bắt.
   - Ghi tồn dư TM-03 (Server Action đưa id từ client vào hàm nội bộ, bỏ qua `authorize`) vào hồ sơ G4.
-- **Ghi chú chủ dự án (2026-11-29, sửa sau review đợt 2, R2-1), áp cho T035-T042:** `webServer` của Playwright chạy `next dev` với `NODE_ENV=development` và `AUTH_DEV_STUB=1`, vì bản build production (`next build` rồi `next start`) luôn chặn cờ dev/test theo chế độ build, bất kể `NODE_ENV` lúc chạy (`next start` giữ `NODE_ENV` có sẵn nên không dựa vào nó; xem T014); không nới allowlist `NODE_ENV`. Bước e2e ở CI (T003) đặt `AUTH_DEV_STUB=1` và cũng chạy trên `next dev`.
-- **Yêu cầu:** NFR-001, NFR-004, FR-016 (3) (giao diện), plan "Bảng mã lỗi" (hình thức trả về của Server Actions), QĐ-G2-1 (nút "Tải lại"), TM-05, TM-09 (chỉ Server Actions, không mở route handler ghi), GA-11.
-- **File chạm:** `src/app/(admin)/admin/layout.tsx`, `src/app/(admin)/admin/page.tsx`, `src/app/(admin)/admin/dev-login/page.tsx`, `src/app/(admin)/admin/_lib/run-action.ts`, `src/app/(admin)/admin/_components/ActionError.tsx`, `playwright.config.ts`, `tests/e2e/global-setup.ts`, `tests/e2e/helpers.ts`, `package.json` (script `test:e2e`), `tests/unit/run-action.test.ts`, `tests/integration/admin-actions.test.ts`, `tests/e2e/admin-shell.spec.ts`; theo B-49: `eslint.config.mjs` (nếu chọn luật lint) hoặc `tests/unit/tooling.test.ts` (nếu chọn test quét).
+  - B-08: thêm `playwright.config.ts` vào `ROOT_CONFIG_FILES` (`eslint.config.mjs`, dòng 24), để file cấu hình tạo ở T035b không vướng luật raw SQL.
+- **Việc 5. `runAction()`, helper form, `ActionError`:**
+  - Chữ ký (`src/app/(admin)/admin/_lib/run-action.ts`): `runAction<I, T>(op: string, fn: (actor: Actor | null, input: I) => Promise<T>, input: I): Promise<{ ok: true; data: T } | ErrorResult>`. Thân hàm gọi `fn(actor, input)` với đúng **hai** đối số.
+  - R6-G1 (bổ sung sau review đợt 5 và 6, chủ dự án 2026-11-29): mỗi Server Action là **wrapper** gọi `fn(await getActor(), input)`; không bao giờ chuyển tiếp `ctx` (hay bất kỳ đối số thứ ba nào) từ client, vì `ctx` của lớp dịch vụ (client DB, `lockTimeoutMs`, `now`, `callTag`) chỉ do code server hoặc test dựng. Không re-export thẳng hàm của `src/server/catalog` trong file `'use server'`. Đề xuất test tooling quét file `'use server'` nay được thay bằng luật lint ở việc 4 (cấm xuất lại) và ca unit `runAction passes exactly two arguments to the service function`.
+  - Theo B-49: `ctx` của lớp dịch vụ (`db`, `statementTimeoutMs`, `lockTimeoutMs`, `now`, `callTag`) không bao giờ dựng từ request, cookie hay dữ liệu client. Server Action chỉ truyền actor và input đã validate (bổ sung cho R6-G1; `now` chỉ dành cho test, GT-9).
+  - Ánh xạ lỗi: `AppError` → `e.toResult()`; riêng `INTERNAL_ERROR` luôn dùng câu ở `ERROR_TABLE`. Theo B-49: mọi lỗi không phải `AppError` (ví dụ `RangeError`, lỗi lập trình ném từ kiểm `statementTimeoutMs`, lỗi Postgres thô) thành `INTERNAL_ERROR` chung (C1); thông báo gốc không tới client. Lỗi điều hướng của Next (`redirect`, `notFound`) được ném lại bằng `unstable_rethrow` trước khi ánh xạ.
+  - Log (TM-14): một dòng `action.failed` gồm `{ op, code, sqlstate, constraint, table, errorName }` (lấy qua `findPgError`). Không có input, không có `message`/`detail` của lỗi Postgres hay `DrizzleQueryError`.
+  - Helper `_lib/form.ts` đổi `FormData` sang input: giữ mọi khóa trừ khóa nội bộ `$ACTION_…` của Next (để zod `.strict()` bắt khóa lạ); khóa lặp → 422; `expectedVersion` dạng `/^[1-9][0-9]*$/` đổi sang number, còn lại giữ nguyên để `parseExpectedVersion` trả 400. Kết quả là object thường, nên lưu ý B-16 không phát sinh.
+  - `ActionError`: lỗi `VERSION_CONFLICT`/`NOT_FOUND` có nút "Tải lại", `BUSY` có nút "Thử lại" (plan "Bảng mã lỗi"). Câu chữ đã duyệt (Q4).
+- **Yêu cầu:** plan "Bảng mã lỗi" (hình thức trả về của Server Actions), QĐ-G2-1 (nút "Tải lại" ở `ActionError`), NFR-001 (câu chữ của `ActionError`), TM-03 (B-49), TM-05, TM-06 (R3-G1, bản giả `getActor`), TM-08 (CSP), TM-14, GA-11.
+- **File chạm** (\* = file thiết kế mục (e) đánh dấu, chưa có trong "File chạm" cũ của T035):
+  - Sửa: `src/server/log.ts`\*, `tests/unit/log.test.ts`\*, `next.config.ts`\*, `src/server/auth/actor.ts`\*, `tests/unit/auth/actor.test.ts`\*, `eslint.config.mjs`, `tests/unit/tooling.test.ts` (R3-G1, TM-03).
+  - Mới: `tests/unit/next-config.test.ts`\*, `src/app/(admin)/admin/_lib/run-action.ts`, `src/app/(admin)/admin/_lib/form.ts`\*, `src/app/(admin)/admin/_components/ActionError.tsx`, `tests/unit/run-action.test.ts`.
+  - Báo cáo task ở `docs/reports/6-catalog/`.
 - **Test cần viết:**
-  - unit `run-action.test.ts` › `maps each AppError code to { ok:false, code, status, message }`; `unexpected error → generic Vietnamese message, logged without input body (TM-14)`; `raw DB error (23505 not mapped) never reaches the client as-is`; `TM-14 logging a wrapped Postgres error writes neither cause, message nor detail of the Postgres error` (ghi chú review T011 của chủ dự án: lỗi Postgres có thể chứa giá trị input; log chỉ ghi mã lỗi ứng dụng, SQLSTATE, tên ràng buộc/bảng, op, callTag; kiểm cả `INTERNAL_ERROR` bọc lỗi có `detail` chứa chuỗi mẫu, chuỗi đó không xuất hiện trong dòng log).
-  - integration `tests/integration/admin-actions.test.ts` (Postgres thật, vì kiểm quyền cần tra `location_id` ở DB; khung, mỗi màn hình ở T036-T041 thêm dòng): gọi trực tiếp hàm Server Action như hàm async với `FormData` giả mạo, `vi.mock('next/headers')` cho cookie và `vi.mock('next/cache')` cho `revalidatePath` (không cần dependency mới) › `FR-016 (3) no dev_actor cookie → { ok:false, code:'UNAUTHENTICATED', status:401 }`; `FR-016 (1) manager B1 cookie + barberId of B2 → 403`; `FR-004 (3) extra locationId field → 422`; `missing expectedVersion field → 400 VERSION_REQUIRED`. Đây là lớp kiểm "gửi thẳng tới Server Action" ổn định, không phụ thuộc định dạng giao thức nội bộ của Next.js (thay phần phát lại request ở T042).
+  - unit `tests/unit/log.test.ts` › `R2-G4 redact drops message and detail of a Postgres error`.
+  - unit `tests/unit/next-config.test.ts` › `R2-G3 headers() sets anti-framing, nosniff, referrer policy and CSP for every path` (phase build/start, không có `unsafe-eval`); `dev phase adds only unsafe-eval and ws:`.
+  - unit `tooling.test.ts` › `R3-G1 next.config.ts never enables experimental.allowDevelopmentBuild`.
+  - unit `tests/unit/auth/actor.test.ts`: sửa kỳ vọng `dev:…` cũ; thêm `cookie without userId → fixed UUID per role/location` và `non-UUID userId → null`.
+  - Theo B-49 và Q5: unit `tooling.test.ts` › `TM-03 src/app never imports or re-exports catalog internal functions`. Probe `src/app/__lint_probe__.ts` với từng dạng cấm (alias, tương đối, `internal.ts`, `eligibility`, `import type`, `export {…} from`, `export *`, `server/db`, `server/test-hooks`): mỗi dạng phải đỏ; `import { renameBarber } from '@/server/catalog'` phải xanh. Đây là kiểm ngược đã nêu ở trên.
+  - unit `run-action.test.ts` › `maps each AppError code to { ok:false, code, status, message }`; `unexpected error → generic Vietnamese message, logged without input body (TM-14)`; `raw DB error (23505 not mapped) never reaches the client as-is`; `TM-14 logging a wrapped Postgres error writes neither cause, message nor detail of the Postgres error` (ghi chú review T011 của chủ dự án: lỗi Postgres có thể chứa giá trị input; log chỉ ghi mã lỗi ứng dụng, SQLSTATE, tên ràng buộc/bảng, op, callTag; kiểm cả `INTERNAL_ERROR` bọc lỗi có `detail` chứa chuỗi mẫu, chuỗi đó không xuất hiện trong dòng log); theo B-49: `non-AppError (e.g. RangeError) → INTERNAL_ERROR with generic message, original message never reaches the client`; theo R6-G1: `runAction passes exactly two arguments to the service function`.
+- **Tiêu chí xong:** DoD-T; bằng chứng kiểm ngược luật lint ghi trong báo cáo task; docs: báo cáo task ở `docs/reports/6-catalog/` (`docs/architecture.md` cập nhật ở T035b).
+- **Phụ thuộc:** T014, T033 · **Độ lớn/rủi ro:** M / TB.
+
+#### T035b. Khung giao diện quản trị, Playwright, smoke
+Tách từ T035 theo thiết kế `P4-T035-design.md` (chủ dự án duyệt 2026-12-09, APPROVED G2 amend F1 2026-12-09 trên #6). Gồm việc 6-10 của thiết kế mục (e). Dạng trả của Server Action và mức làm B-30: xem "Quyết định đã duyệt" ở T035a.
+- **Mục tiêu:** layout quản trị (điều hướng theo vai trò), trang chủ quản trị, trang đăng nhập giả `/admin/dev-login` (chỉ hiển thị khi bản giả bật, đặt cookie `dev_actor`); Server Action thật đầu tiên cho thợ; cấu hình Playwright (`webServer` chạy `next dev` với DB e2e đã migrate, seed), helper e2e; smoke R3-G2, R5-G8; cập nhật `docs/architecture.md`.
+- **Thứ tự việc con và commit** (thiết kế mục (e), nhóm 2):
+  6. Layout, trang chủ quản trị, dev-login.
+  7. Action thật đầu tiên + `admin-actions.test.ts`.
+  8. Playwright + e2e + `test:e2e`.
+  9. Smoke R3-G2, R5-G8.
+  10. `docs/architecture.md` + báo cáo task.
+- **Việc 6. Layout, trang chủ, dev-login** (thiết kế mục (a)):
+  - `dev-login/page.tsx`: dòng đầu `if (!devStubEnabled()) notFound()` (404, không gợi ý gì).
+  - `dev-login/actions.ts` (`'use server'`): `devLoginAction(formData)` kiểm lại `devStubEnabled()` trước mọi việc (sai → `notFound()`), parse bằng zod (vai trò, tên hiển thị, `locationId` UUID với quản lý), rồi đặt cookie `dev_actor` (`httpOnly`, `sameSite: 'lax'`, `path: '/'`, không `maxAge`), luôn ghi `userId` tường minh. `devLogoutAction` xóa cookie, cùng điều kiện. Trang và action đều tự kiểm, vì action gọi được bằng id mà không cần render trang (tồn dư TM-06, sửa sau G2, TĐ-5).
+  - Câu chữ đã duyệt (Q4, 2026-12-09):
+    - Điều hướng: "Tổng quan", "Cơ sở", "Dịch vụ", "Nhật ký", "Thợ", "Giờ mở cửa", "Ca làm việc", "Ngày nghỉ", "Lịch tuần", "Đăng xuất".
+    - Đầu trang: "Xin chào, {tên hiển thị}", "Chủ thương hiệu", "Quản lý cơ sở".
+    - Chưa đăng nhập: "Vui lòng đăng nhập"; ở dev thêm liên kết "Đăng nhập thử".
+    - Trang dev-login: "Đăng nhập thử (chỉ dùng khi phát triển)", "Vai trò", "Tên hiển thị", "Mã cơ sở", nút "Đăng nhập thử". Lỗi: "Mã cơ sở không hợp lệ".
+  - Menu liệt kê đủ mục, nhưng trang của từng mục chỉ có từ T036-T041 (tạm thời 404).
+- **Việc 7. Server Action thật đầu tiên (Q3 (A), 2026-12-09):** `src/app/(admin)/admin/barbers/actions.ts` với `createBarberAction` và `renameBarberAction`, đi qua `runAction`, chưa có UI (T038 thêm UI). Dùng cho bốn ca `admin-actions.test.ts` và để luật B-49 được thử trên action thật. Id và `expectedVersion` đi bằng hidden input (GT-13).
+- **Việc 8. Playwright:**
+  - **Ghi chú chủ dự án (2026-11-29, sửa sau review đợt 2, R2-1), áp cho T035b-T042:** `webServer` của Playwright chạy `next dev` với `NODE_ENV=development` và `AUTH_DEV_STUB=1`, vì bản build production (`next build` rồi `next start`) luôn chặn cờ dev/test theo chế độ build, bất kể `NODE_ENV` lúc chạy (`next start` giữ `NODE_ENV` có sẵn nên không dựa vào nó; xem T014); không nới allowlist `NODE_ENV`. Bước e2e ở CI (T003) đặt `AUTH_DEV_STUB=1` và cũng chạy trên `next dev`.
+  - Không thêm dependency: `@playwright/test` đã có. Trình duyệt chromium tải bằng `npx playwright install` (local chạy một lần; CI đã có). Không chạm `.github/workflows/ci.yml`.
+  - `playwright.config.ts` đã nằm trong `ROOT_CONFIG_FILES` từ T035a (B-08).
+- **Việc 9. Smoke, bổ sung sau review đợt 3 (R3-G2) và đợt 4-6 (R4-G2, R5-G8), chủ dự án 2026-11-29:**
+  - R3-G2: smoke TH-1 quét `.next/server/**` sau `next build`: khi đã có route dùng `getActor`/`testHooks`, trong mọi bản bundle của hàm `isProductionBuild` không còn biểu thức `process.env.NODE_ENV` chưa được thay (mới chỉ chứng minh trong chunk instrumentation).
+  - Cách làm R3-G2 (thiết kế mục (a)): quét `.next/server/**/*.js` (bỏ `.map`, `.nft.json`). Mọi file chứa chuỗi đánh dấu của mã server (`AUTH_DEV_STUB`, `TEST_HOOKS`, `dev_actor`, `DATABASE_URL is not set`) không được còn `process.env.NODE_ENV`, `process.env["NODE_ENV"]`, `process.env['NODE_ENV']`. Ca chống rỗng: `dev_actor` phải có ở ít nhất một chunk **khác** chunk instrumentation, nếu không thì đỏ.
+  - R5-G8: xem lại ca R4-G2. `DATABASE_URL` trỏ cổng 1 thì `DATABASE_URL` đã đặt, nên nhánh rơi về chuỗi local mặc định không thể xảy ra và phép chứng minh "không bao giờ kết nối `localhost:5432`" không có ý nghĩa. Thiết kế lại để ca đó thực sự đi qua chỗ có thể rơi về chuỗi local, và ghi rõ cách đã chọn trong báo cáo task.
+  - Cách đã chọn (thiết kế mục (a)): chứng minh trên bundle cộng một ca khởi động, không dùng listener ở `127.0.0.1:5432`. Nhánh rơi về chuỗi local chỉ có một cửa là `allowsLocalDefaults()`, tắt khi `isProductionBuild()` là hằng `true`; quét R3-G2 phủ mọi bản sao của `resolveDatabaseUrl` (đánh dấu bằng `DATABASE_URL is not set`), nên chứng minh cửa này đóng ở mọi chunk. Ca khởi động chạy trên bản sao trong chunk instrumentation, với `NODE_ENV` nằm trong allowlist.
+  - R4-G2: phần "chứng minh không bao giờ kết nối `localhost:5432`" do R3-G2 + R5-G8 ở trên đảm nhận. Phần "gọi route dùng DB, cổng đóng → 500" chuyển sang T036 (Q2 (A), 2026-12-09).
+- **Việc 10.** Cập nhật `docs/architecture.md` (Server Action wrapper, trang đăng nhập giả chỉ ở dev) nếu chưa có; báo cáo task ghi cách chứng minh R3-G2/R5-G8 đã chọn.
+- **Yêu cầu:** NFR-001, NFR-004, FR-016 (1)(3) (giao diện, gọi thẳng Server Action), FR-004 (3), NFR-002 (gọi thẳng Server Action), QĐ-G2-1, TM-05, TM-06 (dev-login, R3-G2), TM-09 (chỉ Server Actions, không mở route handler ghi), GA-11.
+- **File chạm** (\* = file thiết kế mục (e) đánh dấu, chưa có trong "File chạm" cũ của T035):
+  - Sửa: `src/app/(admin)/admin/layout.tsx`, `package.json` (script `test:e2e`), `tests/unit/tooling.test.ts` (P5), `tests/smoke/th1-prod-start.mjs`\*, `docs/architecture.md`.
+  - Mới: `src/app/(admin)/admin/page.tsx`, `src/app/(admin)/admin/dev-login/page.tsx`, `src/app/(admin)/admin/dev-login/actions.ts`\*, `src/app/(admin)/admin/barbers/actions.ts`\* (Q3 (A)), `playwright.config.ts`, `tests/e2e/global-setup.ts`, `tests/e2e/helpers.ts`, `tests/e2e/admin-shell.spec.ts`, `tests/integration/admin-actions.test.ts`.
+  - Báo cáo task ở `docs/reports/6-catalog/`.
+- **Test cần viết:**
+  - integration `tests/integration/admin-actions.test.ts` (Postgres thật, vì kiểm quyền cần tra `location_id` ở DB; khung, mỗi màn hình ở T036-T041 thêm dòng): gọi trực tiếp hàm Server Action như hàm async với `FormData` giả mạo, `vi.mock('next/headers')` cho cookie và `vi.mock('next/cache')` cho `revalidatePath` (không cần dependency mới) › `FR-016 (3) no dev_actor cookie → { ok:false, code:'UNAUTHENTICATED', status:401 }`; `FR-016 (1) manager B1 cookie + barberId of B2 → 403`; `FR-004 (3) extra locationId field → 422`; `missing expectedVersion field → 400 VERSION_REQUIRED`. Bốn ca chạy trên `createBarberAction`/`renameBarberAction` (Q3 (A)). Đây là lớp kiểm "gửi thẳng tới Server Action" ổn định, không phụ thuộc định dạng giao thức nội bộ của Next.js (thay phần phát lại request ở T042).
+  - integration `admin-actions.test.ts` (từ việc 3 của T035a) › `dev stub actor writes service_audit (actor_user_id is a UUID)`.
   - unit `tests/unit/tooling.test.ts` (bổ sung) › `P5 package.json defines test:e2e` (cùng lý do với `test:smoke` ở T014).
-  - Theo B-49 (chủ dự án, 2026-12-09): unit `run-action.test.ts` › `non-AppError (e.g. RangeError) → INTERNAL_ERROR with generic message, original message never reaches the client`; unit `tooling.test.ts` (nếu chọn test quét thay luật lint) › `TM-03 src/app never imports or re-exports catalog internal functions`, kèm kiểm ngược đã nêu ở trên.
   - **Điều kiện để test được (áp cho T036-T041):** id thực thể và `expectedVersion` đi trong form dưới dạng `<input type="hidden">` (có trong `FormData`), không truyền qua `action.bind(...)`. Nhờ vậy e2e ở T042 sửa được giá trị trong DOM để giả mạo yêu cầu bằng chính cơ chế gửi của Next.js.
   - e2e `admin-shell.spec.ts` › `FR-016 (3) without dev login, admin shows "Vui lòng đăng nhập"`; `owner sees all menu items; manager does not see "Cơ sở", "Dịch vụ" management or "Nhật ký"`; `NFR-001 shell labels are Vietnamese`.
-- **Tiêu chí xong:** DoD-T; `npm run test:e2e` xanh local; docs: cập nhật `docs/architecture.md` (Server Action wrapper, trang đăng nhập giả chỉ ở dev) nếu chưa có.
-- **Phụ thuộc:** T014, T033 · **Độ lớn/rủi ro:** M / TB. Ghi chú review kiểm thử: thêm file `admin-actions.test.ts` (khung + 4 ca) và một ca tooling; vẫn M.
+  - smoke `tests/smoke/th1-prod-start.mjs` › `R3-G2 every server chunk that holds the dev stub, test hooks or DB config has process.env.NODE_ENV replaced`; `R5-G8 production build with NODE_ENV=development (and test) without DATABASE_URL exits with non-zero code`.
+- **Tiêu chí xong:** DoD-T; `npm run test:e2e` xanh local; `npm run test:smoke` xanh; docs: cập nhật `docs/architecture.md` (Server Action wrapper, trang đăng nhập giả chỉ ở dev) nếu chưa có; báo cáo task ghi cách chứng minh R3-G2/R5-G8.
+- **Phụ thuộc:** T035a · **Độ lớn/rủi ro:** M / TB. Ghi chú review kiểm thử (từ T035): thêm file `admin-actions.test.ts` (khung + 4 ca) và một ca tooling; vẫn M.
 
 #### T036. Màn hình cơ sở
 - **Mục tiêu:** danh sách, tạo, sửa, ngừng/kích hoạt lại, xóa cơ sở (chỉ owner).
 - **Yêu cầu:** FR-001 (1)(2)(3)(5), FR-006 (1), FR-007 (2), NFR-001, QĐ-G2-1, FR-016 (2) (giao diện).
-- **File chạm:** `src/app/(admin)/admin/locations/**`, `tests/e2e/locations.spec.ts`.
+- **Chuyển từ T035: R4-G2 phần route dùng DB** (quyết định chủ dự án 2026-12-09, Q2 (A); APPROVED G2 amend F1 2026-12-09 trên #6; thiết kế `P4-T035-design.md` mục (a)): T036 có route dùng DB đầu tiên, nên làm ca smoke TH-1: `next start` bản build với `NODE_ENV=development` và `DATABASE_URL` hợp lệ cú pháp nhưng trỏ cổng đóng (ví dụ `127.0.0.1:1`); gọi route dùng DB → `INTERNAL_ERROR` (500, thông báo chung, C1). Phần "không bao giờ kết nối chuỗi local mặc định `localhost:5432`" đã chứng minh ở T035b (R3-G2 + R5-G8), không làm lại. Ghi cách làm vào báo cáo task.
+  - Câu hỏi mở: trong bản build production, `getActor()` luôn trả `null`, nên route quản trị có thể trả 401 trước khi chạm DB. Trước khi viết ca này, xác nhận route được gọi thật sự tới DB (hoặc chọn route khác) và báo lại nếu không làm được.
+- **File chạm:** `src/app/(admin)/admin/locations/**`, `tests/e2e/locations.spec.ts`, `tests/smoke/th1-prod-start.mjs` (R4-G2).
 - **Test cần viết (e2e):** `FR-001 (1) create "Cơ sở Quận 1" appears active`; `FR-001 (2) duplicate name shows "đã tồn tại"`; `FR-001 (3) missing field message names the field`; `FR-001 (5) invalid phone message`; `FR-006 (1) deactivated location shows "Ngừng hoạt động" badge`; `FR-007 (2) delete with barber shows "phải xóa thợ trước"`; `QĐ-G2-1 two browser contexts edit the same location: second save shows "Dữ liệu đã bị người khác thay đổi, vui lòng tải lại" with "Tải lại" button`.
-- **Tiêu chí xong:** DoD-T; `npm run test:e2e` xanh; docs: không cần.
-- **Phụ thuộc:** T035 · **Độ lớn/rủi ro:** M / thấp.
+- **Test cần viết (smoke, R4-G2):** `R4-G2 production build, DATABASE_URL to a closed port: a DB route returns 500 with the generic message`.
+- **Tiêu chí xong:** DoD-T; `npm run test:e2e` xanh; `npm run test:smoke` xanh; docs: báo cáo task ghi cách làm R4-G2.
+- **Phụ thuộc:** T035b · **Độ lớn/rủi ro:** M / thấp.
 
 #### T037. Màn hình dịch vụ và nhật ký
 - **Mục tiêu:** danh sách (owner và manager xem), tạo/sửa/ngừng/kích hoạt/xóa (owner), trang nhật ký của dịch vụ (owner).
@@ -630,7 +705,7 @@ Mỗi màn hình: Server Actions mỏng (parse, gọi lớp dịch vụ, `revali
   - Câu "Thiếu trường mô tả (gửi rỗng nếu không có mô tả)" (`SERVICE_MESSAGES.descriptionRequired`, R7-3) đã được chủ dự án duyệt; form luôn gửi khóa `description` nên người dùng bình thường không gặp câu này.
 - **Test cần viết (e2e):** `FR-002 (1) shows "30 phút", "100.000 đ"`; `FR-002 (4) duration 45 shows the 30-240 message`; `FR-003 (1) price change appears in audit with actor name, dd/mm/yyyy HH:mm, "Giá", "100.000 đ" → "120.000 đ"`; `FR-003 (3) manager has no audit link and direct URL shows "Bạn không có quyền thực hiện thao tác này"`; `G-11 manager sees service list read-only`.
 - **Tiêu chí xong:** DoD-T; `npm run test:e2e` xanh; docs: không cần.
-- **Phụ thuộc:** T035 · **Độ lớn/rủi ro:** M / thấp.
+- **Phụ thuộc:** T035b · **Độ lớn/rủi ro:** M / thấp.
 
 #### T038. Màn hình thợ và gán dịch vụ
 - **Mục tiêu:** danh sách thợ theo cơ sở (manager: cơ sở mình), tạo/đổi tên/ngừng/kích hoạt/xóa; ô chọn dịch vụ (chỉ dịch vụ đang hoạt động được chọn thêm).
@@ -676,9 +751,9 @@ Mỗi màn hình: Server Actions mỏng (parse, gọi lớp dịch vụ, `revali
   - `FR-016 (3) owner opens a form, context.clearCookies(), submits → "Vui lòng đăng nhập", DB unchanged`.
   - `FR-004 (3) page.evaluate appends <input name="locationId" value=B2> to the rename form, submits → validation error, barber still in B1`.
   - `QĐ-G2-1 hidden expectedVersion removed from the form → "Thiếu thông tin phiên bản dữ liệu, vui lòng tải lại trang", DB unchanged`.
-  - Phạm vi bằng chứng NFR-002 "gửi thẳng tới máy chủ": tuyến chính là integration gọi thẳng lớp dịch vụ (T013b, T033) và integration gọi thẳng hàm Server Action (`admin-actions.test.ts`, T035); các ca e2e trên chỉ chứng minh đường HTTP thật cũng chặn, không thay hai lớp kia.
+  - Phạm vi bằng chứng NFR-002 "gửi thẳng tới máy chủ": tuyến chính là integration gọi thẳng lớp dịch vụ (T013b, T033) và integration gọi thẳng hàm Server Action (`admin-actions.test.ts`, T035b); các ca e2e trên chỉ chứng minh đường HTTP thật cũng chặn, không thay hai lớp kia.
 - **Tiêu chí xong:** DoD-T; `npm run test:e2e` xanh; docs: không cần.
-- **Phụ thuộc:** T041 · **Độ lớn/rủi ro:** M / thấp-TB (đã bỏ phần phát lại request thô; còn phụ thuộc quy ước hidden input ở T035).
+- **Phụ thuộc:** T041 · **Độ lớn/rủi ro:** M / thấp-TB (đã bỏ phần phát lại request thô; còn phụ thuộc quy ước hidden input ở T035b).
 
 #### T043. Đo NFR-005
 - **Mục tiêu:** sinh dữ liệu mẫu theo A1 (3 cơ sở, 4 thợ/cơ sở, mỗi thợ có mẫu tuần, vài ngoại lệ và ngày nghỉ trong 30 ngày); bộ đo 100 lần mỗi loại: đọc danh mục (`publicCatalog`, danh sách quản trị), tính khả dụng và mốc khả dĩ của mọi thợ một cơ sở cho 30 ngày, lưu thay đổi gồm `setOpeningHours` có kiểm D19; báo p50/p95.
@@ -714,7 +789,7 @@ Phương án đơn giản nhất cho các điểm nhỏ; chủ dự án duyệt 
 | GT-10 | Role `app_migrator`/`app_runtime` ở local và CI do globalSetup tạo; ở môi trường thật do chủ dự án/`release-engineer` tạo (P6), ghi trong `migrations/README.md`. |
 | GT-11 | Image Docker `postgres:17` (chính thức) dùng ở local (T004) và CI (T003) được coi là một phần của ADR-0001 ("Docker local", "service container"), không xin phép riêng ngoài T003. |
 | GT-12 | (Review kiểm thử) D19 tính cả ca của **thợ đang ngừng** thuộc cơ sở: spec không loại họ, và ca của họ có lại tác dụng khi kích hoạt lại (FR-006 (6)), nên để chúng nằm ngoài giờ mở cửa sẽ phá bất biến "không ca nào ngoài giờ mở cửa". Kiểm ở T023. |
-| GT-13 | (Review kiểm thử) Form quản trị truyền id thực thể và `expectedVersion` bằng hidden input, không qua `action.bind`, để test giả mạo ở T042 và test gọi thẳng Server Action ở T035 làm được mà không phụ thuộc giao thức nội bộ của Next.js. |
+| GT-13 | (Review kiểm thử) Form quản trị truyền id thực thể và `expectedVersion` bằng hidden input, không qua `action.bind`, để test giả mạo ở T042 và test gọi thẳng Server Action ở T035b làm được mà không phụ thuộc giao thức nội bộ của Next.js. |
 | GT-14 | (Review kiểm thử, sửa theo quyết định G3 cho QT-3) Test đồng thời nằm trong `npm test`, tức luôn chạy trong `check.sh` và CI, không tách ra lệnh riêng. Số lần lặp do `check.sh` đặt qua `CONCURRENCY_RUNS`: **5** mặc định, **50** ở `--full` và CI; chỉ nhận hai giá trị này; không đặt thì 50. Không có cờ bỏ qua hay giảm dưới 5. Ngân sách: `check.sh` mặc định tối đa 2 phút; ở `--full` mỗi test 50x khoảng 5-15 s (barrier + độ trễ ≤ 50 ms). Đo thật ở T025; vượt ngân sách thì báo lại. |
 
 ## Câu hỏi mở
@@ -744,6 +819,7 @@ Quyết định chủ dự án (2026-12-09): các điều kiện dưới đây p
 | --- | --- | --- | --- |
 | B-52 | Đường công khai (không đăng nhập) không được chiếm hết pool dùng chung `max: 10` và làm nghẽn quản trị: dùng pool kết nối riêng nhỏ cho đường công khai, hoặc rate limit theo IP (và/hoặc semaphore). Cân nhắc thời hạn cho cả lời gọi (`transaction_timeout` của PG 17 hoặc thời hạn ở tầng ứng dụng), vì `statement_timeout` tính theo từng câu (`getWeekSchedule` 3 câu, tối đa khoảng 15 s; `publicCatalog` khoảng 10 s). Cập nhật TM-17 ở hồ sơ G4. | Test integration: dồn nhiều lời gọi công khai đồng thời (vượt hạn mức) thì lời gọi quản trị vẫn lấy được kết nối và trả kết quả trong thời hạn; lời gọi công khai vượt hạn mức bị từ chối (ví dụ `BUSY`/429) thay vì xếp hàng vô hạn. | Chưa xong |
 | B-54 | `statement_timeout` cho các hàm đọc còn lại: `runRead` quản trị, `loadScheduleData`, `eligibleBarbers`. `publicCatalog` và `getWeekSchedule` đã có (T031, T032). | Test integration cho từng hàm, theo mẫu `public-catalog.test.ts` (T031) và `week-schedule.test.ts` (T032): câu đọc bị chặn lâu hơn `statement_timeout` (đặt nhỏ qua `ctx.statementTimeoutMs`) → `BUSY` (57014, không thử lại), kết nối trả về sạch (`SHOW statement_timeout` = `0`); kèm ca kiểm câu `set_config('statement_timeout', ...)` được gửi trong giao dịch READ ONLY. | Chưa xong |
+| CSP (T035a) | CSP dùng nonce (qua proxy/middleware) thay `'unsafe-inline'` cho script. Nguồn: tồn dư CSP của T035a (thiết kế `P4-T035-design.md` mục (d), (f); threat model TM-08, sửa sau G2, TĐ-5). Đụng TM-05: proxy/middleware chỉ sinh nonce và đặt header, không kiểm quyền. Quyết định chủ dự án 2026-12-09 (APPROVED G2 amend F1 2026-12-09 trên #6). | Test header CSP: `script-src` không còn `'unsafe-inline'`. | Chưa xong |
 
 B-58 và B-25 không thuộc mục này: vẫn để ở hồ sơ G4.
 
@@ -767,11 +843,11 @@ B-58 và B-25 không thuộc mục này: vẫn để ở hồ sơ G4.
 | FR-013 | **Chuyển F3**, không có task chức năng. F1 chỉ chừa: `UNIQUE (id, location_id)` trên `barber` ở **T005** (cho FK kép của `appointment`), ánh xạ `23503` từ bảng khác `barber` → "chỉ có thể ngừng hoạt động" ở **T009** (kiểm bằng bảng tham chiếu chỉ có trong test ở T009, T016) |
 | FR-014 | T029, T030 |
 | FR-015 | T030, T031 |
-| FR-016 | T012, T013b, T015-T028 (dòng quyền của từng hàm), T031 (5), T032, T033, T035 (gọi thẳng Server Action), T038, T042 (1)(3)(5) |
-| NFR-001 | T008, T009, T014, T035-T042 |
+| FR-016 | T012, T013b, T015-T028 (dòng quyền của từng hàm), T031 (5), T032, T033, T035b (gọi thẳng Server Action), T038, T042 (1)(3)(5) |
+| NFR-001 | T008, T009, T014, T035a (`ActionError`), T035b-T042 |
 | NFR-002 | T005, T006, T013b, T015-T028, T033, T042 |
 | NFR-003 | T002, T008, T011, T023, T026, T027, T041 |
-| NFR-004 | T014, T015, T017, T022, T030, T031, T035 |
+| NFR-004 | T014, T015, T017, T022, T030, T031, T035b |
 | NFR-005 | T023, T030, T043 (đo staging: QT-1) |
 | NFR-006 | T005 (kiểm cột `barber`), T007 (không cột dữ liệu khách ở mọi bảng F1); rà dữ liệu thật ở G4 |
 | NFR-007 (1) chung | T005, T006, T011b (`race.ts`, số lần lặp QT-3), T011, T013 (`rp02-lock-required`), T019, T021, T025, T026, T034 |
@@ -808,7 +884,7 @@ Ký hiệu loại: **U** unit, **I** integration (Postgres thật), **E** e2e, *
 | FR-001 | (1) I T015 `locations` › FR-001 (1); E T036. (2) I T005 `catalog-constraints` (UNIQUE `name_key`, "Đ"/"đ"), I T015 (NFD, khoảng trắng); E T036. (3) I T015 (thiếu trường, chỉ khoảng trắng); E T036. (4)(5) U T008 `phone`; I T005 CHECK; I T015; E T036 (5). (6) I T015. (7) I T015 |
 | FR-002 | (1) U T008 `format`; I T017 `services`; I T031 (mọi cơ sở như nhau); E T037. (2) I T017. (3) U T017 `service` (30, 240); I T005 biên. (4) U T017; I T005 CHECK; E T037. (5) U T008. (6) U T017; I T005. (7) I T017; I T031. (8) I T030 `availability-db` |
 | FR-003 | (1) I T017 (đúng một mục, người, trường, trước/sau); U T008 ("01/12/2026 10:15"); E T037. (2) I T007, I T018. (3) U T012; I T018 (manager 403, khách 401); E T037. (4) I T007 (quyền DB + trigger); I T018 (không có hàm sửa/xóa) |
-| FR-004 | (1) I T019; E T038. (2) I T019. (3) I T005 trigger; I T019 (strict schema, mảng `locationIds`); I T035 `admin-actions`; E T042 (sửa DOM). (4) I T005; I T019 (tạo và đổi tên); I T019 concurrency 50x; E T038. (5) I T005, I T019. (6) I T019; I T031 |
+| FR-004 | (1) I T019; E T038. (2) I T019. (3) I T005 trigger; I T019 (strict schema, mảng `locationIds`); I T035b `admin-actions`; E T042 (sửa DOM). (4) I T005; I T019 (tạo và đổi tên); I T019 concurrency 50x; E T038. (5) I T005, I T019. (6) I T019; I T031 |
 | FR-005 | (1)(2) I T021 `assignments`; I T030 (đủ điều kiện); E T038 (1). (3) I T021; E T038 |
 | FR-006 | (1) I T016; I T031; E T036. (2) I T016; I T031. (3)(4) I T018, I T021, I T030, I T031. (5) I T030, I T031; E T038. (6) I T020 |
 | FR-007 | (1) I T006 cascade; I T016; I T031. (2) I T005 FK; I T016 (thợ đang hoạt động và đang ngừng); E T036. (3) I T005 cascade; I T018; I T031. (4) I T005/T006 cascade; I T020 (tên dùng lại được); I T031 |
@@ -820,9 +896,9 @@ Ký hiệu loại: **U** unit, **I** integration (Postgres thật), **E** e2e, *
 | FR-013 | Chuyển F3. Phần F1 chừa: I T005 (`UNIQUE (id, location_id)`), I T009 + I T016 (ánh xạ `23503` → "chỉ có thể ngừng hoạt động" bằng bảng chỉ có trong test) |
 | FR-014 | (1)-(6) U T029 đúng từng ví dụ số + biên; I T030 (qua DB, khớp hàm thuần; mốc rỗng khi T không đủ điều kiện) |
 | FR-015 | (1) I T030. (2) I T031 |
-| FR-016 | (1) U T012; I T013b `fr016-permissions` (mọi hàm ghi và đọc); I từng task E (dòng quyền); I T035 `admin-actions`; E T038; E T042 (sửa DOM). (2) U T012; I T013b; I T015, T017; E T037. (3) U T012; I T013b (null → 401); I T035; E T035, E T042 (xóa cookie). (4) U T012; I T013b; I T024. (5) I T031 (JSON), E T042 (HTML trang công khai) |
-| NFR-001 | (1) E T035-T042, E T042 (denylist + ảnh chụp cho rà tay G4). (2) U T008 |
-| NFR-002 | I T013b (VC-3/VC-4/FR-016 gọi thẳng lớp dịch vụ, DB không đổi); I T033 `nfr002-checklist` (mọi ID ràng buộc có ca vi phạm); I T035 (gọi thẳng Server Action); E T042 |
+| FR-016 | (1) U T012; I T013b `fr016-permissions` (mọi hàm ghi và đọc); I từng task E (dòng quyền); I T035b `admin-actions`; E T038; E T042 (sửa DOM). (2) U T012; I T013b; I T015, T017; E T037. (3) U T012; I T013b (null → 401); I T035b; E T035b, E T042 (xóa cookie). (4) U T012; I T013b; I T024. (5) I T031 (JSON), E T042 (HTML trang công khai) |
+| NFR-001 | (1) E T035b-T042, E T042 (denylist + ảnh chụp cho rà tay G4). (2) U T008 |
+| NFR-002 | I T013b (VC-3/VC-4/FR-016 gọi thẳng lớp dịch vụ, DB không đổi); I T033 `nfr002-checklist` (mọi ID ràng buộc có ca vi phạm); I T035b (gọi thẳng Server Action); E T042 |
 | NFR-003 | (1) U T008 (`TZ=UTC`); E T041 (hai `timezoneId`). (2) I T011 `todayVN`; I T023, T026, T027 (23:30Z ngày 09/12) |
 | NFR-004 | I T015 (1)(6), T017 (7), T030 (FR-002 (8)), T031 (giá, tên ngay sau khi lưu) |
 | NFR-005 | P T043 (local); staging chờ QT-1 |
@@ -835,16 +911,16 @@ Ký hiệu loại: **U** unit, **I** integration (Postgres thật), **E** e2e, *
 ### Threat model, giả định và rủi ro của plan → task (tham khảo)
 | Mục | Task |
 | --- | --- |
-| TM-03 | T012, T013b, T032, T033 |
+| TM-03 | T012, T013b, T032, T033, T035a (luật lint B-49) |
 | TM-04 | T012 |
-| TM-05 | T012, T035 |
-| TM-06 | T010, T012, T014 |
+| TM-05 | T012, T035a, T035b |
+| TM-06 | T010, T012, T014, T035a (R3-G1, `getActor` UUID), T035b (dev-login, smoke R3-G2/R5-G8) |
 | TM-07 | T005, T006, T011, T025 |
-| TM-08 | T002, T008 (độ dài) |
-| TM-09 | T035 |
+| TM-08 | T002, T008 (độ dài), T035a (CSP) |
+| TM-09 | T035b |
 | TM-10 | T007, T017 |
 | TM-11 | T031 |
-| TM-14 | T009, T035 |
+| TM-14 | T009, T035a |
 | TM-15 | T004 |
 | TM-17 | T030, T032 |
 | TM-21 | T001 |
@@ -854,7 +930,7 @@ Ký hiệu loại: **U** unit, **I** integration (Postgres thật), **E** e2e, *
 | GA-5 | Thay bằng QĐ-G2-1 (xem trên) |
 | GA-6 / GA-7 / GA-8 | T027, T028 / T026 / T007 |
 | GA-9 | Đề xuất cho F3, không có task |
-| GA-10 / GA-11 | T008, T015, T031 / T012, T035 |
+| GA-10 / GA-11 | T008, T015, T031 / T012, T035a, T035b |
 | GA-12 | Hosting, thuộc P6, không có task |
 | RP-1 / RP-2 / RP-3 / RP-4 | T029 / T011b, T011, T013, T033, T034, T044 / T004, T008, T015 / T043 |
 | RP-7, RP-11 / RP-8 / RP-10 | T010, T014 / T003 / T026, T033 |
@@ -898,7 +974,8 @@ Ký hiệu loại: **U** unit, **I** integration (Postgres thật), **E** e2e, *
 | T032 | FR-012, FR-008 (1), FR-009, FR-016 |
 | T033 | VC-14, VC-3, VC-4, VC-13, FR-016, NFR-002 |
 | T034 | NFR-007 (c2)(d), VC-9 |
-| T035 | NFR-001, NFR-002, NFR-004, FR-004 (3), FR-016 (1)(3), QĐ-G2-1 |
+| T035a | Plan "Bảng mã lỗi", QĐ-G2-1, NFR-001, TM-03 (B-49), TM-05, TM-06, TM-08, TM-14, GA-11 |
+| T035b | NFR-001, NFR-002, NFR-004, FR-004 (3), FR-016 (1)(3), QĐ-G2-1, TM-06, TM-09 |
 | T036 | FR-001, FR-006, FR-007, QĐ-G2-1 |
 | T037 | FR-002, FR-003 |
 | T038 | FR-004, FR-005, FR-006, FR-016 |
@@ -909,4 +986,4 @@ Ký hiệu loại: **U** unit, **I** integration (Postgres thật), **E** e2e, *
 | T043 | NFR-005 |
 | T044 | DoD (tài liệu), ADR-0001 |
 
-Kết quả kiểm: mọi FR-001..FR-016 (FR-013 chuyển F3, có ghi rõ phần F1 chừa sẵn), mọi NFR-001..NFR-008 (NFR-007 (2) chuyển F3), NFR-007 (a)/(b)/(c1)/(c2), VC-1..VC-14, TH-1, QĐ-G2-1, QĐ-G2-2 đều có ít nhất một task. Mọi task (46 task: T001..T044 cùng T011b, T013b) đều trỏ về ít nhất một yêu cầu, quyết định hoặc chính sách. Review kiểm thử P3 (test-engineer, 2026-11-28) đã đối chiếu từng tiêu chí đánh số của FR-001..FR-016 và NFR-001..NFR-008 với test cụ thể (bảng "Tiêu chí chấp nhận → test"): mọi tiêu chí có ít nhất một test có loại; các chỗ còn thiếu trước review (FR-003 (1) định dạng thời điểm, FR-003 (3) khách, FR-008 (1) qua lịch tuần, FR-008 (2)-(4) gọi thẳng, FR-009 (5) qua DB, FR-010 cho ngoại lệ, FR-011 (4) phần "sửa" và biên "hôm nay", NFR-003 (2) cho ngày nghỉ, NFR-006 cột dữ liệu khách, FR-016 (5) trên HTML) đã được bổ sung vào task tương ứng. Chi tiết: `docs/reports/6-catalog/P3-test-review.md`. Hai yêu cầu chỉ phủ một phần trong P4: NFR-005 (đo trên DB staging cần chủ dự án cung cấp chuỗi kết nối, QT-1) và NFR-006/NFR-008 (phần rà dữ liệu thật ở G4, kế hoạch phát hành ở G5), vì đó là bước kiểm ở cổng sau, không phải việc cài đặt.
+Kết quả kiểm: mọi FR-001..FR-016 (FR-013 chuyển F3, có ghi rõ phần F1 chừa sẵn), mọi NFR-001..NFR-008 (NFR-007 (2) chuyển F3), NFR-007 (a)/(b)/(c1)/(c2), VC-1..VC-14, TH-1, QĐ-G2-1, QĐ-G2-2 đều có ít nhất một task. Mọi task (47 task: T001..T044 cùng T011b, T013b, trong đó T035 tách thành T035a, T035b ngày 2026-12-09) đều trỏ về ít nhất một yêu cầu, quyết định hoặc chính sách. Review kiểm thử P3 (test-engineer, 2026-11-28) đã đối chiếu từng tiêu chí đánh số của FR-001..FR-016 và NFR-001..NFR-008 với test cụ thể (bảng "Tiêu chí chấp nhận → test"): mọi tiêu chí có ít nhất một test có loại; các chỗ còn thiếu trước review (FR-003 (1) định dạng thời điểm, FR-003 (3) khách, FR-008 (1) qua lịch tuần, FR-008 (2)-(4) gọi thẳng, FR-009 (5) qua DB, FR-010 cho ngoại lệ, FR-011 (4) phần "sửa" và biên "hôm nay", NFR-003 (2) cho ngày nghỉ, NFR-006 cột dữ liệu khách, FR-016 (5) trên HTML) đã được bổ sung vào task tương ứng. Chi tiết: `docs/reports/6-catalog/P3-test-review.md`. Hai yêu cầu chỉ phủ một phần trong P4: NFR-005 (đo trên DB staging cần chủ dự án cung cấp chuỗi kết nối, QT-1) và NFR-006/NFR-008 (phần rà dữ liệu thật ở G4, kế hoạch phát hành ở G5), vì đó là bước kiểm ở cổng sau, không phải việc cài đặt.

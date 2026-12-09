@@ -109,7 +109,6 @@ File chạm (M = mới, S = sửa; \* = **không có** trong "File chạm" của
   - TM-14: logger bỏ `message`/`detail` lỗi Postgres.
   - Tồn dư mới: CSP còn `'unsafe-inline'` cho script, nên chống XSS chủ yếu nhờ React escape và TM-08. Muốn bỏ thì cần nonce qua proxy/middleware, đụng TM-05.
 - **B-30:** T035 chỉ làm mức tối thiểu (Server Action không dựng `ctx`, bảo đảm bằng cấu trúc `runAction` và luật lint). Phương án mạnh ("`ctx.now` chỉ có tác dụng khi `TEST_HOOKS=1`") chạm `src/server/db/tx.ts`, ngoài phạm vi.
-- **B-59:** thuộc test integration của T034, không chạm file của T035. Đề xuất **không gộp** vào T035 (giữ cỡ M). Nếu agent đang sửa `tests/integration/**` xử lý nó thì T035 không bị ảnh hưởng.
 - **Ca R4-G2 "route dùng DB":** T035 không có route nào đọc DB, nên ca này chưa làm được trong T035 (Q2).
 - **Bốn ca `admin-actions.test.ts`** (tasks dòng 604) cần Server Action thật cho thợ (403 với `barberId` của B2, 422 khi có `locationId` thừa, 400 khi thiếu version). Màn hình thợ là T038 (Q3).
 - **Dạng trả thành công** `{ ok: true, data }`: plan chỉ định nghĩa dạng lỗi. Đây là giả định, chọn cách đơn giản nhất.
@@ -125,3 +124,5 @@ File chạm (M = mới, S = sửa; \* = **không có** trong "File chạm" của
   - (B) dời bốn ca sang T038; T035 chỉ dựng khung và ca cho `devLoginAction`.
 - **Q4. Duyệt danh sách câu chữ** ở (f) và các sửa threat model (TM-03, TM-06, TM-14, tồn dư CSP `'unsafe-inline'`).
 - **Q5. Mở rộng luật lint** cấm `src/app` import `server/db` và `server/test-hooks` (ngoài danh sách B-49)? Khuyến nghị: có.
+
+Đã duyệt 2026-12-09: Q1 tách, Q2 (A), Q3 (A), Q4 duyệt, Q5 có.
