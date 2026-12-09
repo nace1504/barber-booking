@@ -128,6 +128,7 @@ Sau V3: `git diff --exit-code` thoát 0, `git status --short` rỗng, HEAD = `66
   - Client `a`/`b` đi qua giao dịch ghi nên đã có `lock_timeout` 3 s. Chỗ hở là `observer` và `other`: nếu một giao dịch sót còn giữ hàng, chúng có thể chờ vô hạn. Khi đó `scripts/check.sh` (CI, hook Stop) không có timeout cứng.
   - Lần chạy T034 được che bởi `timeout 300`.
   - T034 không được sửa test, nên mục này chuyển thành backlog B-59.
+  - **Cập nhật 2026-12-09:** đã xử lý ở B-59 (commit `547bd02`, xem `P4-B059.md`).
 
 ## Phần chưa làm so với tasks.md
 - Không còn. Đối chứng "bỏ cả barrier lẫn độ trễ" (tasks.md:567) đã chạy ở V3 theo quyết định chủ dự án 2026-12-09.
