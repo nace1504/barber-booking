@@ -557,17 +557,17 @@ Mỗi task trong nhóm này: hàm ở `src/server/catalog/<area>.ts`, khai báo 
 
 #### T034. Bằng chứng "bỏ khóa thì test đỏ"
 - **Ghi chú chủ dự án (2026-11-30, B-18):** bằng chứng cho bất biến "không có gán dịch vụ đang ngừng được tạo sau khi ngừng" là test 50x gán ↔ ngừng (T021, kiểm kết quả phía thua và thứ tự móc), không dùng truy vấn bất biến `assignmentsToInactiveServiceCreatedAfterDeactivation` (đã bỏ vì báo nhầm thứ tự hợp lệ).
-- **Mục tiêu:** chứng minh thủ công một lần rằng tạm bỏ `withLocationLock` thì NFR-007 (c2) và VC-9 đỏ (trạng thái trộn / ca ngoài giờ mở cửa). Thay đổi bỏ khóa **sửa trực tiếp trong working tree** của `feat/6-catalog`, **không tạo nhánh, không commit, không stash** phần bỏ khóa; khôi phục bằng `git checkout -- <file>` (quyết định G3).
+- **Mục tiêu:** chứng minh thủ công một lần rằng tạm bỏ `withLocationLock` thì NFR-007 (c2) và VC-9 đỏ (trạng thái trộn / ca ngoài giờ mở cửa). Thay đổi bỏ khóa **sửa trực tiếp trong working tree** của `feat/6-catalog`, **không tạo nhánh, không commit, không stash** phần bỏ khóa; khôi phục bằng bản sao lưu ngoài repo (sao lưu đúng file trước khi sửa, chép về sau khi chạy), không dùng `git checkout --` (quy tắc vận hành 8, C8) (sửa câu chữ 2026-12-09, B-60).
 - **Yêu cầu:** NFR-007 (c2), (d), VC-9, ADR-0002 "Kiểm thử bắt buộc (d)", RP-2.
 - **Cách làm cho bằng chứng đủ chặt (review kiểm thử):**
-  - **Trước khi sửa:** `git status` phải sạch (không có thay đổi chưa commit), để `git checkout -- <file>` chỉ bỏ đúng phần bỏ khóa và không làm mất việc khác. Ghi SHA của `HEAD`. Không sạch thì dừng và báo.
+  - **Trước khi sửa:** `git status` phải sạch (không có thay đổi chưa commit), để việc chép bản sao lưu về chỉ bỏ đúng phần bỏ khóa và không làm mất việc khác. Ghi SHA của `HEAD`. Không sạch thì dừng và báo.
   - "Bỏ khóa" nghĩa là đổi đúng một chỗ: câu `SELECT ... FROM location ... FOR UPDATE` trong `withLocationLock` thành `SELECT` không khóa, **giữ nguyên** giao dịch, thứ tự bước và mọi móc. Không xóa cả helper (xóa cả helper làm hỏng giao dịch, test đỏ vì lý do khác, không chứng minh gì).
-  - Chạy trước trên đúng commit gốc: (c2), VC-9 (50x và hai ca xác định), `rp02-lock-required` xanh. Sau khi bỏ khóa: kỳ vọng VC-9 đỏ (ca ngoài giờ mở cửa hoặc cả hai cùng ok), (c2) đỏ (trạng thái trộn), `rp02-lock-required` đỏ cho mọi hàm dùng `withLocationLock`. Ghi số lần đỏ / 50 cho từng test.
+  - Chạy trước trên đúng commit gốc: (c2), VC-9 (50x và hai ca xác định), `rp02-lock-required` xanh. Sau khi bỏ khóa: kỳ vọng VC-9 đỏ (ca ngoài giờ mở cửa hoặc cả hai cùng ok), (c2) đỏ (trạng thái trộn), `rp02-lock-required` đỏ cho mọi hàm dùng `withLocationLock`. Test dừng ở vòng đỏ đầu tiên, nên ghi "đỏ ở vòng k / 50" (hoặc "xanh 50/50") cho từng test, kèm thông báo lỗi (sửa câu chữ 2026-12-09, B-60).
   - Nếu (c2) **vẫn xanh** khi đã bỏ khóa: đó là dấu hiệu còn khóa khác tuần tự hóa (hàng `barber` ở bước 6/9, xem T025 và QT-4), tức (c2) chưa chứng minh được khóa cơ sở. Ghi vào báo cáo là **phát hiện**, không ghi là đạt; báo lại trước khi sửa.
-  - Đối chứng thứ hai (độ nhạy của test): bỏ barrier/độ trễ trong khi vẫn bỏ khóa, ghi số lần đỏ / 50, để thấy vai trò của barrier (giải thích vì sao barrier là bắt buộc).
+  - Đối chứng thứ hai (độ nhạy của test): bỏ barrier/độ trễ trong khi vẫn bỏ khóa, ghi "đỏ ở vòng k / 50" và dòng `expect` đỏ (phân biệt lỗi thật với lỗi do thiếu bên bị trễ), để thấy vai trò của barrier (giải thích vì sao barrier là bắt buộc).
   - Chạy các test bỏ khóa bằng `CONCURRENCY_RUNS=50` (tương đương `--full`): **một lượt vitest cho mỗi trạng thái là đủ**, vì mỗi test "50x" tự lặp 50 vòng; không lặp cả lượt chạy. Test dừng ở vòng đỏ đầu tiên, nên ghi "đỏ ở vòng k / 50" (sửa câu chữ 2026-12-09, sau sự cố lần chạy đầu, xem `lock-removal-evidence.md`).
-  - Lưu `git diff` của phần bỏ khóa vào báo cáo **trước** khi khôi phục. Khôi phục bằng `git checkout -- src/server/db/tx.ts` (đúng file đã sửa); kiểm `git status` sạch và `git diff` rỗng; `HEAD` vẫn là SHA đã ghi; chạy lại `bash scripts/check.sh` xanh.
-- **File chạm:** `docs/reports/6-catalog/lock-removal-evidence.md` (lệnh đã chạy, commit gốc, đoạn diff tạm đã áp (chỉ dán vào báo cáo, không commit vào code), số lần đỏ / 50 cho (c2), VC-9 và kết quả `rp02-lock-required`, ví dụ trạng thái trộn, kết quả đối chứng không barrier, xác nhận đã khôi phục và test xanh lại).
+  - Lưu `git diff` của phần bỏ khóa vào báo cáo **trước** khi khôi phục. Khôi phục bằng cách chép bản sao lưu về (đúng các file đã sửa, không dùng `git checkout --`, C8); kiểm `git diff --exit-code`, `git status` sạch và `git diff` rỗng; `HEAD` vẫn là SHA đã ghi; chạy lại `bash scripts/check.sh` xanh.
+- **File chạm:** `docs/reports/6-catalog/lock-removal-evidence.md` (lệnh đã chạy, commit gốc, đoạn diff tạm đã áp (chỉ dán vào báo cáo, không commit vào code), "đỏ ở vòng k / 50" cho (c2), VC-9 và kết quả `rp02-lock-required`, ví dụ trạng thái trộn, kết quả đối chứng không barrier, xác nhận đã khôi phục và test xanh lại).
 - **Test cần viết:** không viết test mới; chạy `tests/integration/concurrency/template.test.ts`, `exceptions.test.ts` và `tests/integration/write-ops/rp02-lock-required.test.ts` trong hai trạng thái có khóa / không khóa. Phần chứng minh liên tục (mỗi lần chạy `check.sh`) do `rp02-lock-required` (T013) đảm nhận; T034 chỉ là bằng chứng một lần rằng các test đồng thời nhạy với việc mất khóa.
 - **Tiêu chí xong:** DoD-T (check.sh xanh trên `feat/6-catalog` sau khi quay lại); báo cáo có số liệu cụ thể; docs: báo cáo ở `docs/reports/6-catalog/`.
 - **Phụ thuộc:** T025, T026 · **Độ lớn/rủi ro:** S / thấp.
@@ -723,8 +723,8 @@ Quyết định của chủ dự án ở review G3 (2026-11-29), đã áp vào c
 - **QT-3:** `check.sh` mặc định chạy 5 lần mỗi cặp; 50 lần chỉ ở CI và `check.sh --full`; ngân sách `check.sh` mặc định tối đa 2 phút (quy ước test đồng thời mục 7, GT-5, GT-14, T002, T003, T011b, T014, T025).
 - **QT-4:** móc `skipVersionCheck` chỉ bỏ so version và khóa hàng `barber`, không được đụng `withLocationLock`; móc vẫn nằm sau TH-1 (T025).
 - **GT-1:** một PR nháp mở sau T003 (quy ước chung, GT-1, T003).
-- **QT-2:** chưa quyết, trả lời khi duyệt T001.
-- Ngoài ra: tách T011 → T011b + T011, T013 → T013 + T013b; T034 sửa thẳng working tree rồi `git checkout -- <file>`; T004 ghi tiền đề Docker Desktop và Node >= 24.
+- **QT-2:** đã quyết ở T001 (chủ dự án cho phép cài các gói khi duyệt T001) (sửa câu chữ 2026-12-09, B-60).
+- Ngoài ra: tách T011 → T011b + T011, T013 → T013 + T013b; T034 sửa thẳng working tree rồi khôi phục bằng bản sao lưu (ban đầu ghi `git checkout -- <file>`, đổi theo C8, B-60); T004 ghi tiền đề Docker Desktop và Node >= 24.
 
 Bảng dưới giữ nguyên câu hỏi gốc để truy vết.
 

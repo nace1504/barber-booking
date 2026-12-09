@@ -20,8 +20,8 @@ Yêu cầu: NFR-007 (c2), (d), VC-9, ADR-0002 "Kiểm thử bắt buộc (d)", R
   - `git diff --exit-code` thoát 0, `git status --short` rỗng, HEAD không đổi;
   - chỉ khi đạt cả ba thì mới sang biến thể kế.
 - Khôi phục bằng bản sao lưu, không dùng `git checkout --` như tasks.md (dòng 560, 563, 569) ghi. Lý do:
-  - Quy tắc C8 (chỉ thị của chủ dự án cho phiên P4, chưa có văn bản gốc trong repo: không dùng `git checkout --`/`git restore`/`git reset --hard`/`git clean`; cách áp dụng xem P4-T015-T016.md, P4-T017.md, P4-T021.md, P4-T022.md) cấm lệnh này.
-  - Hai nguồn mâu thuẫn nhau, đã đưa lên chủ dự án (P4-T034.md).
+  - Quy tắc C8 (tasks.md "Quy tắc vận hành" mục 8: không dùng `git checkout --`/`git restore`/`git reset --hard`/`git clean`; cách áp dụng xem P4-T015-T016.md, P4-T017.md, P4-T021.md, P4-T022.md) cấm lệnh này.
+  - Hai nguồn mâu thuẫn nhau; chủ dự án đã chốt sửa câu chữ T034 theo C8 (B-60, 2026-12-09).
 - Các test dừng ở vòng đỏ đầu tiên (`expect` ném lỗi). Vì vậy:
   - Số liệu ghi là "đỏ ở vòng k / 50", không phải "số vòng đỏ / 50".
   - Mỗi test đỏ chỉ cho **một mẫu**: vòng đầu tiên đỏ.
@@ -154,4 +154,4 @@ Sau V3: `git diff --exit-code` thoát 0, `git status --short` rỗng, HEAD = `66
 
 **Xử lý**
 - Chủ dự án cho phép xóa các file sót và chạy lại ở tiền cảnh, mỗi trạng thái một lượt. Đó là lần chạy ghi trong báo cáo này.
-- Câu chữ tasks.md T034 về `CONCURRENCY_RUNS=50` (dòng 568) đã sửa để tránh hiểu nhầm. Dòng 565 và 570 vẫn ghi "số lần đỏ / 50" và cần chủ dự án cho phép sửa (xem P4-T034.md).
+- Câu chữ tasks.md T034 về `CONCURRENCY_RUNS=50` (dòng 568) đã sửa để tránh hiểu nhầm. Các dòng còn lại (khôi phục, cách đếm) đã sửa theo B-60 ngày 2026-12-09.
