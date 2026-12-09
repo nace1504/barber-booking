@@ -85,6 +85,25 @@ export async function withAdmin<T>(fn: (admin: Sql) => Promise<T>): Promise<T> {
   }
 }
 
+/**
+ * Session `lock_timeout` of every client opened by FreshDb.client() (B-38 (2), B-59): a test
+ * connection (race sides, observer, fixture / lock-holder `other`...) that meets a row left
+ * locked by a stray transaction fails after 5 s instead of waiting forever (check.sh has no hard
+ * timeout). It is a startup parameter (URL query, passed through by postgres.js), so it is in
+ * force before the first statement. Write transactions still use their own value: runWriteTx sets
+ * `lock_timeout` with SET LOCAL (3 s by default, or ctx.lockTimeoutMs), which overrides the
+ * session value inside the transaction (tests/integration/db/tx.test.ts, ADR-0002 Q2).
+ * Not applied to the admin pool: it waits on purpose for the advisory clone lock.
+ */
+export const TEST_SESSION_LOCK_TIMEOUT = '5s';
+
+/** Adds the session lock_timeout to a role URL (connection parameter, see above). */
+function withSessionLockTimeout(url: string): string {
+  const parsed = new URL(url);
+  parsed.searchParams.set('lock_timeout', TEST_SESSION_LOCK_TIMEOUT);
+  return parsed.toString();
+}
+
 export type RoleName = 'runtime' | 'migrator';
 const ROLE: Record<RoleName, AppRole> = { runtime: 'app_runtime', migrator: 'app_migrator' };
 
@@ -95,7 +114,10 @@ export type ClientOptions = { max?: number; debug?: QueryListener };
 
 export type FreshDb = {
   name: string;
-  /** Opens a new client (default pool size 1, i.e. one backend) as the given role. */
+  /**
+   * Opens a new client (default pool size 1, i.e. one backend) as the given role, with session
+   * `lock_timeout` = TEST_SESSION_LOCK_TIMEOUT.
+   */
   client(role: RoleName, options?: ClientOptions): DbClient;
   /** Closes every client of this database and drops it (`WITH (FORCE)`). */
   drop(): Promise<void>;
@@ -144,7 +166,7 @@ export async function freshDb(): Promise<FreshDb> {
       if (dropped) throw new Error(`Database ${name} was already dropped`);
       const max = options.max ?? 1;
       reserveConnections(max);
-      const url = roleUrl(base, ROLE[role], name);
+      const url = withSessionLockTimeout(roleUrl(base, ROLE[role], name));
       const client = options.debug
         ? debugClient(url, max, options.debug)
         : createDbClient(url, { max, applicationName: 'bb-test' });

@@ -16,7 +16,7 @@ import {
 import { bumpVersion, lockVersionRow } from '../../../src/server/db/version';
 import { AppError } from '../../../src/server/errors';
 import { testHooks } from '../../../src/server/test-hooks';
-import { useFreshDb } from '../helpers/db';
+import { TEST_SESSION_LOCK_TIMEOUT, useFreshDb } from '../helpers/db';
 import { openRaceClients, waitForLockWait, type RaceClients } from '../helpers/race';
 
 const db = useFreshDb();
@@ -94,7 +94,8 @@ async function holdRowLock(table: 'location' | 'barber' | 'service', id: string)
     locked.open();
     await release.wait;
   });
-  await locked.wait;
+  // A failing lock statement rejects `done` before `locked` opens: fail instead of hanging (B-59).
+  await Promise.race([locked.wait, done]);
   return {
     async release() {
       release.open();
@@ -441,11 +442,13 @@ describe('runWriteTx and locks', () => {
     const largest = await settings(ctxA({ lockTimeoutMs: 4999 }));
     expect(largest.lockMs).toBe(4999);
     expect(largest.lockMs).toBeLessThan(largest.statementMs);
-    // SET LOCAL: the session settings are back to their defaults after the transaction.
+    // SET LOCAL: the session settings are back to the session values after the transaction
+    // (lock_timeout 5s: test clients set it at connection level, B-59; statement_timeout unset).
+    // The values above (200, 3000, 4999 ms) show that SET LOCAL wins over that session value.
     const [after] = await clients.a.sql<{ lock: string; statement: string }[]>`
       SELECT current_setting('lock_timeout') AS lock,
              current_setting('statement_timeout') AS statement`;
-    expect(after).toEqual({ lock: '0', statement: '0' });
+    expect(after).toEqual({ lock: TEST_SESSION_LOCK_TIMEOUT, statement: '0' });
   });
 
   it('NFR-003 (2) todayVN at 2026-12-09T23:30Z is 2026-12-10', async () => {

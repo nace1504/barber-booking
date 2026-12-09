@@ -150,7 +150,8 @@ describe('race helper', () => {
       locked();
       await held;
     });
-    await isLocked;
+    // A failing lock statement rejects `holder` before locked(): fail instead of hanging (B-59).
+    await Promise.race([isLocked, holder]);
     // postgres.js queries are lazy: execute() sends it now.
     const blocked = clients.b
       .sql`UPDATE location SET address = 'blocked' WHERE id = ${id}`.execute();

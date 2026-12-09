@@ -65,7 +65,11 @@ afterEach(() => {
 
 type HolderMode = 'FOR NO KEY UPDATE' | 'FOR UPDATE';
 
-/** Holds a row lock from `other` until release() is called. */
+/**
+ * Holds a row lock from `other` until release() is called. A failure before the lock is taken
+ * (missing row, lock_timeout of `other`...) rejects `done` before `locked()`: it is thrown at once
+ * instead of hanging until testTimeout (B-59).
+ */
 async function holdRow(target: LockTarget, mode: HolderMode) {
   let locked!: () => void;
   let release!: () => void;
@@ -80,7 +84,7 @@ async function holdRow(target: LockTarget, mode: HolderMode) {
     locked();
     await released;
   });
-  await isLocked;
+  await Promise.race([isLocked, done]);
   return {
     async release() {
       release();
@@ -185,6 +189,28 @@ async function expectCallWaitsForLock(
     });
   }
 }
+
+describe('B-59 / B-38 (2) helper connections have a session lock_timeout', () => {
+  it('B-59 SHOW lock_timeout is 5s on the observer, both race sides and `other` (migrator)', async () => {
+    for (const [name, client] of [
+      ['observer', clients.observer],
+      ['a', clients.a],
+      ['b', clients.b],
+      ['other', other],
+    ] as const) {
+      const [row] = await client.sql<{ lock_timeout: string }[]>`SHOW lock_timeout`;
+      expect(row!.lock_timeout, name).toBe('5s');
+    }
+  });
+
+  it('B-59 holdRow fails fast with the original error when the target row does not exist', async () => {
+    const started = Date.now();
+    await expect(
+      holdRow({ table: 'location', id: '00000000-0000-0000-0000-000000000000' }, 'FOR UPDATE'),
+    ).rejects.toThrow('lock target location 00000000-0000-0000-0000-000000000000 not found');
+    expect(Date.now() - started).toBeLessThan(5000);
+  });
+});
 
 describe('RP-2 every write op waits for its lock (rp02-lock-required)', () => {
   it('every row without lockTarget is in the fixed exemption list (createLocation, createService)', () => {

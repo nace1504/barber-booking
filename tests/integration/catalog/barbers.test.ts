@@ -467,7 +467,8 @@ describe('FR-004 rename', () => {
       locked();
       await released;
     });
-    await isLocked;
+    // A failing lock statement rejects `holder` before locked(): fail instead of hanging (B-59).
+    await Promise.race([isLocked, holder]);
     const call = { op: 'renameBarber', callTag: 'vc11' };
     try {
       const error = await rejected(
