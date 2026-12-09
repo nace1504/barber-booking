@@ -36,7 +36,7 @@ let runtime: DbClient;
 let spy: QuerySpy;
 
 beforeAll(async () => {
-  other = db().client('migrator');
+  other = db().client('migrator', { sessionLockTimeout: true });
   runtime = db().client('runtime');
   spy = querySpy(db());
   await spy.client.sql`SELECT 1`; // postgres.js may look up types on a new connection

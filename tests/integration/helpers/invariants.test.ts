@@ -42,7 +42,7 @@ const asSql = (tx: TransactionSql) => tx as unknown as Sql;
 const idOf = (rows: readonly { id: string }[]) => rows[0]!.id;
 
 beforeAll(async () => {
-  migrator = db().client('migrator');
+  migrator = db().client('migrator', { sessionLockTimeout: true });
   const sql = migrator.sql;
   L = idOf(
     await sql<{ id: string }[]>`

@@ -16,19 +16,19 @@ import {
 import { bumpVersion, lockVersionRow } from '../../../src/server/db/version';
 import { AppError } from '../../../src/server/errors';
 import { testHooks } from '../../../src/server/test-hooks';
-import { TEST_SESSION_LOCK_TIMEOUT, useFreshDb } from '../helpers/db';
+import { useFreshDb } from '../helpers/db';
 import { openRaceClients, waitForLockWait, type RaceClients } from '../helpers/race';
 
 const db = useFreshDb();
 let clients: RaceClients;
 /** Migrator client for setup and for external lock holders (not one of the two sides). */
 let other: DbClient;
-/** Extra runtime client for NOWAIT probes. */
+/** Extra runtime client (default options: no session lock_timeout) for NOWAIT probes. */
 let probe: DbClient;
 
 beforeAll(async () => {
   clients = await openRaceClients(db());
-  other = db().client('migrator');
+  other = db().client('migrator', { sessionLockTimeout: true });
   probe = db().client('runtime');
 });
 
@@ -442,13 +442,41 @@ describe('runWriteTx and locks', () => {
     const largest = await settings(ctxA({ lockTimeoutMs: 4999 }));
     expect(largest.lockMs).toBe(4999);
     expect(largest.lockMs).toBeLessThan(largest.statementMs);
-    // SET LOCAL: the session settings are back to the session values after the transaction
-    // (lock_timeout 5s: test clients set it at connection level, B-59; statement_timeout unset).
-    // The values above (200, 3000, 4999 ms) show that SET LOCAL wins over that session value.
+    // SET LOCAL: the session settings are back to the server defaults after the transaction.
+    // Race side `a` runs service functions, so it has no session lock_timeout (B-59 narrowed,
+    // owner 2026-12-09): '0' as in production.
     const [after] = await clients.a.sql<{ lock: string; statement: string }[]>`
       SELECT current_setting('lock_timeout') AS lock,
              current_setting('statement_timeout') AS statement`;
-    expect(after).toEqual({ lock: TEST_SESSION_LOCK_TIMEOUT, statement: '0' });
+    expect(after).toEqual({ lock: '0', statement: '0' });
+  });
+
+  it('ADR-0002 Q2 / B-59 on a plain runtime client (ctx.db) lock_timeout is the ctx value inside runWriteTx and 0 outside, as in production', async () => {
+    const runtime = probe; // db().client('runtime') with default options, like `runtime` elsewhere
+    const outside = async () => {
+      const [row] = await runtime.sql<{ lock: string }[]>`
+        SELECT current_setting('lock_timeout') AS lock`;
+      return row!.lock;
+    };
+    const inside = (ctx: WriteContext) =>
+      runWriteTx(ctx, 'sampleRuntimeSettings', async (tx) => {
+        const [row] = await tx.sql<{ lock: string; lockMs: number }[]>`
+          SELECT current_setting('lock_timeout') AS lock,
+                 (SELECT setting::int FROM pg_settings WHERE name = 'lock_timeout') AS "lockMs"`;
+        return row!;
+      });
+    expect(await outside()).toBe('0');
+    // Default: DB_LOCK_TIMEOUT_MS (3000 ms unless the environment overrides it).
+    expect(DEFAULT_LOCK_TIMEOUT_MS).toBe(3000);
+    const byDefault = await inside({ db: runtime });
+    expect(byDefault.lockMs).toBe(readLockTimeoutMs());
+    if (readLockTimeoutMs() === DEFAULT_LOCK_TIMEOUT_MS) expect(byDefault.lock).toBe('3s');
+    expect(await outside()).toBe('0');
+    expect(await inside({ db: runtime, lockTimeoutMs: 1234 })).toEqual({
+      lock: '1234ms',
+      lockMs: 1234,
+    });
+    expect(await outside()).toBe('0');
   });
 
   it('NFR-003 (2) todayVN at 2026-12-09T23:30Z is 2026-12-10', async () => {

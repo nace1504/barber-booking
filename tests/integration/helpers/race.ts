@@ -40,7 +40,7 @@ export type RaceClients = {
   a: DbClient;
   /** Client of side B; pass `callTag: 'B'` with it. */
   b: DbClient;
-  /** Third client that only observes pg_stat_activity / pg_locks. */
+  /** Third client that only observes pg_stat_activity / pg_locks (session lock_timeout 5s). */
   observer: DbClient;
   pids: { a: number; b: number; observer: number };
 };
@@ -50,14 +50,18 @@ async function backendPid(sql: Sql): Promise<number> {
   return row!.pid;
 }
 
-/** Opens the three clients (`max: 1` each) and checks the three backend pids are distinct. */
+/**
+ * Opens the three clients (`max: 1` each) and checks the three backend pids are distinct. Only the
+ * observer is a helper connection with a session lock_timeout (B-59); the sides `a` and `b` run
+ * service functions and keep the production default 0 (helpers/db.ts).
+ */
 export async function openRaceClients(
   db: FreshDb,
   role: RoleName = 'runtime',
 ): Promise<RaceClients> {
   const a = db.client(role, { max: 1 });
   const b = db.client(role, { max: 1 });
-  const observer = db.client(role, { max: 1 });
+  const observer = db.client(role, { max: 1, sessionLockTimeout: true });
   const pids = {
     a: await backendPid(a.sql),
     b: await backendPid(b.sql),

@@ -34,9 +34,9 @@ let runtime: DbClient;
 let holderClient: DbClient;
 
 beforeAll(() => {
-  other = db().client('migrator');
+  other = db().client('migrator', { sessionLockTimeout: true });
   runtime = db().client('runtime');
-  holderClient = db().client('migrator');
+  holderClient = db().client('migrator', { sessionLockTimeout: true });
 });
 
 afterEach(() => {

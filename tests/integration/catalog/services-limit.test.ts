@@ -18,7 +18,7 @@ let logLines: string[];
 const TRUNCATED_EVENT = 'catalog.list_services_truncated';
 
 beforeAll(() => {
-  other = db().client('migrator');
+  other = db().client('migrator', { sessionLockTimeout: true });
   runtime = db().client('runtime');
 });
 

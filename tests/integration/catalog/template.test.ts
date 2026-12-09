@@ -32,7 +32,7 @@ let other: DbClient;
 let runtime: DbClient;
 
 beforeAll(() => {
-  other = db().client('migrator');
+  other = db().client('migrator', { sessionLockTimeout: true });
   runtime = db().client('runtime');
 });
 

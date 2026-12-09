@@ -86,13 +86,17 @@ export async function withAdmin<T>(fn: (admin: Sql) => Promise<T>): Promise<T> {
 }
 
 /**
- * Session `lock_timeout` of every client opened by FreshDb.client() (B-38 (2), B-59): a test
- * connection (race sides, observer, fixture / lock-holder `other`...) that meets a row left
- * locked by a stray transaction fails after 5 s instead of waiting forever (check.sh has no hard
- * timeout). It is a startup parameter (URL query, passed through by postgres.js), so it is in
- * force before the first statement. Write transactions still use their own value: runWriteTx sets
- * `lock_timeout` with SET LOCAL (3 s by default, or ctx.lockTimeoutMs), which overrides the
- * session value inside the transaction (tests/integration/db/tx.test.ts, ADR-0002 Q2).
+ * Session `lock_timeout` of helper connections only (B-38 (2), B-59, narrowed by the owner on
+ * 2026-12-09): clients opened with `{ sessionLockTimeout: true }` (race observer, fixture /
+ * lock-holder `other`, VC-11 holder...) fail after 5 s on a row left locked by a stray
+ * transaction instead of waiting forever (check.sh has no hard timeout). It is a startup
+ * parameter (URL query, passed through by postgres.js), so it is in force before the first
+ * statement.
+ * Clients that run service functions (race sides `a` / `b`, shared `runtime`, anything passed as
+ * `ctx.db`) keep the production default `lock_timeout = 0`: only the SET LOCAL of runWriteTx
+ * (3 s by default, or ctx.lockTimeoutMs) bounds their lock waits, exactly as in production
+ * (tests/integration/db/tx.test.ts, ADR-0002 Q2). Raw SQL a test sends on such a client outside
+ * runWriteTx must set its own `SET LOCAL lock_timeout` when it can meet a held lock.
  * Not applied to the admin pool: it waits on purpose for the advisory clone lock.
  */
 export const TEST_SESSION_LOCK_TIMEOUT = '5s';
@@ -110,13 +114,22 @@ const ROLE: Record<RoleName, AppRole> = { runtime: 'app_runtime', migrator: 'app
 /** Called for every statement a client sends (postgres.js `debug`, used by query-spy.ts). */
 export type QueryListener = NonNullable<Exclude<Options<never>['debug'], boolean>>;
 
-export type ClientOptions = { max?: number; debug?: QueryListener };
+export type ClientOptions = {
+  max?: number;
+  debug?: QueryListener;
+  /**
+   * Helper connection (observer, fixture / lock holder): session `lock_timeout` =
+   * TEST_SESSION_LOCK_TIMEOUT. Default false: never set it on a client that runs service
+   * functions (it would differ from production, where the session value is 0).
+   */
+  sessionLockTimeout?: boolean;
+};
 
 export type FreshDb = {
   name: string;
   /**
-   * Opens a new client (default pool size 1, i.e. one backend) as the given role, with session
-   * `lock_timeout` = TEST_SESSION_LOCK_TIMEOUT.
+   * Opens a new client (default pool size 1, i.e. one backend) as the given role. Session
+   * `lock_timeout` stays at the server default 0 unless `sessionLockTimeout` is true.
    */
   client(role: RoleName, options?: ClientOptions): DbClient;
   /** Closes every client of this database and drops it (`WITH (FORCE)`). */
@@ -166,7 +179,8 @@ export async function freshDb(): Promise<FreshDb> {
       if (dropped) throw new Error(`Database ${name} was already dropped`);
       const max = options.max ?? 1;
       reserveConnections(max);
-      const url = withSessionLockTimeout(roleUrl(base, ROLE[role], name));
+      const plain = roleUrl(base, ROLE[role], name);
+      const url = options.sessionLockTimeout ? withSessionLockTimeout(plain) : plain;
       const client = options.debug
         ? debugClient(url, max, options.debug)
         : createDbClient(url, { max, applicationName: 'bb-test' });

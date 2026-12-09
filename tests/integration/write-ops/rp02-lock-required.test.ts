@@ -38,7 +38,7 @@ import {
 import { lockVersionRow } from '../../../src/server/db/version';
 import { AppError } from '../../../src/server/errors';
 import { testHooks } from '../../../src/server/test-hooks';
-import { useFreshDb } from '../helpers/db';
+import { TEST_SESSION_LOCK_TIMEOUT, useFreshDb } from '../helpers/db';
 import { openRaceClients, waitForLockWait, type RaceClients } from '../helpers/race';
 import {
   LOCK_EXEMPT_OPS,
@@ -56,7 +56,7 @@ let other: DbClient;
 
 beforeAll(async () => {
   clients = await openRaceClients(db());
-  other = db().client('migrator');
+  other = db().client('migrator', { sessionLockTimeout: true });
 });
 
 afterEach(() => {
@@ -190,17 +190,29 @@ async function expectCallWaitsForLock(
   }
 }
 
-describe('B-59 / B-38 (2) helper connections have a session lock_timeout', () => {
-  it('B-59 SHOW lock_timeout is 5s on the observer, both race sides and `other` (migrator)', async () => {
-    for (const [name, client] of [
-      ['observer', clients.observer],
-      ['a', clients.a],
-      ['b', clients.b],
-      ['other', other],
-    ] as const) {
+describe('B-59 / B-38 (2) only helper connections have a session lock_timeout', () => {
+  it('B-59 SHOW lock_timeout is 5s on the helper connections (observer, `other`) and 0 on the clients that run service functions (a, b, runtime), as in production', async () => {
+    // Plain runtime client, opened like the shared `runtime` of the catalog files.
+    const runtime = db().client('runtime');
+    const show = async (client: DbClient) => {
       const [row] = await client.sql<{ lock_timeout: string }[]>`SHOW lock_timeout`;
-      expect(row!.lock_timeout, name).toBe('5s');
-    }
+      return row!.lock_timeout;
+    };
+    const seen = {
+      observer: await show(clients.observer),
+      other: await show(other),
+      a: await show(clients.a),
+      b: await show(clients.b),
+      runtime: await show(runtime),
+    };
+    expect(seen).toEqual({
+      observer: TEST_SESSION_LOCK_TIMEOUT,
+      other: TEST_SESSION_LOCK_TIMEOUT,
+      a: '0',
+      b: '0',
+      runtime: '0',
+    });
+    expect(TEST_SESSION_LOCK_TIMEOUT).toBe('5s');
   });
 
   it('B-59 holdRow fails fast with the original error when the target row does not exist', async () => {

@@ -52,7 +52,7 @@ let other: DbClient;
 let runtime: DbClient;
 
 beforeAll(async () => {
-  other = db().client('migrator');
+  other = db().client('migrator', { sessionLockTimeout: true });
   runtime = db().client('runtime');
   await other.sql`SET lock_timeout = '5s'`;
 });

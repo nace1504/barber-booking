@@ -54,7 +54,7 @@ let other: DbClient;
 let spy: QuerySpy;
 
 beforeAll(() => {
-  other = db().client('migrator');
+  other = db().client('migrator', { sessionLockTimeout: true });
   spy = querySpy(db());
 });
 

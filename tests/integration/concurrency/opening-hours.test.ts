@@ -31,7 +31,7 @@ let other: DbClient;
 
 beforeAll(async () => {
   clients = await openRaceClients(db());
-  other = db().client('migrator');
+  other = db().client('migrator', { sessionLockTimeout: true });
 });
 
 afterEach(() => {

@@ -49,7 +49,7 @@ let runtime: DbClient;
 let runtime2: DbClient;
 
 beforeAll(() => {
-  other = db().client('migrator');
+  other = db().client('migrator', { sessionLockTimeout: true });
   runtime = db().client('runtime');
   runtime2 = db().client('runtime');
 });

@@ -1338,7 +1338,7 @@ let migrator: DbClient;
 let runtime: DbClient;
 
 beforeAll(() => {
-  migrator = db().client('migrator');
+  migrator = db().client('migrator', { sessionLockTimeout: true });
   runtime = db().client('runtime');
 });
 

@@ -3,7 +3,7 @@
 import { afterEach, beforeAll, describe, expect, it } from 'vitest';
 import type { DbClient } from '../../../src/server/db/client';
 import { testHooks } from '../../../src/server/test-hooks';
-import { useFreshDb } from './db';
+import { TEST_SESSION_LOCK_TIMEOUT, useFreshDb } from './db';
 import {
   assertBothPassedBarrier,
   assertSawLockWait,
@@ -23,7 +23,7 @@ let other: DbClient;
 
 beforeAll(async () => {
   clients = await openRaceClients(db());
-  other = db().client('migrator');
+  other = db().client('migrator', { sessionLockTimeout: true });
 });
 
 afterEach(() => {
@@ -40,9 +40,14 @@ async function insertLocation(): Promise<string> {
 
 const OP = 'sampleWrite';
 
-/** Sample write following the protocol shape: resolve, hook, lock, hook, write. */
+/**
+ * Sample write following the protocol shape: resolve, hook, lock, hook, write. It is raw SQL on
+ * the race sides (no session lock_timeout, B-59), so it bounds its own lock waits with
+ * SET LOCAL, like runWriteTx does.
+ */
 function sampleWrite(client: DbClient, callTag: Side, id: string, before?: () => Promise<void>) {
   return client.sql.begin(async (tx) => {
+    await tx`SELECT set_config('lock_timeout', ${TEST_SESSION_LOCK_TIMEOUT}, true)`;
     await before?.();
     await tx`SELECT id FROM location WHERE id = ${id}`;
     await testHooks.run('afterResolveBeforeLock', { op: OP, callTag });
@@ -152,9 +157,12 @@ describe('race helper', () => {
     });
     // A failing lock statement rejects `holder` before locked(): fail instead of hanging (B-59).
     await Promise.race([isLocked, holder]);
-    // postgres.js queries are lazy: execute() sends it now.
-    const blocked = clients.b
-      .sql`UPDATE location SET address = 'blocked' WHERE id = ${id}`.execute();
+    // Raw SQL on race side b, which has no session lock_timeout (B-59): bound the wait with
+    // SET LOCAL so a lost release cannot hang. sql.begin() starts at once.
+    const blocked = clients.b.sql.begin(async (tx) => {
+      await tx`SELECT set_config('lock_timeout', ${TEST_SESSION_LOCK_TIMEOUT}, true)`;
+      await tx`UPDATE location SET address = 'blocked' WHERE id = ${id}`;
+    });
     try {
       const waiters = await waitForLockWait(clients.observer, 2000, { pids: [clients.pids.b] });
       expect(waiters.map((w) => w.pid)).toEqual([clients.pids.b]);
