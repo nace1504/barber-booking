@@ -1,9 +1,21 @@
 // T012: development stub of getActor() (GT-6, TM-06, NFR-008; owner review of T010: NODE_ENV
 // allowlist {development, test}, exact match). No real request: the cookie reader is injected.
 import { describe, expect, it, vi } from 'vitest';
-import { DEV_ACTOR_COOKIE, getActor, parseDevActor } from '../../../src/server/auth/actor';
+import {
+  DEV_ACTOR_COOKIE,
+  DEV_OWNER_USER_ID,
+  getActor,
+  parseDevActor,
+  uuidV5,
+} from '../../../src/server/auth/actor';
 
 const B1 = '11111111-1111-4111-8111-111111111111';
+const B2 = '22222222-2222-4222-8222-222222222222';
+// T035a: pinned values, so that a change of the derivation shows up here.
+const OWNER_USER_ID = '00000000-0000-4000-8000-00000000d001';
+const MANAGER_B1_USER_ID = 'f3e347cd-7bab-525b-aece-c22d92986467';
+const MANAGER_B2_USER_ID = '66657414-0ae2-5c2d-8676-883b5c3e14dd';
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 const managerCookie = JSON.stringify({ role: 'manager', displayName: 'Quản lý 1', locationId: B1 });
 const ownerCookie = JSON.stringify({ role: 'owner', displayName: 'Chủ thương hiệu' });
 
@@ -40,14 +52,14 @@ describe('getActor development stub', () => {
       const env = { NODE_ENV: nodeEnv, AUTH_DEV_STUB: '1' };
       const read = reader(managerCookie);
       expect(await getActor({ env, readCookie: read })).toEqual({
-        userId: `dev:manager:${B1}`,
+        userId: MANAGER_B1_USER_ID,
         displayName: 'Quản lý 1',
         role: 'manager',
         locationId: B1,
       });
       expect(read).toHaveBeenCalledWith('dev_actor');
       expect(await getActor({ env, readCookie: reader(ownerCookie) })).toEqual({
-        userId: 'dev:owner:all',
+        userId: OWNER_USER_ID,
         displayName: 'Chủ thương hiệu',
         role: 'owner',
         locationId: null,
@@ -127,6 +139,84 @@ describe('getActor development stub', () => {
   });
 });
 
+describe('T035a dev stub userId is a UUID (service_audit.actor_user_id uuid)', () => {
+  it('T035a cookie without userId → fixed UUID per role/location', () => {
+    expect(DEV_OWNER_USER_ID).toBe(OWNER_USER_ID);
+    const owner = parseDevActor(ownerCookie);
+    expect(owner?.userId).toBe(OWNER_USER_ID);
+    // The owner ignores a locationId, so it keeps the same id.
+    expect(
+      parseDevActor(JSON.stringify({ role: 'owner', displayName: 'Chủ', locationId: B1 }))?.userId,
+    ).toBe(OWNER_USER_ID);
+    const m1 = parseDevActor(managerCookie);
+    const m2 = parseDevActor(
+      JSON.stringify({ role: 'manager', displayName: 'Quản lý 2', locationId: B2 }),
+    );
+    expect(m1?.userId).toBe(MANAGER_B1_USER_ID);
+    expect(m2?.userId).toBe(MANAGER_B2_USER_ID);
+    // Same location (any case, any display name) → same id; other location → other id.
+    expect(
+      parseDevActor(
+        JSON.stringify({ role: 'manager', displayName: 'Khác', locationId: B1.toUpperCase() }),
+      )?.userId,
+    ).toBe(MANAGER_B1_USER_ID);
+    for (const id of [OWNER_USER_ID, MANAGER_B1_USER_ID, MANAGER_B2_USER_ID]) {
+      expect(id).toMatch(UUID_RE);
+    }
+    expect(new Set([OWNER_USER_ID, MANAGER_B1_USER_ID, MANAGER_B2_USER_ID]).size).toBe(3);
+    // Manager ids are UUID version 5 (variant 10xx).
+    expect(MANAGER_B1_USER_ID[14]).toBe('5');
+    expect('89ab').toContain(MANAGER_B1_USER_ID[19]);
+  });
+
+  it('T035a uuidV5 matches the RFC 9562 example (DNS namespace, www.example.com)', () => {
+    expect(uuidV5('6ba7b810-9dad-11d1-80b4-00c04fd430c8', 'www.example.com')).toBe(
+      '2ed6657d-e927-568b-95e1-2665a8aea6a2',
+    );
+  });
+
+  it('T035a a UUID userId in the cookie is kept (lower case)', () => {
+    const id = 'AAAAAAAA-BBBB-4CCC-8DDD-EEEEEEEEEEEE';
+    expect(
+      parseDevActor(JSON.stringify({ role: 'owner', displayName: 'Chủ', userId: id })),
+    ).toEqual({ userId: id.toLowerCase(), displayName: 'Chủ', role: 'owner', locationId: null });
+    expect(
+      parseDevActor(
+        JSON.stringify({ role: 'manager', displayName: 'QL', locationId: B1, userId: id }),
+      )?.userId,
+    ).toBe(id.toLowerCase());
+  });
+
+  it('T035a non-UUID userId → null', async () => {
+    for (const bad of [
+      'dev:owner:all',
+      `dev:manager:${B1}`,
+      '',
+      ' ',
+      'not-a-uuid',
+      `${B1} `,
+      ` ${B1}`,
+      `${B1}x`,
+      B1.replace(/-/g, ''),
+      '{11111111-1111-4111-8111-111111111111}',
+    ]) {
+      expect(
+        parseDevActor(JSON.stringify({ role: 'owner', displayName: 'Chủ', userId: bad })),
+        bad,
+      ).toBeNull();
+      expect(
+        parseDevActor(
+          JSON.stringify({ role: 'manager', displayName: 'QL', locationId: B1, userId: bad }),
+        ),
+        bad,
+      ).toBeNull();
+    }
+    const env = { NODE_ENV: 'test', AUTH_DEV_STUB: '1' };
+    const cookie = JSON.stringify({ role: 'owner', displayName: 'Chủ', userId: 'dev:owner:all' });
+    expect(await getActor({ env, readCookie: reader(cookie) })).toBeNull();
+  });
+});
+
 describe('N5 dev_actor cookie with hostile payloads', () => {
   const ACTOR_KEYS = ['displayName', 'locationId', 'role', 'userId'];
 
@@ -148,7 +238,7 @@ describe('N5 dev_actor cookie with hostile payloads', () => {
     [
       '__proto__ next to a valid manager',
       `{"role":"manager","displayName":"QL","locationId":"${B1}","__proto__":{"role":"owner"}}`,
-      { role: 'manager', locationId: B1, displayName: 'QL', userId: `dev:manager:${B1}` },
+      { role: 'manager', locationId: B1, displayName: 'QL', userId: MANAGER_B1_USER_ID },
     ],
     [
       'constructor.prototype without displayName',
@@ -158,17 +248,17 @@ describe('N5 dev_actor cookie with hostile payloads', () => {
     [
       'constructor.prototype next to a valid owner',
       '{"role":"owner","displayName":"Chủ","constructor":{"prototype":{"x":1}}}',
-      { role: 'owner', locationId: null, displayName: 'Chủ', userId: 'dev:owner:all' },
+      { role: 'owner', locationId: null, displayName: 'Chủ', userId: OWNER_USER_ID },
     ],
     [
       'owner with a locationId (dropped)',
       `{"role":"owner","displayName":"Chủ","locationId":"${B1}"}`,
-      { role: 'owner', locationId: null, displayName: 'Chủ', userId: 'dev:owner:all' },
+      { role: 'owner', locationId: null, displayName: 'Chủ', userId: OWNER_USER_ID },
     ],
     [
       'owner with extra keys (dropped)',
       '{"role":"owner","displayName":"Chủ","isAdmin":true,"permissions":["*"]}',
-      { role: 'owner', locationId: null, displayName: 'Chủ', userId: 'dev:owner:all' },
+      { role: 'owner', locationId: null, displayName: 'Chủ', userId: OWNER_USER_ID },
     ],
     ['role "Owner"', '{"role":"Owner","displayName":"Chủ"}', 'null'],
     ['role "OWNER"', '{"role":"OWNER","displayName":"Chủ"}', 'null'],
